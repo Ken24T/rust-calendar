@@ -57,8 +57,8 @@ pub struct AppState {
     pub export_dialog_state: ExportDialogState,
     pub pending_root_geometry: Option<CountdownCardGeometry>,
     pub date_picker_state: DatePickerState,
-    /// Whether we've done the initial geometry sanitization on first frame
-    pub geometry_sanitized: bool,
+    pub(super) displays: super::displays::Displays,
+    pub(super) root_settling: u8,
     /// Flag to apply theme on next frame (set when theme changed from menu)
     pub pending_theme_apply: bool,
 }
@@ -86,7 +86,8 @@ impl AppState {
             export_dialog_state: ExportDialogState::default(),
             pending_root_geometry,
             date_picker_state: DatePickerState::default(),
-            geometry_sanitized: false,
+            displays: Default::default(),
+            root_settling: 0,
             pending_theme_apply: false,
         }
     }

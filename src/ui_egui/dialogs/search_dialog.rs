@@ -141,7 +141,7 @@ pub fn render_search_dialog(
                         let response = egui::Frame::none()
                             .fill(frame_bg)
                             .rounding(egui::Rounding::same(6.0))
-                            .stroke(Stroke::new(1.0, theme.day_border))
+                            .stroke(Stroke::new(1.0_f32, theme.day_border))
                             .inner_margin(Margin::same(8.0))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {

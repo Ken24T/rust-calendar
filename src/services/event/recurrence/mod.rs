@@ -56,7 +56,7 @@ impl<'a> EventService<'a> {
             }
         }
 
-        expanded_events.sort_by(|a, b| a.start.cmp(&b.start));
+        expanded_events.sort_by_key(|event| event.start);
         Ok(expanded_events)
     }
 

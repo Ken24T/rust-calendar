@@ -149,7 +149,7 @@ pub fn render_countdown_template_manager_dialog(
 
                     egui::Frame::none()
                         .stroke(egui::Stroke::new(
-                            1.0,
+                            1.0_f32,
                             ui.visuals().widgets.noninteractive.bg_stroke.color,
                         ))
                         .rounding(4.0)

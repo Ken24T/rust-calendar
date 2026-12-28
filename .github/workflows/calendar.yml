@@ -37,7 +37,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           ./scripts/install-linux-build-deps.sh
-          sudo apt-get install -y xvfb xauth dbus-daemon libgl1-mesa-dri libglib2.0-bin desktop-file-utils shellcheck
+          sudo apt-get install -y xvfb xauth dbus-daemon libgl1-mesa-dri libglib2.0-bin \
+            desktop-file-utils shellcheck metacity wmctrl x11-xserver-utils python3
       - name: Install Rust
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update --component rustfmt,clippy
       - name: Check formatting
@@ -57,10 +58,14 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
-          shellcheck -x packaging/install.sh scripts/install-linux-build-deps.sh tests/linux_install.sh tests/wayland_launch.sh
+          shellcheck -x packaging/install.sh scripts/install-linux-build-deps.sh \
+            tests/linux_install.sh tests/wayland_launch.sh tests/linux_monitors.sh
           cargo build --locked --release
           dbus-run-session -- xvfb-run -a -s '-screen 0 1400x950x24 -nolisten tcp' \
             tests/linux_install.sh "$PWD/target/release/rust-calendar"
+      - name: Check countdown windows and monitor recovery at 125% scale
+        if: runner.os == 'Linux' && matrix.rust == 'stable'
+        run: tests/linux_monitors.sh target/release/rust-calendar 1.25
       - name: Check Windows executable version
         if: runner.os == 'Windows' && matrix.rust == 'stable'
         shell: pwsh

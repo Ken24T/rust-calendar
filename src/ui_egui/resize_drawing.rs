@@ -70,7 +70,7 @@ pub fn draw_handles(
         ui.painter().line_segment(
             [bar_start, bar_end],
             egui::Stroke::new(
-                if is_hovered { 3.0 } else { 2.0 },
+                if is_hovered { 3.0 } else { 2.0_f32 },
                 if is_hovered {
                     egui::Color32::WHITE
                 } else {
@@ -93,7 +93,7 @@ pub fn draw_handles(
             center,
             radius,
             egui::Stroke::new(
-                if is_hovered { 2.0 } else { 1.5 },
+                if is_hovered { 2.0 } else { 1.5_f32 },
                 color.linear_multiply(0.8),
             ),
         );
@@ -211,7 +211,7 @@ pub fn draw_resize_preview(
         140,
     );
     ui.painter()
-        .rect_stroke(preview_rect, 3.0, egui::Stroke::new(2.0, border_color));
+        .rect_stroke(preview_rect, 3.0, egui::Stroke::new(2.0_f32, border_color));
 
     // Draw accent bar on left side
     let bar_rect = Rect::from_min_size(

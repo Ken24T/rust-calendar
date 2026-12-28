@@ -557,6 +557,19 @@ and private D-Bus session and checks that no database file was created.
 tests/wayland_launch.sh target/release/rust-calendar
 ```
 
+For the X11 monitor test, also install Metacity, `wmctrl`, `xrandr` (in
+`x11-xserver-utils`) and Python 3. The script creates a private Xvfb display,
+D-Bus session and test calendar. It opens the app with a missing second
+screen, adds that screen, removes it again and checks saved positions after
+exit. It exercises one and two individual cards, the shared container and
+two category containers. The optional second argument sets a 125% scale,
+as used by the Linux stable job. Unit tests also cover 150% and 200%.
+
+```bash
+tests/linux_monitors.sh target/release/rust-calendar
+tests/linux_monitors.sh target/release/rust-calendar 1.25
+```
+
 To check tray and monitor behaviour, run the release binary on a test
 desktop with a fresh profile and a working tray. Use a disposable local
 subscription for scheduled sync. Record **Help → About**, including the

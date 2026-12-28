@@ -119,7 +119,14 @@ until an event starts. You can:
 - Hide or show all countdown cards via **View → Show Countdown Cards** without
   losing their saved window positions
 - Customise fonts, colours, and dimensions per card
-- Reset card positions via **View → Countdown Cards → Reset Card Positions**
+- On X11, XWayland and Windows, disconnecting a monitor temporarily moves
+  the calendar and countdown windows onto a connected screen. Reconnecting
+  the monitor restores their saved positions. While the monitor is missing,
+  moving a recovered window leaves its saved position intact.
+- To keep cards on the primary screen, choose **View → Countdown Cards →
+  Reset Card Positions**. This resets sizes and positions for individual
+  cards, the shared container and category containers. Native Wayland
+  controls window placement, so this command is unavailable there.
 
 ### Creating from a Context Menu
 

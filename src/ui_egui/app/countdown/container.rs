@@ -5,7 +5,7 @@ pub use super::card_rendering::format_card_tooltip;
 use super::card_rendering::{render_card_content, CardUiAction};
 use super::container_layout::{
     calculate_insertion_indicator_rect, CARD_PADDING, CONTAINER_MIN_HEIGHT, CONTAINER_MIN_WIDTH,
-    MIN_CARD_HEIGHT, MIN_CARD_WIDTH, VISIBILITY_CHECK_FRAMES,
+    MIN_CARD_HEIGHT, MIN_CARD_WIDTH,
 };
 pub use super::container_layout::{ContainerLayout, DragState};
 
@@ -46,20 +46,6 @@ pub enum ContainerAction {
     SetSortMode(CountdownCategoryId, ContainerSortMode),
     /// Quick-add a new card in this category
     QuickAddCard(CountdownCategoryId),
-}
-
-/// Get the primary monitor width from context, with fallback to 1920
-fn get_primary_monitor_width(ctx: &egui::Context) -> f32 {
-    ctx.input(|input| {
-        input
-            .raw
-            .viewports
-            .values()
-            .filter_map(|info| info.monitor_size)
-            .next()
-            .map(|s| s.x)
-            .unwrap_or(1920.0)
-    })
 }
 
 /// Constants for the cross-category drop zone strip.
@@ -129,6 +115,7 @@ fn drop_zone_hit_test(
 #[allow(clippy::too_many_arguments)]
 pub fn render_container_window(
     ctx: &egui::Context,
+    displays: &super::super::displays::Displays,
     backend: WindowBackend,
     cards: &[CountdownCardState],
     card_order: &[CountdownCardId],
@@ -228,6 +215,11 @@ pub fn render_container_window(
 
     let viewport_id = egui::ViewportId::from_hash_of(viewport_id_suffix);
 
+    let desired = initial_geometry;
+    let index = current_category_id.map_or(1, |id| id.0 as usize);
+    let initial_geometry = displays.place(ctx, viewport_id, desired, index);
+    let temporary = container_geometry.is_some() && initial_geometry != desired;
+
     // Detect collapse/expand transitions for the builder
     let expanding = layout.was_collapsed && !is_collapsed;
     let collapsing = !layout.was_collapsed && is_collapsed;
@@ -319,7 +311,7 @@ pub fn render_container_window(
 
         // Push geometry change when resizing due to card count change
         if card_count_changed {
-            actions.push(ContainerAction::GeometryChanged(initial_geometry));
+            actions.push(ContainerAction::GeometryChanged(desired));
         }
     }
 
@@ -334,7 +326,7 @@ pub fn render_container_window(
             child_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
                 egui::vec2(initial_geometry.width, initial_geometry.height)
             ));
-            child_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+
 
             log::info!(
                 "Container: sent viewport commands for position ({}, {}) size ({}, {})",
@@ -355,99 +347,17 @@ pub fn render_container_window(
         // Track geometry changes and check for visibility issues
         let current_geometry = backend.measure(child_ctx, Some(initial_geometry));
 
-        // Check if window has focus (indicates it's actually visible and usable)
-        let has_focus = child_ctx.input(|i| i.viewport().focused.unwrap_or(false));
-
-        // Track if window has ever gained focus this session
-        if has_focus {
-            layout.has_ever_had_focus = true;
-        }
-
         if let Some(new_geom) = current_geometry {
-            // Log the actual geometry reported by the viewport
-            if !layout.initialized {
-                log::info!(
-                    "Container actual viewport geometry after first render: x={}, y={}, w={}, h={}",
-                    new_geom.x, new_geom.y, new_geom.width, new_geom.height
-                );
-            }
-
-            // Visibility check: if the window position doesn't match what we requested
-            // after several frames, the window might be stuck off-screen on a secondary monitor
-            if backend != WindowBackend::Wayland && !layout.position_verified {
-                layout.visibility_check_frames += 1;
-
-                if layout.visibility_check_frames >= VISIBILITY_CHECK_FRAMES {
-                    // Get actual primary monitor width for multi-monitor detection
-                    let primary_width = get_primary_monitor_width(child_ctx);
-
-                    // Check if position is way off from what we stored (indicating OS moved it)
-                    // We're more lenient now - only consider "stuck" if:
-                    // 1. Position is on a secondary monitor area AND
-                    // 2. We've been trying to show for multiple frames AND  
-                    // 3. Window has NEVER gained focus this session (not just currently unfocused)
-                    let position_seems_stuck = if let Some(stored) = container_geometry {
-                        // Window reports being at stored position but we can't see/interact with it
-                        // This happens when the position is on a monitor that's no longer available
-                        // Use dynamic primary monitor width instead of hardcoded 1920
-                        let possibly_on_secondary = stored.x > primary_width || stored.x < 0.0 || stored.y < 0.0;
-                        let position_matches = (new_geom.x - stored.x).abs() < 50.0
-                            && (new_geom.y - stored.y).abs() < 50.0;
-
-                        // Log diagnostic info for multi-monitor debugging
-                        if possibly_on_secondary {
-                            log::debug!(
-                                "Container position check: stored=({}, {}), current=({}, {}), primary_width={}, has_focus={}, ever_focused={}",
-                                stored.x, stored.y, new_geom.x, new_geom.y, primary_width, has_focus, layout.has_ever_had_focus
-                            );
-                        }
-
-                        // Only consider stuck if on secondary area, position matches stored,
-                        // AND window has NEVER gained focus (if it did once, user can see it)
-                        // This prevents false positives when user just clicked elsewhere
-                        possibly_on_secondary && position_matches && !layout.has_ever_had_focus
-                    } else {
-                        false
-                    };
-
-                    if position_seems_stuck {
-                        log::warn!(
-                            "Container appears stuck at off-screen position ({}, {}), moving to primary monitor",
-                            new_geom.x, new_geom.y
-                        );
-                        // Force move to primary monitor
-                        let safe_geom = CountdownCardGeometry {
-                            x: 100.0,
-                            y: 100.0,
-                            width: new_geom.width,
-                            height: new_geom.height,
-                        };
-                        child_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
-                            egui::pos2(safe_geom.x, safe_geom.y)
-                        ));
-                        child_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                        actions.push(ContainerAction::GeometryChanged(safe_geom));
-                    }
-
-                    layout.position_verified = true;
-                }
-            }
-
+            // An inactive container can be fully visible on a second screen.
+            // Never persist a temporary placement over the saved arrangement.
             // Decrement skip_geometry_frames counter if active
             let skip_geometry_updates = layout.skip_geometry_frames > 0;
             if layout.skip_geometry_frames > 0 {
                 layout.skip_geometry_frames -= 1;
             }
 
-            // Save geometry for any reasonable position (unless skipping)
-            // We previously tried to restrict to "primary monitor" but monitor layouts vary
-            // Just save if the values are finite and not extremely off-screen
-            if !skip_geometry_updates {
-                let should_save_geometry = new_geom.x.is_finite()
-                    && new_geom.y.is_finite()
-                    && new_geom.x.abs() < 10000.0
-                    && new_geom.y.abs() < 10000.0;
-
+            if !skip_geometry_updates && !temporary && layout.initialized {
+                let should_save_geometry = new_geom.is_plausible();
                 let geometry_changed = container_geometry.map(|g| {
                     (g.x - new_geom.x).abs() > 1.0
                         || (g.y - new_geom.y).abs() > 1.0
@@ -714,7 +624,7 @@ pub fn render_container_window(
                                     btn_rect,
                                     4.0,
                                     egui::Stroke::new(
-                                        1.0,
+                                        1.0_f32,
                                         egui::Color32::from_gray(120),
                                     ),
                                 );

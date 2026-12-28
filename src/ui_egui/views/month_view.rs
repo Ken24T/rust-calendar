@@ -110,7 +110,7 @@ impl MonthView {
                             egui::Frame::none()
                                 .fill(day_strip_palette.header_bg)
                                 .rounding(egui::Rounding::same(6.0))
-                                .stroke(Stroke::new(1.0, day_strip_palette.strip_border))
+                                .stroke(Stroke::new(1.0_f32, day_strip_palette.strip_border))
                                 .inner_margin(Margin::symmetric(4.0, 6.0))
                                 .show(ui, |ui| {
                                     ui.label(
@@ -142,7 +142,7 @@ impl MonthView {
                             egui::Frame::none()
                                 .fill(header_bg)
                                 .rounding(egui::Rounding::same(6.0))
-                                .stroke(Stroke::new(1.0, day_strip_palette.strip_border))
+                                .stroke(Stroke::new(1.0_f32, day_strip_palette.strip_border))
                                 .inner_margin(Margin::symmetric(8.0, 6.0))
                                 .show(ui, |cell_ui| {
                                     cell_ui.centered_and_justified(|label_ui| {

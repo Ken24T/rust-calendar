@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calendar and countdown windows recover when a monitor is disconnected
+  on X11, XWayland and Windows. Reconnecting restores the saved layout.
+  Reset Card Positions includes category containers. Opening several
+  individual cards no longer leaves a card hidden while waiting for placement.
+- Fixed numeric type inference and Clippy failures on Rust 1.101.
 - Long event titles containing multibyte characters display safely in the
   status bar. Events in the last fraction of a second of a day are included.
 - Incomplete or invalid ICS subscriptions leave existing events intact. The

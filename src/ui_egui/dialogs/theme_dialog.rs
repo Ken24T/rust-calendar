@@ -79,7 +79,7 @@ fn render_color_swatches(ui: &mut egui::Ui, colors: [Color32; 4]) {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             ui.painter().rect_filled(rect, 2.0, color);
             ui.painter()
-                .rect_stroke(rect, 2.0, Stroke::new(0.5, Color32::GRAY));
+                .rect_stroke(rect, 2.0, Stroke::new(0.5_f32, Color32::GRAY));
         }
     });
 }

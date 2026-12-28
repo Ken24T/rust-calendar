@@ -97,46 +97,31 @@ impl CountdownService {
         }
     }
 
-    /// Reset all card and container positions to safe defaults on the primary monitor.
-    /// This is useful when cards get "lost" on disconnected monitors or in invalid positions.
+    /// Reset all card and container positions to their original defaults.
     pub fn reset_all_positions(&mut self) {
-        const DEFAULT_X: f32 = 100.0;
-        const DEFAULT_Y: f32 = 100.0;
-        const DEFAULT_WIDTH: f32 = 300.0;
-        const DEFAULT_HEIGHT: f32 = 200.0;
-        const CARD_WIDTH: f32 = 120.0;
-        const CARD_HEIGHT: f32 = 110.0;
-        const CARD_SPACING: f32 = 20.0;
+        self.reset_positions_at((0.0, 0.0));
+    }
 
-        log::info!("Resetting all countdown card and container positions to defaults");
-
-        // Reset container geometry to a safe default position
-        self.container_geometry = Some(CountdownCardGeometry {
-            x: DEFAULT_X,
-            y: DEFAULT_Y,
-            width: DEFAULT_WIDTH,
-            height: DEFAULT_HEIGHT,
-        });
-
-        // Reset each card's geometry to stacked positions
-        for (index, card) in self.cards.iter_mut().enumerate() {
-            let offset = index as f32 * CARD_SPACING;
-            card.geometry = CountdownCardGeometry {
-                x: DEFAULT_X + offset,
-                y: DEFAULT_Y + offset,
-                width: CARD_WIDTH,
-                height: CARD_HEIGHT,
-            };
-            log::debug!(
-                "Reset card {:?} position to ({}, {})",
-                card.id,
-                card.geometry.x,
-                card.geometry.y
-            );
+    pub(crate) fn reset_positions_at(&mut self, origin: (f32, f32)) {
+        // Wrap the cascade so a large collection stays within reach.
+        let geometry = |index: usize, width, height| {
+            let offset = 100.0 + (index % 12) as f32 * 20.0;
+            CountdownCardGeometry {
+                x: origin.0 + offset,
+                y: origin.1 + offset,
+                width,
+                height,
+            }
+        };
+        self.container_geometry = Some(geometry(0, 300.0, 200.0));
+        for (index, category) in self.categories.iter_mut().enumerate() {
+            category.container_geometry = Some(geometry(index, 300.0, 200.0));
         }
-
-        // Clear pending geometry updates since we're resetting
+        for (index, card) in self.cards.iter_mut().enumerate() {
+            card.geometry = geometry(index, 120.0, 110.0);
+        }
         self.pending_geometry.clear();
+        self.last_geometry_update = None;
         self.dirty = true;
     }
 
@@ -163,19 +148,23 @@ impl CountdownService {
     }
 
     /// Sanitize all card and container geometries to ensure they're visible on available monitors.
-    /// Call this on startup after loading from database.
+    /// Explicitly rewrites the layout. For temporary disconnections the UI
+    /// instead places windows without changing the persisted layout.
     ///
     /// The monitors parameter is a list of (x, y, width, height) tuples representing
-    /// available monitor bounds. If empty, a default 1920x1080 monitor at (0,0) is assumed.
+    /// available monitor bounds. An unknown layout leaves stored positions alone.
     pub fn sanitize_all_geometries(&mut self, monitors: &[(f32, f32, f32, f32)]) {
+        let Some(&(x, y, _, _)) = monitors.first() else {
+            return;
+        };
         let default_offset = 50.0;
         let mut any_changed = false;
 
         // Sanitize individual card geometries
         for (card_index, card) in self.cards.iter_mut().enumerate() {
             // Stagger default positions for multiple cards
-            let default_x = 100.0 + (card_index as f32 * default_offset);
-            let default_y = 100.0 + (card_index as f32 * default_offset);
+            let default_x = x + 100.0 + ((card_index % 12) as f32 * default_offset);
+            let default_y = y + 100.0 + ((card_index % 12) as f32 * default_offset);
             let default_pos = (default_x, default_y);
 
             let sanitized = card.geometry.sanitize_for_monitors(monitors, default_pos);
@@ -194,7 +183,7 @@ impl CountdownService {
 
         // Sanitize container geometry
         if let Some(container_geom) = self.container_geometry {
-            let sanitized = container_geom.sanitize_for_monitors(monitors, (100.0, 100.0));
+            let sanitized = container_geom.sanitize_for_monitors(monitors, (x + 100.0, y + 100.0));
             if sanitized != container_geom {
                 log::info!(
                     "Sanitized container geometry from {:?} to {:?}",
@@ -208,7 +197,7 @@ impl CountdownService {
 
         // Sanitize app window geometry
         if let Some(app_geom) = self.app_window_geometry {
-            let sanitized = app_geom.sanitize_for_monitors(monitors, (100.0, 100.0));
+            let sanitized = app_geom.sanitize_for_monitors(monitors, (x + 100.0, y + 100.0));
             if sanitized != app_geom {
                 log::info!(
                     "Sanitized app window geometry from {:?} to {:?}",
@@ -229,6 +218,58 @@ impl CountdownService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_includes_categories_and_discards_old_pending_positions() {
+        let mut service = CountdownService::new();
+        service.add_category(Default::default());
+        let id = service.create_card(
+            None,
+            "Countdown",
+            chrono::Local::now(),
+            None,
+            None,
+            None,
+            None,
+            120.0,
+            110.0,
+        );
+        let previous = CountdownCardGeometry {
+            x: 2550.0,
+            y: 20.0,
+            width: 160.0,
+            height: 150.0,
+        };
+        service.queue_geometry_update(id, previous);
+        service.update_app_window_geometry(previous);
+        service.mark_clean();
+        service.reset_positions_at((-1920.0, 80.0));
+        assert!(service.is_dirty());
+        assert!(service.pending_geometry.is_empty());
+        assert_eq!(service.app_window_geometry(), Some(previous));
+        assert_eq!(service.cards()[0].geometry.x, -1820.0);
+        assert_eq!(service.container_geometry().unwrap().y, 180.0);
+        for category in service.categories() {
+            let layout = category.container_geometry.unwrap();
+            assert!(layout.x < 0.0 && layout.y >= 180.0);
+        }
+    }
+
+    #[test]
+    fn unknown_layout_does_not_rewrite_the_calendar_position() {
+        let mut service = CountdownService::new();
+        let saved = CountdownCardGeometry {
+            x: 2500.0,
+            y: 120.0,
+            width: 880.0,
+            height: 640.0,
+        };
+        service.update_app_window_geometry(saved);
+        service.mark_clean();
+        service.sanitize_all_geometries(&[]);
+        assert_eq!(service.app_window_geometry(), Some(saved));
+        assert!(!service.is_dirty());
+    }
 
     #[test]
     fn test_display_mode_defaults_to_individual_windows() {

@@ -46,7 +46,6 @@ pub(super) enum CountdownCardUiAction {
 
 pub(super) fn viewport_builder_for_card(
     card: &CountdownCardState,
-    waiting_on_geometry: bool,
     backend: WindowBackend,
 ) -> egui::ViewportBuilder {
     let mut builder = egui::ViewportBuilder::default()
@@ -65,10 +64,9 @@ pub(super) fn viewport_builder_for_card(
     if backend == WindowBackend::Wayland {
         return builder;
     }
+    // Map every card immediately. A hidden child viewport may never receive
+    // a second frame, even when its initial coordinates are already correct.
     builder = backend.position(builder, card.geometry);
-    if waiting_on_geometry {
-        builder = builder.with_visible(false);
-    }
 
     if card.visuals.always_on_top {
         builder = builder.with_always_on_top();

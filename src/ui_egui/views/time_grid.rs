@@ -54,7 +54,7 @@ pub fn draw_current_time_indicator(
                 egui::pos2(x_start, y_position),
                 egui::pos2(x_end, y_position),
             ],
-            egui::Stroke::new(2.0, line_color),
+            egui::Stroke::new(2.0_f32, line_color),
         );
     }
 }

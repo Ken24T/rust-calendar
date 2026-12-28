@@ -242,6 +242,14 @@ impl CalendarApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
 
+        // Track outputs even with only countdowns on screen. The next visible
+        // frame will restore the root if the calendar is currently in the tray.
+        if self.state.displays.refresh(self.window_backend) {
+            let service = self.context.countdown_service();
+            self.state.pending_root_geometry = service.app_window_geometry();
+            self.countdown_ui.prepare_viewports_for_show(service);
+        }
+
         // Keep one path for cards, sync and notifications whether the root
         // window is visible, minimised by Wayland or hidden on another desktop.
         if !self.hidden_to_tray {
@@ -275,12 +283,6 @@ impl CalendarApp {
         // Handle keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
 
-        // Sanitize geometries on first frame when we have monitor info
-        if !self.state.geometry_sanitized {
-            self.sanitize_countdown_geometries(ctx);
-            self.state.geometry_sanitized = true;
-        }
-
         // Apply pending theme change (from menu selection)
         if self.state.pending_theme_apply {
             self.apply_theme_from_db(ctx);
@@ -313,6 +315,7 @@ impl CalendarApp {
         }
         let render_result = self.countdown_ui.render_cards(
             ctx,
+            &self.state.displays,
             self.context.countdown_service_mut(),
             self.settings.default_card_width,
             self.settings.default_card_height,
@@ -340,8 +343,11 @@ impl CalendarApp {
                 });
         }
 
-        self.countdown_ui
-            .render_settings_dialogs(ctx, self.context.countdown_service_mut());
+        self.countdown_ui.render_settings_dialogs(
+            ctx,
+            &self.state.displays,
+            self.context.countdown_service_mut(),
+        );
 
         for request in self.countdown_ui.drain_delete_requests() {
             self.request_main_window(ctx);

@@ -114,12 +114,12 @@ impl MonthView {
             palette.border
         };
         ui.painter()
-            .rect_stroke(rect, 2.0, Stroke::new(1.0, border_color));
+            .rect_stroke(rect, 2.0, Stroke::new(1.0_f32, border_color));
 
         // Hover emphasis with cursor change
         if response.hovered() {
             ui.painter()
-                .rect_stroke(rect, 2.0, Stroke::new(2.0, palette.hover_border));
+                .rect_stroke(rect, 2.0, Stroke::new(2.0_f32, palette.hover_border));
             ui.painter().rect_filled(
                 rect,
                 2.0,
@@ -153,7 +153,7 @@ impl MonthView {
                     Pos2::new(rect.left() + 5.0, rect.top() + 18.0),
                     Pos2::new(rect.left() + 25.0, rect.top() + 18.0),
                 ],
-                Stroke::new(1.0, text_color),
+                Stroke::new(1.0_f32, text_color),
             );
         }
 
@@ -264,7 +264,7 @@ impl MonthView {
                 ui.painter().rect_stroke(
                     hit_rect.expand(1.0),
                     3.0,
-                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+                    Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
                 );
 
                 // Show pointer cursor
@@ -338,7 +338,7 @@ impl MonthView {
                         Pos2::new(rect.left() + 5.0, rect.top() + y_offset + 12.0),
                         Pos2::new(rect.left() + 5.0 + text_width, rect.top() + y_offset + 12.0),
                     ],
-                    egui::Stroke::new(1.0, text_color),
+                    egui::Stroke::new(1.0_f32, text_color),
                 );
 
                 // Show tooltip with hidden events using egui's popup system

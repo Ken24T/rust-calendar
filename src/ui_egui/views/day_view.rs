@@ -56,7 +56,7 @@ impl DayView {
         let header_frame = egui::Frame::none()
             .fill(day_strip_palette.header_bg)
             .rounding(egui::Rounding::same(12.0))
-            .stroke(Stroke::new(1.0, day_strip_palette.strip_border))
+            .stroke(Stroke::new(1.0_f32, day_strip_palette.strip_border))
             .inner_margin(Margin::symmetric(16.0, 12.0));
 
         let header_response = header_frame.show(ui, |strip_ui| {
@@ -114,7 +114,7 @@ impl DayView {
         ui.painter().hline(
             header_rect.x_range(),
             header_rect.bottom(),
-            Stroke::new(1.0, day_strip_palette.accent_line),
+            Stroke::new(1.0_f32, day_strip_palette.accent_line),
         );
 
         ui.add_space(8.0);
@@ -276,7 +276,7 @@ impl DayView {
                     egui::pos2(x_start, y_position),
                     egui::pos2(x_end, y_position),
                 ],
-                egui::Stroke::new(2.0, line_color),
+                egui::Stroke::new(2.0_f32, line_color),
             );
         }
 

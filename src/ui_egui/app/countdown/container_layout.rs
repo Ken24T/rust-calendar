@@ -24,9 +24,6 @@ pub const MIN_CARD_WIDTH: f32 = 60.0;
 pub const MIN_CARD_HEIGHT: f32 = 50.0;
 pub const CARD_PADDING: f32 = 8.0;
 
-/// Number of frames to wait before checking if window position is valid
-pub const VISIBILITY_CHECK_FRAMES: u32 = 15;
-
 /// Layout calculator for arranging cards within the container
 #[derive(Debug, Clone)]
 pub struct ContainerLayout {
@@ -44,12 +41,6 @@ pub struct ContainerLayout {
     pub initialized: bool,
     /// Track the last known card count to detect additions/removals
     pub last_card_count: usize,
-    /// Frame counter for visibility check
-    pub visibility_check_frames: u32,
-    /// Whether the position has been verified as working
-    pub position_verified: bool,
-    /// Whether the window has ever gained focus this session
-    pub has_ever_had_focus: bool,
     /// Number of frames to skip geometry change detection (used after reset)
     pub skip_geometry_frames: u32,
     /// Whether the container was collapsed in the previous frame
@@ -66,9 +57,6 @@ impl Default for ContainerLayout {
             padding: CARD_PADDING,
             initialized: false,
             last_card_count: 0,
-            visibility_check_frames: 0,
-            position_verified: false,
-            has_ever_had_focus: false,
             skip_geometry_frames: 0,
             was_collapsed: false,
         }
@@ -273,26 +261,12 @@ pub fn calculate_insertion_indicator_rect(
                 available_rect.top() + layout.padding - indicator_margin
             } else if insert_index >= ordered_ids.len() {
                 // Insert at bottom
-                if let Some(last_id) = ordered_ids.last() {
-                    if let Some(last_rect) = layout.card_rects.get(last_id) {
-                        last_rect.bottom() + indicator_margin
-                    } else {
-                        return None;
-                    }
-                } else {
-                    return None;
-                }
+                let rect = layout.card_rects.get(ordered_ids.last()?)?;
+                rect.bottom() + indicator_margin
             } else {
                 // Insert between cards
-                if let Some(card_id) = ordered_ids.get(insert_index) {
-                    if let Some(rect) = layout.card_rects.get(card_id) {
-                        rect.top() - layout.padding / 2.0
-                    } else {
-                        return None;
-                    }
-                } else {
-                    return None;
-                }
+                let rect = layout.card_rects.get(ordered_ids.get(insert_index)?)?;
+                rect.top() - layout.padding / 2.0
             };
 
             Some(egui::Rect::from_min_size(
@@ -312,26 +286,12 @@ pub fn calculate_insertion_indicator_rect(
                 available_rect.left() + layout.padding - indicator_margin
             } else if insert_index >= ordered_ids.len() {
                 // Insert at right
-                if let Some(last_id) = ordered_ids.last() {
-                    if let Some(last_rect) = layout.card_rects.get(last_id) {
-                        last_rect.right() + indicator_margin
-                    } else {
-                        return None;
-                    }
-                } else {
-                    return None;
-                }
+                let rect = layout.card_rects.get(ordered_ids.last()?)?;
+                rect.right() + indicator_margin
             } else {
                 // Insert between cards
-                if let Some(card_id) = ordered_ids.get(insert_index) {
-                    if let Some(rect) = layout.card_rects.get(card_id) {
-                        rect.left() - layout.padding / 2.0
-                    } else {
-                        return None;
-                    }
-                } else {
-                    return None;
-                }
+                let rect = layout.card_rects.get(ordered_ids.get(insert_index)?)?;
+                rect.left() - layout.padding / 2.0
             };
 
             Some(egui::Rect::from_min_size(

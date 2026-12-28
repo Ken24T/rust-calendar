@@ -23,10 +23,13 @@ pub(super) struct CalendarTray {
 impl CalendarTray {
     fn host_available(&self) -> bool {
         #[cfg(target_os = "linux")]
-        if !self.host.available() {
-            return false;
+        {
+            self.host.available()
         }
-        true
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
     }
 }
 

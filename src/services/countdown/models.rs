@@ -95,14 +95,14 @@ pub struct CountdownCardGeometry {
 impl CountdownCardGeometry {
     /// Check if this geometry is plausible (has reasonable size and position)
     pub fn is_plausible(&self) -> bool {
-        // Check for reasonable size
-        self.width >= 20.0 && self.height >= 20.0 &&
-        // Check for valid (non-NaN, non-infinite) values
-        self.x.is_finite() && self.y.is_finite() &&
-        self.width.is_finite() && self.height.is_finite() &&
-        // Check for reasonable position (not absurdly far off-screen)
-        // Allow positions within ±10000 pixels to support multi-monitor setups
-        self.x.abs() < 10000.0 && self.y.abs() < 10000.0
+        // Valid desktops can span more than 10,000 points. The display
+        // backend checks visibility against the connected outputs.
+        self.width >= 20.0
+            && self.height >= 20.0
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.x.is_finite()
+            && self.y.is_finite()
     }
 
     /// Sanitize this geometry to ensure it's visible on at least one monitor.
@@ -114,6 +114,9 @@ impl CountdownCardGeometry {
         monitors: &[(f32, f32, f32, f32)],
         default_pos: (f32, f32),
     ) -> Self {
+        if monitors.is_empty() {
+            return *self;
+        }
         // Basic validity check first (NaN, infinite, tiny)
         if !self.is_plausible() {
             log::warn!(
@@ -122,8 +125,8 @@ impl CountdownCardGeometry {
                 default_pos
             );
             return Self {
-                x: default_pos.0.max(0.0),
-                y: default_pos.1.max(0.0),
+                x: default_pos.0,
+                y: default_pos.1,
                 width: self.width.clamp(100.0, 800.0),
                 height: self.height.clamp(100.0, 600.0),
             };
@@ -159,8 +162,8 @@ impl CountdownCardGeometry {
             default_pos
         );
         Self {
-            x: default_pos.0.max(0.0),
-            y: default_pos.1.max(0.0),
+            x: default_pos.0,
+            y: default_pos.1,
             width: self.width,
             height: self.height,
         }

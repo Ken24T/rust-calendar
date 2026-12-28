@@ -4,6 +4,7 @@ mod confirm;
 mod context;
 mod countdown;
 mod dialogs;
+mod displays;
 mod frame_events;
 mod geometry;
 mod imports;

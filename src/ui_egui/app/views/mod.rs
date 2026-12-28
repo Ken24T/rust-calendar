@@ -60,7 +60,7 @@ impl CalendarApp {
             .filter(|source| source.enabled)
             .filter_map(|source| source.id.map(|id| (id, source.name)))
             .collect();
-            enabled_synced_sources.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+            enabled_synced_sources.sort_by_key(|source| source.1.to_lowercase());
 
             if self
                 .selected_synced_source_id

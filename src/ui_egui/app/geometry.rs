@@ -1,123 +1,64 @@
 use super::windowing::WindowBackend;
 use super::CalendarApp;
 use crate::services::countdown::CountdownCardGeometry;
-use crate::utils::monitors::{self, MonitorRect};
 
 const MIN_ROOT_WIDTH: f32 = 320.0;
 const MIN_ROOT_HEIGHT: f32 = 220.0;
 
-/// Minimum number of pixels the window must overlap a monitor to count as "visible"
-const MIN_VISIBLE_X: f32 = 200.0;
-const MIN_VISIBLE_Y: f32 = 100.0;
-
 impl CalendarApp {
     pub(super) fn apply_pending_root_geometry(&mut self, ctx: &egui::Context) {
-        if let Some(geometry) = self.state.pending_root_geometry.take() {
-            if !Self::is_plausible_root_geometry(&geometry) {
-                log::warn!(
-                    "Ignoring persisted root geometry due to implausible size: {:?}",
-                    geometry
-                );
-                return;
-            }
-
-            if self.window_backend == WindowBackend::Wayland {
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                    geometry.width,
-                    geometry.height,
-                )));
-                return;
-            }
-
-            // Get real monitor layout and validate the saved position
-            let monitors = get_real_monitors(ctx);
-            let visible = monitors::is_visible_on_any_monitor(
-                &monitors,
-                geometry.x,
-                geometry.y,
-                geometry.width,
-                geometry.height,
-                (MIN_VISIBLE_X, MIN_VISIBLE_Y),
-            );
-
-            let final_geom = if visible {
-                log::debug!(
-                    "Persisted root geometry is visible on a monitor: {:?}",
-                    geometry
-                );
-                geometry
-            } else {
-                // Window would be off-screen — centre it on the nearest monitor
-                if let Some(nearest) = monitors::nearest_monitor(&monitors, geometry.x, geometry.y)
-                {
-                    let centred = centre_on_monitor(nearest, geometry.width, geometry.height);
-                    log::info!(
-                        "Persisted root geometry {:?} is not visible on any monitor; \
-                         centering on nearest monitor {:?} → {:?}",
-                        geometry,
-                        nearest,
-                        centred
-                    );
-                    centred
-                } else {
-                    log::warn!(
-                        "No monitors available while restoring geometry; keeping saved geometry {:?}",
-                        geometry
-                    );
-                    geometry
-                }
-            };
-
-            if final_geom.width > 40.0 && final_geom.height > 40.0 {
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
-                    final_geom.x,
-                    final_geom.y,
-                )));
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                    final_geom.width,
-                    final_geom.height,
-                )));
-            }
+        let Some(saved) = self.state.pending_root_geometry.take() else {
+            return;
+        };
+        if !Self::is_plausible_root_geometry(&saved) {
+            return;
         }
+        let target = self
+            .state
+            .displays
+            .place(ctx, egui::ViewportId::ROOT, saved, 0);
+        if self.window_backend != WindowBackend::Wayland {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                target.x, target.y,
+            )));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            target.width,
+            target.height,
+        )));
+        // The first measurements still describe the window before the commands.
+        self.state.root_settling = 3;
     }
 
     pub(super) fn capture_root_geometry(&mut self, ctx: &egui::Context) {
         let previous = self.context.countdown_service().app_window_geometry();
-        if let Some(geometry) = self.window_backend.measure(ctx, previous) {
-            if Self::is_plausible_root_geometry(&geometry)
-                && previous.is_none_or(|current| geometry_changed(current, geometry))
-            {
-                self.context
-                    .countdown_service_mut()
-                    .update_app_window_geometry(geometry);
+        let Some(geometry) = self.window_backend.measure(ctx, previous) else {
+            return;
+        };
+        if self.state.root_settling > 0 {
+            self.state.root_settling -= 1;
+            return;
+        }
+        if let Some(saved) = previous {
+            let target = self
+                .state
+                .displays
+                .place(ctx, egui::ViewportId::ROOT, saved, 0);
+            if target != saved || !geometry_changed(saved, geometry) {
+                return;
             }
+        }
+        if Self::is_plausible_root_geometry(&geometry) {
+            self.context
+                .countdown_service_mut()
+                .update_app_window_geometry(geometry);
         }
     }
 
     pub(super) fn is_plausible_root_geometry(geometry: &CountdownCardGeometry) -> bool {
-        geometry.width >= MIN_ROOT_WIDTH && geometry.height >= MIN_ROOT_HEIGHT
-    }
-
-    /// Sanitize all countdown card and container geometries to ensure they're visible
-    /// on available monitors. Called on first frame when monitor info is available.
-    pub(super) fn sanitize_countdown_geometries(&mut self, ctx: &egui::Context) {
-        if self.window_backend == WindowBackend::Wayland {
-            // A compositor's primary monitor cannot validate saved global coordinates.
-            return;
-        }
-        let monitors = get_real_monitors(ctx);
-        let monitor_tuples: Vec<(f32, f32, f32, f32)> = monitors
-            .iter()
-            .map(|m| (m.x, m.y, m.width, m.height))
-            .collect();
-        log::info!(
-            "Sanitizing countdown geometries for {} monitor(s): {:?}",
-            monitor_tuples.len(),
-            monitor_tuples
-        );
-        self.context
-            .countdown_service_mut()
-            .sanitize_all_geometries(&monitor_tuples);
+        geometry.is_plausible()
+            && geometry.width >= MIN_ROOT_WIDTH
+            && geometry.height >= MIN_ROOT_HEIGHT
     }
 }
 
@@ -150,35 +91,4 @@ pub(super) fn geometry_changed(a: CountdownCardGeometry, b: CountdownCardGeometr
         || (a.y - b.y).abs() > 2.0
         || (a.width - b.width).abs() > 1.0
         || (a.height - b.height).abs() > 1.0
-}
-
-/// Get real monitor rectangles, using the Win32 API on Windows and falling
-/// back to egui's `monitor_size` on other platforms.
-pub(super) fn get_real_monitors(ctx: &egui::Context) -> Vec<MonitorRect> {
-    let egui_size = ctx.input(|input| {
-        input
-            .raw
-            .viewports
-            .values()
-            .filter_map(|info| info.monitor_size)
-            .next()
-            .map(|s| (s.x, s.y))
-    });
-
-    let monitors = monitors::get_available_monitors(egui_size);
-    log::debug!("Detected {} monitor(s): {:?}", monitors.len(), monitors);
-    monitors
-}
-
-/// Centre a window of the given size on the supplied monitor.
-fn centre_on_monitor(monitor: &MonitorRect, width: f32, height: f32) -> CountdownCardGeometry {
-    // Clamp dimensions so the window fits inside the monitor
-    let w = width.min(monitor.width);
-    let h = height.min(monitor.height);
-    CountdownCardGeometry {
-        x: monitor.x + (monitor.width - w) / 2.0,
-        y: monitor.y + (monitor.height - h) / 2.0,
-        width: w,
-        height: h,
-    }
 }

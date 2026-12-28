@@ -265,7 +265,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
         // App background preview
         egui::Frame::none()
             .fill(theme.app_background)
-            .stroke(egui::Stroke::new(1.0, theme.day_border))
+            .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
             .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.label(RichText::new("App Background").color(theme.text_primary));
@@ -275,7 +275,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                 // Header preview
                 egui::Frame::none()
                     .fill(theme.header_background)
-                    .stroke(egui::Stroke::new(1.0, theme.day_border))
+                    .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                     .rounding(egui::Rounding::same(4.0))
                     .inner_margin(8.0)
                     .show(ui, |ui| {
@@ -306,14 +306,14 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                 // Calendar background preview
                 egui::Frame::none()
                     .fill(theme.calendar_background)
-                    .stroke(egui::Stroke::new(1.0, theme.day_border))
+                    .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             // Regular day
                             egui::Frame::none()
                                 .fill(theme.day_background)
-                                .stroke(egui::Stroke::new(1.0, theme.day_border))
+                                .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {
@@ -329,7 +329,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                             // Weekend day
                             egui::Frame::none()
                                 .fill(theme.weekend_background)
-                                .stroke(egui::Stroke::new(1.0, theme.day_border))
+                                .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {
@@ -345,7 +345,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                             // Today
                             egui::Frame::none()
                                 .fill(theme.today_background)
-                                .stroke(egui::Stroke::new(2.0, theme.today_border))
+                                .stroke(egui::Stroke::new(2.0_f32, theme.today_border))
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {

@@ -10,6 +10,7 @@ impl CountdownUiState {
     pub(in crate::ui_egui) fn render_settings_dialogs(
         &mut self,
         ctx: &Context,
+        displays: &super::super::displays::Displays,
         service: &mut CountdownService,
     ) {
         if self.open_settings.is_empty() {
@@ -32,6 +33,7 @@ impl CountdownUiState {
                     *entry
                 };
                 let viewport_id = egui::ViewportId::from_hash_of(("countdown_settings", card.id.0));
+                let geometry_copy = displays.place(ctx, viewport_id, geometry_copy, 0);
                 let apply_layout = self.settings_needs_layout.remove(&id);
                 let backend = self.window_backend;
                 let builder = viewport_builder_for_settings(
@@ -273,31 +275,11 @@ impl CountdownUiState {
 }
 
 pub(super) fn default_settings_geometry_for(card: &CountdownCardState) -> CountdownCardGeometry {
-    // Try to position to the right of the card, but ensure it fits on screen
-    let settings_width = 640.0;
-    let settings_height = COUNTDOWN_SETTINGS_HEIGHT;
-
-    // Start with position to the right of the card
-    let mut x = card.geometry.x + card.geometry.width + 16.0;
-    let mut y = card.geometry.y;
-
-    // If that would go off the right edge, position to the left instead
-    // Use a reasonable screen width assumption of 1920px if we can't detect
-    let max_x = 1920.0 - settings_width - 20.0;
-    if x + settings_width > max_x {
-        x = (card.geometry.x - settings_width - 16.0).max(20.0);
-    }
-
-    // If would go off bottom, adjust y position
-    let max_y = 1080.0 - settings_height - 20.0;
-    if y + settings_height > max_y {
-        y = max_y.max(20.0);
-    }
-
+    // The viewport placement code checks the actual layout before opening.
     CountdownCardGeometry {
-        x,
-        y,
-        width: settings_width,
-        height: settings_height,
+        x: card.geometry.x + card.geometry.width + 16.0,
+        y: card.geometry.y,
+        width: 640.0,
+        height: COUNTDOWN_SETTINGS_HEIGHT,
     }
 }

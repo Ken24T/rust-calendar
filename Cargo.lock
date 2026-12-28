@@ -2721,15 +2721,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ical"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4bad4eb99ee34e58a1e642114eded65b4ea5ea3c1584971a1afc12a3b927670"
-dependencies = [
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "icrate"
 version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4747,20 +4738,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rrule"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "615777991e415d96aa97f6e45e809111911497c029e5d0df7f6d751d218d28e8"
-dependencies = [
- "chrono",
- "chrono-tz",
- "lazy_static",
- "log",
- "regex",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "rsqlite-vfs"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4801,7 +4778,6 @@ dependencies = [
  "env_logger",
  "gtk",
  "httparse",
- "ical",
  "keyring",
  "log",
  "mockall",
@@ -4815,7 +4791,6 @@ dependencies = [
  "reqwest",
  "rfd",
  "ring",
- "rrule",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4828,9 +4803,9 @@ dependencies = [
  "tray-icon",
  "url",
  "urlencoding",
- "walkdir",
  "webbrowser",
  "windows 0.54.0",
+ "x11rb",
  "zeroize",
 ]
 

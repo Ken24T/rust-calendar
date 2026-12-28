@@ -1,3 +1,4 @@
+use super::super::displays::Displays;
 use super::container::{render_container_window, ContainerAction, ContainerLayout, DragState};
 use super::render::{render_countdown_card_ui, viewport_builder_for_card, CountdownCardUiAction};
 use crate::services::countdown::{
@@ -56,7 +57,7 @@ pub(in super::super) struct CountdownUiState {
     skip_geometry_frames: u32,
 }
 
-const MAX_PENDING_GEOMETRY_FRAMES: u32 = 120;
+const MAX_PENDING_GEOMETRY_FRAMES: u32 = 5;
 const GEOMETRY_STABILITY_FRAMES: u32 = 4;
 
 /// Request to confirm countdown card deletion
@@ -111,10 +112,6 @@ impl CountdownUiState {
     /// Full reset of all UI state when card positions are reset.
     /// This clears pending geometry, resets container layout completely,
     /// and clears any geometry sampling state to prevent flashing/feedback loops.
-    ///
-    /// IMPORTANT: We clear pending_geometry entirely (not re-populate it) so that
-    /// cards render immediately at their new positions without the hide/show cycle
-    /// that causes flickering.
     pub(in super::super) fn reset_all_ui_state(&mut self) {
         log::info!("Resetting all countdown UI state for position reset");
 
@@ -123,8 +120,7 @@ impl CountdownUiState {
         // Skip geometry change detection for 30 frames to let the window settle
         self.container_layout.skip_geometry_frames = 30;
 
-        // Clear ALL pending geometry - do NOT re-populate!
-        // This ensures cards render immediately at new positions without visibility toggling
+        // Discard any positions from the previous layout.
         self.pending_geometry.clear();
 
         // Clear geometry sampling state
@@ -163,8 +159,6 @@ impl CountdownUiState {
 
     fn pending_geometry_target(
         &mut self,
-        ctx: &Context,
-        viewport_id: egui::ViewportId,
         card_id: CountdownCardId,
     ) -> Option<CountdownCardGeometry> {
         let state = self.pending_geometry.get_mut(&card_id)?;
@@ -177,25 +171,32 @@ impl CountdownUiState {
         // Stop sending commands so the user can move and resize the card.
         log::warn!("Accepting desktop placement for countdown card {card_id:?}");
         self.clear_geometry_wait_state(&card_id);
-        ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(true));
         None
     }
 
     pub(in super::super) fn render_cards(
         &mut self,
         ctx: &Context,
+        displays: &Displays,
         service: &mut CountdownService,
         default_card_width: f32,
         default_card_height: f32,
     ) -> CountdownRenderResult {
         // Branch based on display mode
         match service.display_mode() {
-            CountdownDisplayMode::IndividualWindows => self.render_individual_windows(ctx, service),
-            CountdownDisplayMode::Container => {
-                self.render_container_mode(ctx, service, default_card_width, default_card_height)
+            CountdownDisplayMode::IndividualWindows => {
+                self.render_individual_windows(ctx, displays, service)
             }
+            CountdownDisplayMode::Container => self.render_container_mode(
+                ctx,
+                displays,
+                service,
+                default_card_width,
+                default_card_height,
+            ),
             CountdownDisplayMode::CategoryContainers => self.render_category_containers_mode(
                 ctx,
+                displays,
                 service,
                 default_card_width,
                 default_card_height,
@@ -207,6 +208,7 @@ impl CountdownUiState {
     fn render_container_mode(
         &mut self,
         ctx: &Context,
+        displays: &Displays,
         service: &mut CountdownService,
         default_card_width: f32,
         default_card_height: f32,
@@ -236,6 +238,7 @@ impl CountdownUiState {
         // Render the container
         let actions = render_container_window(
             ctx,
+            displays,
             self.window_backend,
             &cards,
             &card_order,
@@ -339,6 +342,7 @@ impl CountdownUiState {
     fn render_category_containers_mode(
         &mut self,
         ctx: &Context,
+        displays: &Displays,
         service: &mut CountdownService,
         default_card_width: f32,
         default_card_height: f32,
@@ -445,6 +449,7 @@ impl CountdownUiState {
 
             let actions = render_container_window(
                 ctx,
+                displays,
                 self.window_backend,
                 &cat_cards,
                 &cat_card_order,
@@ -588,6 +593,7 @@ impl CountdownUiState {
     fn render_individual_windows(
         &mut self,
         ctx: &Context,
+        displays: &Displays,
         service: &mut CountdownService,
     ) -> CountdownRenderResult {
         let cards = service.cards().to_vec();
@@ -620,9 +626,15 @@ impl CountdownUiState {
 
         let mut category_changes: Vec<(CountdownCardId, CountdownCategoryId)> = Vec::new();
 
-        for card in cards {
+        for (index, mut card) in cards.into_iter().enumerate() {
             let viewport_id = egui::ViewportId::from_hash_of(("countdown_card", card.id.0));
-            let target_geometry = self.pending_geometry_target(ctx, viewport_id, card.id);
+            let saved = card.geometry;
+            card.geometry = displays.place(ctx, viewport_id, saved, index + 1);
+            let temporary = saved != card.geometry;
+            // Both the builder and the retry loop must use the same recovered point.
+            let target_geometry = self
+                .pending_geometry_target(card.id)
+                .map(|g| displays.place(ctx, viewport_id, g, index + 1));
             let waiting_on_geometry = target_geometry.is_some();
             let snapshot = CountdownRenderSnapshot {
                 waiting_on_geometry,
@@ -645,7 +657,7 @@ impl CountdownUiState {
             }
 
             let backend = self.window_backend;
-            let builder = viewport_builder_for_card(&card, waiting_on_geometry, backend);
+            let builder = viewport_builder_for_card(&card, backend);
             let card_clone = card.clone();
             let notification_config = service.notification_config().clone();
             let categories_clone = categories.clone();
@@ -708,8 +720,6 @@ impl CountdownUiState {
                 CountdownCardUiAction::GeometrySettled => {
                     self.clear_geometry_wait_state(&card.id);
                     log::debug!("card {:?} geometry settled", card.id);
-                    ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Focus);
                 }
                 CountdownCardUiAction::GoToDate => {
                     go_to_date_requests.push(GoToDateRequest {
@@ -733,7 +743,7 @@ impl CountdownUiState {
 
             // Measure the child itself. On Wayland the parent's viewport map
             // has no global rect, even while the user is resizing the card.
-            if !skip_geometry_updates && !waiting_on_geometry {
+            if !skip_geometry_updates && !waiting_on_geometry && !temporary {
                 if let Some(current) = measured {
                     if self.record_geometry_sample(card.id, current)
                         && geometry_changed(card.geometry, current)
@@ -805,10 +815,11 @@ impl CountdownUiState {
     }
 
     pub(in super::super) fn prepare_viewports_for_show(&mut self, service: &CountdownService) {
+        self.settings_needs_layout
+            .extend(self.open_settings.iter().copied());
         self.pending_geometry.clear();
         self.geometry_samples.clear();
         self.render_log_state.clear();
-        self.pending_delete_requests.clear();
         self.skip_geometry_frames = 0;
 
         self.container_layout.initialized = false;
@@ -835,9 +846,6 @@ impl CountdownUiState {
             .entry(card_id)
             .or_insert_with(|| GeometrySampleState::new(sample));
 
-        // Check if we have a target geometry we're trying to enforce
-        let target = self.pending_geometry.get(&card_id).map(|p| p.target);
-
         if geometry_changed(entry.last, sample) {
             log::debug!(
                 "card {:?} geometry sample changed {:?} -> {:?}; resetting stability",
@@ -849,25 +857,6 @@ impl CountdownUiState {
             entry.stable_frames = 1;
             entry.delivered = false;
             return false;
-        }
-
-        // If we have a target geometry, only accept stability if the sample matches the target
-        // This prevents accepting geometry that was forced by the OS/window manager
-        if let Some(target_geom) = target {
-            let size_matches = (sample.width - target_geom.width).abs() < 5.0
-                && (sample.height - target_geom.height).abs() < 5.0;
-
-            if !size_matches {
-                log::debug!(
-                    "card {:?} geometry stable at {:?} but doesn't match target {:?}; continuing to enforce",
-                    card_id,
-                    sample,
-                    target_geom
-                );
-                // Keep resetting stability so we don't accept the wrong size
-                entry.stable_frames = 1;
-                return false;
-            }
         }
 
         if entry.stable_frames < GEOMETRY_STABILITY_FRAMES {
@@ -953,15 +942,12 @@ mod tests {
         assert!(wayland.pending_geometry.is_empty());
 
         let mut x11 = CountdownUiState::new(&service, WindowBackend::X11);
-        let ctx = Context::default();
-        let viewport = egui::ViewportId::from_hash_of(("countdown_card", id.0));
+        let builder = viewport_builder_for_card(&service.cards()[0], WindowBackend::X11);
+        assert_ne!(builder.visible, Some(false));
         for _ in 1..MAX_PENDING_GEOMETRY_FRAMES {
-            assert_eq!(
-                x11.pending_geometry_target(&ctx, viewport, id),
-                Some(geometry)
-            );
+            assert_eq!(x11.pending_geometry_target(id), Some(geometry));
         }
-        assert_eq!(x11.pending_geometry_target(&ctx, viewport, id), None);
+        assert_eq!(x11.pending_geometry_target(id), None);
         assert!(x11.pending_geometry.is_empty());
     }
 }

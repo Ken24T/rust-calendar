@@ -111,7 +111,7 @@ impl DayView {
                     Pos2::new(rect.left(), rect.top()),
                     Pos2::new(rect.right(), rect.top()),
                 ],
-                Stroke::new(1.0, line_color),
+                Stroke::new(1.0_f32, line_color),
             );
 
             // Hover effect with cursor change
@@ -360,7 +360,7 @@ impl DayView {
                     ui.painter().rect_stroke(
                         highlight,
                         2.0,
-                        Stroke::new(1.5, Color32::from_rgb(120, 200, 120)),
+                        Stroke::new(1.5_f32, Color32::from_rgb(120, 200, 120)),
                     );
                 }
             }

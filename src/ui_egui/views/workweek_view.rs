@@ -80,7 +80,7 @@ impl WorkWeekView {
         let header_frame = egui::Frame::none()
             .fill(day_strip_palette.header_bg)
             .rounding(egui::Rounding::same(10.0))
-            .stroke(Stroke::new(1.0, day_strip_palette.strip_border))
+            .stroke(Stroke::new(1.0_f32, day_strip_palette.strip_border))
             .inner_margin(Margin {
                 left: 0.0,
                 right: 0.0,
@@ -151,7 +151,7 @@ impl WorkWeekView {
                             egui::Frame::none()
                                 .fill(cell_bg)
                                 .rounding(egui::Rounding::same(6.0))
-                                .stroke(Stroke::new(1.0, border_color))
+                                .stroke(Stroke::new(1.0_f32, border_color))
                                 .inner_margin(Margin::symmetric(6.0, 4.0))
                                 .show(cell_ui, |content_ui| {
                                     content_ui.vertical_centered(|ui| {
@@ -341,7 +341,7 @@ impl WorkWeekView {
         ui.painter().hline(
             header_rect.x_range(),
             header_rect.bottom(),
-            Stroke::new(1.0, day_strip_palette.accent_line),
+            Stroke::new(1.0_f32, day_strip_palette.accent_line),
         );
 
         ui.add_space(8.0);

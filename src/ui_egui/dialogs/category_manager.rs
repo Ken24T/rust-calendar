@@ -130,7 +130,7 @@ pub fn render_category_manager_dialog(
                     // Frame for the category list with fixed height
                     egui::Frame::none()
                         .stroke(egui::Stroke::new(
-                            1.0,
+                            1.0_f32,
                             ui.visuals().widgets.noninteractive.bg_stroke.color,
                         ))
                         .rounding(4.0)

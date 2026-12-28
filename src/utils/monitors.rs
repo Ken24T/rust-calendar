@@ -1,11 +1,10 @@
-//! Cross-platform monitor enumeration for window position validation.
-//!
-//! On Windows, uses the Win32 `EnumDisplayMonitors` / `GetMonitorInfoW` APIs
-//! to return the actual working-area rectangles of every connected monitor.
-//!
-//! On other platforms, falls back to a single-monitor estimate derived from
-//! the egui viewport's `monitor_size` field (or a 1920×1080 default).
-/// A rectangle representing a monitor's working area (excludes taskbar, etc.).
+//! Display rectangles in physical pixels. Only X11 and Windows provide
+//! desktop coordinates that can be used to validate saved window positions.
+
+#[cfg(target_os = "linux")]
+pub mod x11;
+
+/// An active X11 monitor or a Windows working area.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MonitorRect {
     pub x: f32,
@@ -46,6 +45,7 @@ mod platform {
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
     };
+    use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 
     /// Enumerate all connected monitors via the Win32 API.
     /// Returns one `MonitorRect` per monitor using the **working area**
@@ -61,16 +61,6 @@ mod platform {
                 Some(monitor_enum_proc),
                 LPARAM(monitors_ptr),
             );
-        }
-
-        if monitors.is_empty() {
-            log::warn!("Win32 EnumDisplayMonitors returned no monitors; using 1920×1080 default");
-            monitors.push(MonitorRect {
-                x: 0.0,
-                y: 0.0,
-                width: 1920.0,
-                height: 1080.0,
-            });
         }
 
         monitors
@@ -93,50 +83,52 @@ mod platform {
         if GetMonitorInfoW(hmonitor, &mut info).as_bool() {
             // Use rcWork (excludes taskbar) rather than rcMonitor (full area)
             let work = info.rcWork;
-            monitors.push(MonitorRect {
+            let monitor = MonitorRect {
                 x: work.left as f32,
                 y: work.top as f32,
                 width: (work.right - work.left) as f32,
                 height: (work.bottom - work.top) as f32,
-            });
+            };
+            if info.dwFlags & MONITORINFOF_PRIMARY != 0 {
+                monitors.insert(0, monitor);
+            } else {
+                monitors.push(monitor);
+            }
         }
 
         BOOL(1) // continue enumeration
     }
 }
 
-// ── Non-Windows fallback ────────────────────────────────────────────────────
-
-#[cfg(not(target_os = "windows"))]
-mod platform {
-    use super::MonitorRect;
-
-    /// On non-Windows platforms we don't have a reliable way to enumerate
-    /// monitors without pulling in extra dependencies, so we return an empty
-    /// Vec and let the caller fall back to egui's `monitor_size`.
-    pub fn enumerate_monitors() -> Vec<MonitorRect> {
-        Vec::new()
-    }
-}
-
+#[cfg(target_os = "windows")]
 pub use platform::enumerate_monitors;
 
-/// Return the list of real monitor rects.
-/// If the platform API returned nothing, fall back to a single monitor
-/// derived from the provided egui `monitor_size` (or 1920×1080).
+/// A one-off query for callers without a window handle. A Wayland session
+/// can expose DISPLAY too, so only use X11 when there's no Wayland display.
+/// The desktop app instead uses its window handle and a shared connection.
+#[cfg(not(target_os = "windows"))]
+pub fn enumerate_monitors() -> Vec<MonitorRect> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some() {
+        return x11::X11Monitors::default().read();
+    }
+    Vec::new()
+}
+
+/// Compatibility helper for callers explicitly supplying a single-screen
+/// fallback. A missing size is not evidence of a display at the origin.
 pub fn get_available_monitors(egui_monitor_size: Option<(f32, f32)>) -> Vec<MonitorRect> {
     let mut monitors = enumerate_monitors();
-
     if monitors.is_empty() {
-        let (w, h) = egui_monitor_size.unwrap_or((1920.0, 1080.0));
-        monitors.push(MonitorRect {
-            x: 0.0,
-            y: 0.0,
-            width: w,
-            height: h,
-        });
+        if let Some((width, height)) = egui_monitor_size {
+            monitors.push(MonitorRect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            });
+        }
     }
-
     monitors
 }
 
@@ -269,9 +261,14 @@ mod tests {
     }
 
     #[test]
-    fn fallback_when_no_platform_monitors() {
-        let monitors = get_available_monitors(Some((2560.0, 1440.0)));
-        // Should always have at least one
-        assert!(!monitors.is_empty());
+    fn empty_layout_does_not_imply_a_screen_at_the_origin() {
+        assert!(!is_visible_on_any_monitor(
+            &[],
+            0.0,
+            0.0,
+            800.0,
+            600.0,
+            (100.0, 80.0)
+        ));
     }
 }

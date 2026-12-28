@@ -360,11 +360,19 @@ impl CalendarApp {
                     "🔄 Reset Card Positions".to_string()
                 };
 
-                if ui.button(&reset_label)
-                    .on_hover_text("Reset all countdown cards and container to default positions on the primary monitor")
+                let can_position = self.window_backend != super::windowing::WindowBackend::Wayland;
+                if ui
+                    .add_enabled(can_position, egui::Button::new(reset_label))
+                    .on_disabled_hover_text("Wayland controls window positions")
+                    .on_hover_text(
+                        "Reset all cards and containers to defaults on the primary monitor",
+                    )
                     .clicked()
                 {
-                    self.context.countdown_service_mut().reset_all_positions();
+                    let origin = self.state.displays.primary_origin(ui.ctx());
+                    self.context
+                        .countdown_service_mut()
+                        .reset_positions_at(origin);
                     // Full reset of all UI state to prevent flashing from stale state
                     self.countdown_ui.reset_all_ui_state();
                     self.toast_manager.info("Card positions reset to defaults");

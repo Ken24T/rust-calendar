@@ -129,7 +129,7 @@ impl CalendarApp {
                         egui::pos2(x, panel_rect.top()),
                         egui::pos2(x, panel_rect.bottom()),
                     ],
-                    egui::Stroke::new(2.0, ctx.style().visuals.selection.bg_fill),
+                    egui::Stroke::new(2.0_f32, ctx.style().visuals.selection.bg_fill),
                 );
         }
 
