@@ -3,6 +3,7 @@
 use anyhow::{anyhow, Context, Result};
 use reqwest::blocking::Client;
 use reqwest::StatusCode;
+use std::io::Read;
 use std::thread;
 use std::time::Duration;
 
@@ -79,7 +80,7 @@ impl IcsFetcher {
         }
 
         if let Some(content_length) = response.content_length() {
-            if content_length as usize > self.max_response_bytes {
+            if content_length > self.max_response_bytes as u64 {
                 return Err(anyhow!(
                     "ICS response too large ({} bytes > {} bytes)",
                     content_length,
@@ -88,25 +89,29 @@ impl IcsFetcher {
             }
         }
 
-        let bytes = response
-            .bytes()
+        Self::read_body(response, self.max_response_bytes)
+    }
+
+    fn read_body(body: impl Read, limit: usize) -> Result<String> {
+        // Content-Length can be missing or refer to the encoded response.
+        let mut bytes = Vec::new();
+        body.take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
             .context("Failed to read ICS response body")?;
-
-        if bytes.len() > self.max_response_bytes {
-            return Err(anyhow!(
-                "ICS response too large ({} bytes > {} bytes)",
-                bytes.len(),
-                self.max_response_bytes
-            ));
-        }
-
-        let content =
-            String::from_utf8(bytes.to_vec()).context("ICS response is not valid UTF-8")?;
-
-        if !(content.contains("BEGIN:VCALENDAR") || content.contains("BEGIN:VEVENT")) {
-            return Err(anyhow!("Response does not appear to be valid ICS content"));
-        }
-
+        anyhow::ensure!(bytes.len() <= limit, "ICS response exceeds {limit} bytes");
+        let content = String::from_utf8(bytes).context("ICS response is not valid UTF-8")?;
+        let calendar = content.trim_start_matches('\u{feff}').trim();
+        anyhow::ensure!(
+            calendar
+                .lines()
+                .next()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("BEGIN:VCALENDAR"))
+                && calendar
+                    .lines()
+                    .next_back()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("END:VCALENDAR")),
+            "Expected a complete ICS calendar"
+        );
         Ok(content)
     }
 
@@ -118,6 +123,20 @@ impl IcsFetcher {
 #[cfg(test)]
 mod tests {
     use super::IcsFetcher;
+
+    #[test]
+    fn unannounced_body_stops_one_byte_past_the_limit() {
+        let mut input = std::io::Cursor::new(vec![b'x'; 256]);
+        assert!(IcsFetcher::read_body(&mut input, 32).is_err());
+        assert_eq!(input.position(), 33);
+        let calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
+        assert_eq!(
+            IcsFetcher::read_body(calendar.as_bytes(), calendar.len()).unwrap(),
+            calendar
+        );
+        assert!(IcsFetcher::read_body(&b"BEGIN:VCALENDAR"[..], 256).is_err());
+        assert!(IcsFetcher::read_body(&[0xff][..], 256).is_err());
+    }
 
     #[test]
     fn test_redact_url_google_ics() {

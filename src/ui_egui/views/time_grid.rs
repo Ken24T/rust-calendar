@@ -12,7 +12,7 @@ use super::time_grid_cell::{render_time_cell, TimeCellConfig};
 use super::week_shared::{
     EventInteractionResult, COLUMN_SPACING, SLOT_HEIGHT, SLOT_INTERVAL, TIME_LABEL_WIDTH,
 };
-use super::{event_time_segment_for_date, AutoFocusRequest, CountdownRequest};
+use super::{AutoFocusRequest, CountdownRequest};
 use crate::models::event::Event;
 use crate::services::database::Database;
 
@@ -114,49 +114,13 @@ pub fn render_time_grid(
 
                 // Day columns
                 for (day_idx, date) in dates.iter().enumerate() {
-                    let slot_start = time;
-                    let slot_end = {
-                        let total_minutes = hour * 60 + (minute + SLOT_INTERVAL);
-                        let end_hour = (total_minutes / 60) as u32;
-                        let end_minute = (total_minutes % 60) as u32;
-                        if end_hour >= 24 {
-                            NaiveTime::from_hms_opt(23, 59, 59).unwrap()
-                        } else {
-                            NaiveTime::from_hms_opt(end_hour, end_minute, 0).unwrap()
-                        }
-                    };
-
-                    // Categorize events for this slot
-                    let mut starting_events: Vec<&Event> = Vec::new();
-                    let mut continuing_events: Vec<&Event> = Vec::new();
-
-                    let slot_start_dt = date.and_time(slot_start);
-                    let slot_end_dt = date.and_time(slot_end);
-
-                    for event in events.iter() {
-                        let Some((segment_start, segment_end)) =
-                            event_time_segment_for_date(event, *date)
-                        else {
-                            continue;
-                        };
-
-                        if segment_start >= slot_end_dt || segment_end <= slot_start_dt {
-                            continue;
-                        }
-
-                        if segment_start >= slot_start_dt && segment_start < slot_end_dt {
-                            starting_events.push(event);
-                        } else if segment_start < slot_start_dt {
-                            continuing_events.push(event);
-                        }
-                    }
+                    let slot = super::time_slots::TimeSlot::new(*date, time);
+                    let (starting_events, continuing_events) = slot.events(events);
 
                     let cell_result = render_time_cell(
                         ui,
                         col_width,
-                        *date,
-                        time,
-                        slot_end,
+                        slot,
                         is_hour_start,
                         &starting_events,
                         &continuing_events,

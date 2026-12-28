@@ -124,7 +124,7 @@ pub fn event_display_end_date(event: &Event) -> NaiveDate {
     let end_date = event.end.date_naive();
 
     let midnight = NaiveTime::from_hms_opt(0, 0, 0).unwrap();
-    if event.all_day && event.end.time() == midnight && end_date > start_date {
+    if event.end.time() == midnight && end_date > start_date {
         end_date.pred_opt().unwrap_or(end_date)
     } else {
         end_date

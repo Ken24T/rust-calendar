@@ -1,0 +1,343 @@
+use super::safety_tests::database;
+use super::*;
+use crate::services::database::Database;
+use std::cell::Cell;
+
+fn payload() -> GoogleEventsSyncPayload {
+    GoogleCalendarApiClient::parse_events_response_body(
+        r#"{
+        "items":[{"id":"one","iCalUID":"test-id","etag":"initial","summary":"Original",
+            "start":{"dateTime":"2026-12-20T09:00:00Z"},"end":{"dateTime":"2026-12-20T10:00:00Z"}}],
+        "nextSyncToken":"new-cursor"}"#,
+    )
+    .unwrap()
+}
+
+fn source(conn: &Connection) -> CalendarSource {
+    CalendarSourceService::new(conn)
+        .get_by_id(1)
+        .unwrap()
+        .unwrap()
+}
+
+fn queued_db() -> Database {
+    let db = database();
+    let conn = db.connection();
+    conn.execute_batch("UPDATE calendar_sources SET sync_capability='read_write'")
+        .unwrap();
+    CalendarSyncEngine::new(conn)
+        .unwrap()
+        .sync_source_from_google_payload(1, payload())
+        .unwrap();
+    edit(conn, "Edited");
+    db
+}
+
+fn edit(conn: &Connection, title: &str) {
+    let events = EventService::new(conn);
+    let mut event = events.list_all().unwrap().remove(0);
+    event.title = title.into();
+    events.update_local(&event).unwrap();
+}
+
+fn expire(conn: &Connection) {
+    conn.execute_batch("UPDATE outbound_sync_operations SET claim_until=0")
+        .unwrap();
+}
+
+#[test]
+fn cursor_failure_rolls_back_the_whole_google_page() {
+    let db = database();
+    let conn = db.connection();
+    conn.execute_batch(
+        "UPDATE calendar_sources SET api_sync_token='previous';
+        CREATE TEMP TRIGGER reject_cursor BEFORE UPDATE OF api_sync_token ON calendar_sources
+        BEGIN SELECT RAISE(ABORT,'cursor failure'); END;",
+    )
+    .unwrap();
+    let engine = CalendarSyncEngine::new(conn).unwrap();
+    assert!(engine
+        .sync_source_from_google_payload(1, payload())
+        .is_err());
+    assert_eq!(source(conn).api_sync_token.as_deref(), Some("previous"));
+    assert!(EventService::new(conn).list_all().unwrap().is_empty());
+    assert!(EventSyncMapService::new(conn)
+        .list_by_source_id(1)
+        .unwrap()
+        .is_empty());
+    assert!(EventSyncMapService::new(conn)
+        .get_remote_metadata(1, "test-id")
+        .unwrap()
+        .is_none());
+    conn.execute_batch("DROP TRIGGER reject_cursor").unwrap();
+    assert_eq!(
+        engine
+            .sync_source_from_google_payload(1, payload())
+            .unwrap()
+            .created,
+        1
+    );
+    assert_eq!(source(conn).api_sync_token.as_deref(), Some("new-cursor"));
+}
+
+#[test]
+fn competing_connections_cannot_both_claim_or_finish_the_same_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calendar.db");
+    {
+        let db = Database::new(path.to_str().unwrap()).unwrap();
+        db.initialize_schema().unwrap();
+        db.connection()
+            .execute_batch(
+                "INSERT INTO calendar_sources(id,name,ics_url,sync_capability)
+          VALUES (1,'Concurrent','https://example.com/test.ics','read_write')",
+            )
+            .unwrap();
+        OutboundSyncService::new(db.connection())
+            .enqueue_delete_for_identity(1, "test-id", None)
+            .unwrap();
+    }
+    let barrier = std::sync::Barrier::new(2);
+    let first = std::thread::scope(|scope| {
+        let claim = || {
+            let db = Database::new(path.to_str().unwrap()).unwrap();
+            barrier.wait();
+            OutboundSyncService::new(db.connection())
+                .claim_next(1)
+                .unwrap()
+        };
+        let a = scope.spawn(claim);
+        let b = scope.spawn(claim);
+        a.join()
+            .unwrap()
+            .xor(b.join().unwrap())
+            .expect("exactly one claim")
+    });
+    let db = Database::new(path.to_str().unwrap()).unwrap();
+    let conn = db.connection();
+    let queue = OutboundSyncService::new(conn);
+    assert!(queue.claim_next(1).unwrap().is_none());
+    expire(conn);
+    let second = queue.claim_next(1).unwrap().unwrap();
+    assert!(!queue
+        .finish_claim(&first, |_| panic!("expired owner"))
+        .unwrap());
+    assert!(queue
+        .finish_claim(&second, |id| queue.mark_operation_completed(id))
+        .unwrap());
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().completed, 1);
+}
+
+#[test]
+fn late_responses_do_not_acknowledge_newer_edits() {
+    let db = queued_db();
+    let conn = db.connection();
+    let engine = CalendarSyncEngine::new(conn).unwrap();
+    let queue = OutboundSyncService::new(conn);
+    let current = source(conn);
+    let first = queue.claim_next(1).unwrap().unwrap();
+    assert!(engine
+        .commit_google_payload(1, payload(), Some(&current))
+        .is_err());
+    edit(conn, "Newer");
+    assert!(queue.claim_next(1).unwrap().is_none());
+    assert!(!queue
+        .finish_claim(&first, |_| panic!("superseded edit"))
+        .unwrap());
+    assert!(engine
+        .commit_google_payload(1, payload(), Some(&current))
+        .is_err());
+    let newer = queue.claim_next(1).unwrap().unwrap();
+    assert!(newer.operation.payload_json.unwrap().contains("Newer"));
+    assert_eq!(
+        EventService::new(conn).list_all().unwrap()[0].title,
+        "Newer"
+    );
+}
+
+struct Provider<'a> {
+    conn: &'a Connection,
+    remote: Option<GoogleRemoteEvent>,
+    reads: Cell<usize>,
+    writes: Cell<usize>,
+}
+
+impl<'a> Provider<'a> {
+    fn new(conn: &'a Connection, remote: Option<GoogleRemoteEvent>) -> Self {
+        Self {
+            conn,
+            remote,
+            reads: Cell::new(0),
+            writes: Cell::new(0),
+        }
+    }
+}
+
+impl GoogleOutboundWriter for Provider<'_> {
+    fn get_event(&self, _: &CalendarSource, id: &str) -> Result<Option<GoogleRemoteEvent>> {
+        assert!(self.conn.is_autocommit());
+        assert_eq!(id, "one");
+        self.reads.set(self.reads.get() + 1);
+        Ok(self.remote.clone())
+    }
+    fn update_event(
+        &self,
+        _: &CalendarSource,
+        id: &str,
+        _: &str,
+        etag: Option<&str>,
+    ) -> Result<GoogleRemoteEvent> {
+        assert!(self.conn.is_autocommit());
+        assert_eq!(id, "one");
+        assert_eq!(etag, Some("initial"));
+        self.writes.set(self.writes.get() + 1);
+        let mut result = payload().items.remove(0);
+        result.etag = Some("changed".into());
+        result.event = Some(EventService::new(self.conn).list_all()?.remove(0));
+        Ok(result)
+    }
+    fn delete_event(&self, _: &CalendarSource, _: &str, _: Option<&str>) -> Result<()> {
+        panic!("must not repeat an already applied delete")
+    }
+    fn detached_instance(&self, _: &CalendarSource, _: &str, _: &str) -> Result<GoogleRemoteEvent> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn an_interruption_after_the_remote_write_does_not_repeat_it() {
+    let db = queued_db();
+    let conn = db.connection();
+    let engine = CalendarSyncEngine::new(conn).unwrap();
+    let queue = OutboundSyncService::new(conn);
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER reject_completion BEFORE UPDATE ON outbound_sync_operations
+        WHEN NEW.status='completed' BEGIN SELECT RAISE(ABORT,'lost acknowledgement'); END;",
+    )
+    .unwrap();
+    let writer = Provider::new(conn, None);
+    assert!(engine
+        .process_pending_outbound_operations(&source(conn), &writer)
+        .is_err());
+    assert_eq!(writer.writes.get(), 1);
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().processing, 1);
+    assert!(source(conn).last_push_at.is_none());
+    let maps = EventSyncMapService::new(conn);
+    assert_eq!(
+        maps.get_remote_metadata(1, "test-id")
+            .unwrap()
+            .unwrap()
+            .remote_etag
+            .as_deref(),
+        Some("initial")
+    );
+    conn.execute_batch("DROP TRIGGER reject_completion")
+        .unwrap();
+    expire(conn);
+    let mut remote = payload().items.remove(0);
+    remote.etag = Some("changed".into());
+    remote.event.as_mut().unwrap().title = "Edited".into();
+    let writer = Provider::new(conn, Some(remote));
+    engine
+        .process_pending_outbound_operations(&source(conn), &writer)
+        .unwrap();
+    assert_eq!((writer.reads.get(), writer.writes.get()), (1, 0));
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().completed, 1);
+    assert!(source(conn).last_push_at.is_some());
+    assert_eq!(
+        maps.get_remote_metadata(1, "test-id")
+            .unwrap()
+            .unwrap()
+            .remote_etag
+            .as_deref(),
+        Some("changed")
+    );
+}
+
+#[test]
+fn stale_legacy_claim_checks_the_server_and_respects_a_newer_version() {
+    for changed in [false, true] {
+        let db = queued_db();
+        let conn = db.connection();
+        conn.execute_batch("UPDATE outbound_sync_operations SET status='processing',updated_at='2000-01-01T00:00:00Z'").unwrap();
+        let mut remote = payload().items.remove(0);
+        if changed {
+            remote.etag = Some("different".into());
+        }
+        let writer = Provider::new(conn, Some(remote));
+        CalendarSyncEngine::new(conn)
+            .unwrap()
+            .process_pending_outbound_operations(&source(conn), &writer)
+            .unwrap();
+        assert_eq!(writer.reads.get(), 1);
+        assert_eq!(writer.writes.get(), usize::from(!changed));
+        let stats = OutboundSyncService::new(conn)
+            .queue_stats_for_source(1)
+            .unwrap();
+        assert_eq!(stats.failed, i64::from(changed));
+        assert_eq!(stats.completed, i64::from(!changed));
+    }
+}
+
+#[test]
+fn recovered_delete_checks_for_already_removed_event() {
+    let db = queued_db();
+    let conn = db.connection();
+    let events = EventService::new(conn);
+    events
+        .delete_local(events.list_all().unwrap()[0].id.unwrap())
+        .unwrap();
+    let queue = OutboundSyncService::new(conn);
+    queue.claim_next(1).unwrap().unwrap();
+    expire(conn);
+    let writer = Provider::new(conn, None);
+    CalendarSyncEngine::new(conn)
+        .unwrap()
+        .process_pending_outbound_operations(&source(conn), &writer)
+        .unwrap();
+    assert_eq!(writer.reads.get(), 1);
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().completed, 1);
+    assert!(EventSyncMapService::new(conn)
+        .get_remote_metadata(1, "test-id")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn manual_retry_checks_the_provider_even_after_a_lost_response() {
+    let db = queued_db();
+    let conn = db.connection();
+    let queue = OutboundSyncService::new(conn);
+    let claim = queue.claim_next(1).unwrap().unwrap();
+    queue
+        .finish_claim(&claim, |id| {
+            queue.mark_operation_failed_with_retry(id, 1, 1, "Timeout")
+        })
+        .unwrap();
+    assert_eq!(queue.reset_failed_for_source(1).unwrap(), 1);
+    let mut remote = payload().items.remove(0);
+    remote.event.as_mut().unwrap().title = "Edited".into();
+    remote.etag = Some("changed".into());
+    let writer = Provider::new(conn, Some(remote));
+    CalendarSyncEngine::new(conn)
+        .unwrap()
+        .process_pending_outbound_operations(&source(conn), &writer)
+        .unwrap();
+    assert_eq!((writer.reads.get(), writer.writes.get()), (1, 0));
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().completed, 1);
+}
+
+#[test]
+fn bulk_retry_leaves_open_conflicts_for_explicit_review() {
+    let db = queued_db();
+    let conn = db.connection();
+    let mut changed = payload();
+    changed.items[0].event.as_mut().unwrap().title = "Remote edit".into();
+    CalendarSyncEngine::new(conn)
+        .unwrap()
+        .sync_source_from_google_payload(1, changed)
+        .unwrap();
+    let queue = OutboundSyncService::new(conn);
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().failed, 1);
+    assert_eq!(queue.reset_failed_for_source(1).unwrap(), 0);
+}

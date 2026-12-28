@@ -37,9 +37,7 @@ pub struct TimeCellConfig {
 pub fn render_time_cell(
     ui: &mut egui::Ui,
     col_width: f32,
-    date: NaiveDate,
-    time: NaiveTime,
-    slot_end: NaiveTime,
+    slot: super::time_slots::TimeSlot,
     is_hour_start: bool,
     starting_events: &[&Event],
     continuing_events: &[&Event],
@@ -55,6 +53,9 @@ pub fn render_time_cell(
     focus_request: &mut Option<AutoFocusRequest>,
     config: &TimeCellConfig,
 ) -> EventInteractionResult {
+    let date = slot.start.date();
+    let time = slot.start.time();
+    let slot_end = slot.end_time();
     let mut result = EventInteractionResult::default();
     let today = Local::now().date_naive();
     let is_today = date == today;
@@ -124,8 +125,6 @@ pub fn render_time_cell(
 
     // Track (rect, event, is_starting, is_ending) for resize handle visibility
     let mut event_hitboxes: Vec<(Rect, Event, bool, bool)> = Vec::new();
-    let slot_start_dt = date.and_time(time);
-    let slot_end_dt = date.and_time(slot_end);
 
     // Draw continuing events first
     for event in continuing_events {
@@ -133,8 +132,8 @@ pub fn render_time_cell(
         let segment_end = event_time_segment_for_date(event, date)
             .map(|(_, end)| end)
             .unwrap_or_else(|| event.end.naive_local());
-        let is_ending = segment_end > slot_start_dt && segment_end <= slot_end_dt;
-        let continues_to_next_slot = segment_end > slot_end_dt;
+        let is_ending = slot.ends_in_slot(event);
+        let continues_to_next_slot = segment_end > slot.end;
 
         let event_rect = render_event_continuation(ui, rect, event, continues_to_next_slot);
         // Continuing events never show top handle (they started earlier)
@@ -153,8 +152,8 @@ pub fn render_time_cell(
         let segment_end = event_time_segment_for_date(event, date)
             .map(|(_, end)| end)
             .unwrap_or_else(|| event.end.naive_local());
-        let is_ending = segment_end > slot_start_dt && segment_end <= slot_end_dt;
-        let continues_to_next_slot = segment_end > slot_end_dt;
+        let is_ending = slot.ends_in_slot(event);
+        let continues_to_next_slot = segment_end > slot.end;
 
         let event_rect = render_event_in_cell(
             ui,
@@ -164,8 +163,12 @@ pub fn render_time_cell(
             event_is_synced,
             continues_to_next_slot,
         );
-        // Starting events always show top handle
-        event_hitboxes.push((event_rect, (*event).clone(), true, is_ending));
+        event_hitboxes.push((
+            event_rect,
+            (*event).clone(),
+            slot.starts_in_slot(event),
+            is_ending,
+        ));
     }
 
     // Build resize handle info for each event

@@ -790,7 +790,7 @@ pub fn render_calendar_sync_section(
                                                 reset_count
                                             )
                                         } else {
-                                            "No retryable failed outbound operations were reset; broken mappings need manual recovery"
+                                            "No pushes to retry. Check for open conflicts or broken mappings."
                                                 .to_string()
                                         });
                                         state.source_error_message = None;

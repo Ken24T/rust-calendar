@@ -3,10 +3,12 @@ use crate::models::event::Event;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, NaiveDate, NaiveTime};
 
+#[cfg(test)]
+mod boundary_tests;
 mod daily;
 mod monthly;
 mod parser;
-mod utils;
+pub(super) mod utils;
 mod weekly;
 mod yearly;
 
@@ -27,7 +29,7 @@ impl<'a> EventService<'a> {
     }
 
     /// Expand recurring events into individual occurrences within the date range.
-    /// All-day events include overlapping days and exclude their midnight end.
+    /// Events overlap the lower bound only while they are still in progress.
     pub fn expand_recurring_events(
         &self,
         start: DateTime<Local>,
@@ -37,15 +39,9 @@ impl<'a> EventService<'a> {
         let mut expanded_events = Vec::new();
 
         for event in base_events {
-            if event
-                .recurrence_rule
-                .as_deref()
-                .is_some_and(|rule| !rule.is_empty() && rule != "None")
-            {
+            if event.is_recurring() {
                 expanded_events.extend(self.generate_occurrences(&event, start, end)?);
-            } else if !event.all_day || event.end > start {
-                // The database query includes events ending exactly at the
-                // lower bound. For all-day events that midnight is exclusive.
+            } else {
                 expanded_events.push(event);
             }
         }

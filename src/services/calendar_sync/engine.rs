@@ -1,10 +1,16 @@
 #![allow(dead_code)]
 
-use std::collections::HashSet;
+mod ics;
+mod outbound;
+#[cfg(test)]
+mod queue_tests;
+#[cfg(test)]
+mod safety_tests;
+
 use std::time::Instant;
 
-use anyhow::{anyhow, Context, Result};
-use chrono::{Duration, Local};
+use anyhow::{anyhow, Result};
+use chrono::Local;
 use rusqlite::Connection;
 
 use crate::models::event::Event;
@@ -17,9 +23,9 @@ use crate::models::sync_conflict::{
     SYNC_CONFLICT_REASON_LOCAL_DELETE_PENDING, SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING,
     SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
 };
+use crate::services::database::write_transaction;
 use crate::services::event::EventService;
 use crate::services::google_account::GoogleAccountService;
-use crate::services::icalendar::import::{self, ImportedIcsEvent};
 use crate::services::outbound_sync::OutboundSyncService;
 use crate::services::sync_conflict::SyncConflictService;
 
@@ -64,6 +70,8 @@ pub struct CalendarSyncEngine<'a> {
 
 #[derive(Debug, Error)]
 enum OutboundOperationError {
+    #[error("Google event changed during an interrupted write. Review the remote event before retrying.")]
+    RemoteChanged,
     #[error("Parent remote metadata for '{external_uid}' is missing remote_event_id")]
     MissingParentRemoteEventId { external_uid: String },
     #[error("Remote metadata for '{external_uid}' is missing remote_event_id")]
@@ -94,7 +102,7 @@ impl<'a> CalendarSyncEngine<'a> {
         } else {
             self.fetcher
                 .fetch_ics(&source.ics_url)
-                .and_then(|ics| self.sync_source_from_ics(source_id, &ics))
+                .and_then(|ics| self.apply_ics(&source, &ics))
         };
 
         match result {
@@ -163,26 +171,6 @@ impl<'a> CalendarSyncEngine<'a> {
         }
     }
 
-    pub fn sync_source_from_ics(&self, source_id: i64, ics_content: &str) -> Result<SyncRunResult> {
-        let source_service = CalendarSourceService::new(self.conn);
-        let source = source_service
-            .get_by_id(source_id)?
-            .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-
-        let imported = import::from_str_with_metadata(ics_content)?;
-
-        if imported.is_empty() && ics_content.contains("BEGIN:VEVENT") {
-            return Err(anyhow!(
-                "ICS payload contained VEVENT markers but no events were parsed; aborting sync to avoid accidental deletions"
-            ));
-        }
-
-        let (filtered, skipped_filtered) = Self::filter_imported_by_window(&source, imported);
-        let mut result = self.apply_imported(source_id, filtered)?;
-        result.skipped_filtered = skipped_filtered;
-        Ok(result)
-    }
-
     pub fn preview_source(&self, source_id: i64) -> Result<SyncRunResult> {
         let source_service = CalendarSourceService::new(self.conn);
         let source = source_service
@@ -196,30 +184,6 @@ impl<'a> CalendarSyncEngine<'a> {
                 .fetch_ics(&source.ics_url)
                 .and_then(|ics| self.preview_source_from_ics(source_id, &ics))
         }
-    }
-
-    pub fn preview_source_from_ics(
-        &self,
-        source_id: i64,
-        ics_content: &str,
-    ) -> Result<SyncRunResult> {
-        let source_service = CalendarSourceService::new(self.conn);
-        let source = source_service
-            .get_by_id(source_id)?
-            .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-
-        let imported = import::from_str_with_metadata(ics_content)?;
-
-        if imported.is_empty() && ics_content.contains("BEGIN:VEVENT") {
-            return Err(anyhow!(
-                "ICS payload contained VEVENT markers but no events were parsed; aborting preview"
-            ));
-        }
-
-        let (filtered, skipped_filtered) = Self::filter_imported_by_window(&source, imported);
-        let mut result = self.preview_imported(source_id, filtered)?;
-        result.skipped_filtered = skipped_filtered;
-        Ok(result)
     }
 
     pub fn sync_all_enabled_sources(&self) -> Result<SyncBatchResult> {
@@ -246,11 +210,33 @@ impl<'a> CalendarSyncEngine<'a> {
         source_id: i64,
         payload: GoogleEventsSyncPayload,
     ) -> Result<SyncRunResult> {
-        let mut result = self.reconcile_google_payload(source_id, &payload, true)?;
-        let source_service = CalendarSourceService::new(self.conn);
-        source_service.set_api_sync_token(source_id, payload.next_sync_token.as_deref())?;
-        result.source_id = source_id;
-        Ok(result)
+        self.commit_google_payload(source_id, payload, None)
+    }
+
+    fn commit_google_payload(
+        &self,
+        source_id: i64,
+        payload: GoogleEventsSyncPayload,
+        fetched_for: Option<&CalendarSource>,
+    ) -> Result<SyncRunResult> {
+        write_transaction(self.conn, || {
+            let queue = OutboundSyncService::new(self.conn).queue_stats_for_source(source_id)?;
+            anyhow::ensure!(
+                queue.processing == 0,
+                "A calendar write is still in progress"
+            );
+            if let Some(expected) = fetched_for {
+                let current = CalendarSourceService::new(self.conn).get_by_id(source_id)?;
+                anyhow::ensure!(
+                    current.as_ref() == Some(expected) && queue.pending == 0,
+                    "Calendar changed while Google updates were being fetched. Please retry."
+                );
+            }
+            let result = self.reconcile_google_payload(source_id, &payload, true)?;
+            CalendarSourceService::new(self.conn)
+                .set_api_sync_token(source_id, payload.next_sync_token.as_deref())?;
+            Ok(result)
+        })
     }
 
     pub(crate) fn preview_source_from_google_payload(
@@ -259,147 +245,6 @@ impl<'a> CalendarSyncEngine<'a> {
         payload: GoogleEventsSyncPayload,
     ) -> Result<SyncRunResult> {
         self.reconcile_google_payload(source_id, &payload, false)
-    }
-
-    fn apply_imported(
-        &self,
-        source_id: i64,
-        imported_events: Vec<ImportedIcsEvent>,
-    ) -> Result<SyncRunResult> {
-        let mut result = SyncRunResult {
-            source_id,
-            ..SyncRunResult::default()
-        };
-
-        let source_service = CalendarSourceService::new(self.conn);
-        let source = source_service
-            .get_by_id(source_id)?
-            .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-
-        let map_service = EventSyncMapService::new(self.conn);
-        let event_service = EventService::new(self.conn);
-
-        let mut seen_uids: HashSet<String> = HashSet::new();
-
-        for imported in imported_events {
-            let Some(uid) = Self::effective_uid(&imported) else {
-                result.skipped_missing_uid += 1;
-                continue;
-            };
-
-            if !seen_uids.insert(uid.clone()) {
-                result.skipped_duplicate_uid += 1;
-                continue;
-            }
-
-            match map_service.get_by_source_and_uid(source_id, &uid)? {
-                Some(existing_map) => {
-                    if let Some(existing_event) = event_service.get(existing_map.local_event_id)? {
-                        if Self::is_effectively_unchanged(&existing_event, &imported.event) {
-                            result.unchanged += 1;
-                        } else {
-                            let mut updated_event = imported.event.clone();
-                            updated_event.id = existing_event.id;
-                            updated_event.created_at = existing_event.created_at;
-                            event_service.update(&updated_event)?;
-                            result.updated += 1;
-                        }
-                    } else {
-                        let created_event = event_service
-                            .create(imported.event.clone())
-                            .context("Failed to create event for stale mapping")?;
-
-                        map_service
-                            .delete_by_source_and_uid(source_id, &uid)
-                            .context("Failed to remove stale mapping")?;
-
-                        map_service
-                            .create(EventSyncMap {
-                                id: None,
-                                source_id,
-                                external_uid: uid.clone(),
-                                local_event_id: created_event.id.ok_or_else(|| {
-                                    anyhow!("Created event missing ID for mapping")
-                                })?,
-                                external_last_modified: imported.raw_last_modified.clone(),
-                                external_etag_hash: None,
-                                last_seen_at: Some(chrono::Local::now().to_rfc3339()),
-                                first_missing_at: None,
-                                purge_after_at: None,
-                            })
-                            .context("Failed to create replacement mapping")?;
-
-                        result.created += 1;
-                        continue;
-                    }
-
-                    map_service.touch_last_seen(source_id, &uid)?;
-                }
-                None => {
-                    let created_event = event_service
-                        .create(imported.event.clone())
-                        .context("Failed to create imported event")?;
-
-                    map_service
-                        .create(EventSyncMap {
-                            id: None,
-                            source_id,
-                            external_uid: uid.clone(),
-                            local_event_id: created_event
-                                .id
-                                .ok_or_else(|| anyhow!("Created event missing ID for mapping"))?,
-                            external_last_modified: imported.raw_last_modified.clone(),
-                            external_etag_hash: None,
-                            last_seen_at: Some(chrono::Local::now().to_rfc3339()),
-                            first_missing_at: None,
-                            purge_after_at: None,
-                        })
-                        .context("Failed to create event mapping")?;
-
-                    result.created += 1;
-                }
-            }
-        }
-
-        let existing_maps = map_service.list_by_source_id(source_id)?;
-        let now = Local::now();
-        let grace_minutes = (source.poll_interval_minutes.max(1) * 3).max(30);
-        for mapping in existing_maps {
-            if !seen_uids.contains(&mapping.external_uid) {
-                let should_purge = mapping
-                    .purge_after_at
-                    .as_deref()
-                    .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-                    .map(|dt| now >= dt.with_timezone(&Local))
-                    .unwrap_or(false);
-
-                if should_purge {
-                    map_service
-                        .delete_by_source_and_uid(source_id, &mapping.external_uid)
-                        .context("Failed to delete reconciled mapping")?;
-
-                    if event_service.get(mapping.local_event_id)?.is_some() {
-                        event_service
-                            .delete(mapping.local_event_id)
-                            .context("Failed to delete reconciled local event")?;
-                    }
-                    result.deleted += 1;
-                } else {
-                    let first_missing_at = now.to_rfc3339();
-                    let purge_after_at = (now + Duration::minutes(grace_minutes)).to_rfc3339();
-                    map_service
-                        .mark_missing(
-                            source_id,
-                            &mapping.external_uid,
-                            &first_missing_at,
-                            &purge_after_at,
-                        )
-                        .context("Failed to stage reconciled deletion")?;
-                }
-            }
-        }
-
-        Ok(result)
     }
 
     fn sync_source_from_google_api(&self, source_id: i64) -> Result<SyncRunResult> {
@@ -414,18 +259,25 @@ impl<'a> CalendarSyncEngine<'a> {
 
         self.process_pending_outbound_operations(&source, &client)?;
 
-        match client.fetch_events_incremental(&source) {
-            Ok(payload) => self.sync_source_from_google_payload(source_id, payload),
+        // Reload after writes, which may have advanced the last push time.
+        let current = source_service
+            .get_by_id(source_id)?
+            .ok_or_else(|| anyhow!("Source removed during sync"))?;
+        anyhow::ensure!(
+            current.ics_url == source.ics_url && current.sync_capability == source.sync_capability,
+            "Google calendar connection changed during sync"
+        );
+        let payload = match client.fetch_events_incremental(&current) {
+            Ok(payload) => payload,
             Err(err) if Self::should_reset_api_sync_token(&err) => {
-                source_service.set_api_sync_token(source_id, None)?;
-                let refreshed_source = source_service
-                    .get_by_id(source_id)?
-                    .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-                let payload = client.fetch_events_incremental(&refreshed_source)?;
-                self.sync_source_from_google_payload(source_id, payload)
+                // Retain the last stored cursor until the full refresh commits.
+                let mut refreshed_source = current.clone();
+                refreshed_source.api_sync_token = None;
+                client.fetch_events_incremental(&refreshed_source)?
             }
-            Err(err) => Err(err),
-        }
+            Err(err) => return Err(err),
+        };
+        self.commit_google_payload(source_id, payload, Some(&current))
     }
 
     fn preview_source_from_google_api(&self, source_id: i64) -> Result<SyncRunResult> {
@@ -449,169 +301,6 @@ impl<'a> CalendarSyncEngine<'a> {
         };
 
         self.preview_source_from_google_payload(source_id, payload)
-    }
-
-    fn process_pending_outbound_operations<W: GoogleOutboundWriter>(
-        &self,
-        source: &CalendarSource,
-        writer: &W,
-    ) -> Result<()> {
-        let source_id = source.id.ok_or_else(|| {
-            anyhow!("Calendar source ID is required to process outbound operations")
-        })?;
-        let outbound_service = OutboundSyncService::new(self.conn);
-        let operations = outbound_service.list_runnable_for_source(source_id, 100)?;
-
-        for operation in operations {
-            let Some(operation_id) = operation.id else {
-                continue;
-            };
-
-            outbound_service.mark_operation_processing(operation_id)?;
-
-            let result = self.process_single_outbound_operation(source, writer, &operation);
-            match result {
-                Ok(()) => {
-                    outbound_service.mark_operation_completed(operation_id)?;
-                    CalendarSourceService::new(self.conn).mark_last_push_now(source_id)?;
-                }
-                Err(err) => {
-                    if Self::is_terminal_outbound_error(&err) {
-                        outbound_service.mark_operation_failed(operation_id, &err.to_string())?;
-                    } else {
-                        outbound_service.mark_operation_failed_with_retry(
-                            operation_id,
-                            operation.attempt_count + 1,
-                            source.poll_interval_minutes,
-                            &err.to_string(),
-                        )?;
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn process_single_outbound_operation<W: GoogleOutboundWriter>(
-        &self,
-        source: &CalendarSource,
-        writer: &W,
-        operation: &OutboundSyncOperation,
-    ) -> Result<()> {
-        let source_id = source
-            .id
-            .ok_or_else(|| anyhow!("Calendar source ID is required to push outbound operations"))?;
-        let external_uid = operation
-            .external_uid
-            .as_deref()
-            .ok_or_else(|| anyhow!("Outbound operation is missing external_uid"))?;
-        let map_service = EventSyncMapService::new(self.conn);
-
-        match operation.operation_type.as_str() {
-            OUTBOUND_OPERATION_CREATE => {
-                let payload_json = operation
-                    .payload_json
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("Outbound create operation is missing payload_json"))?;
-                let (parent_external_uid, _) = external_uid.split_once("::RID::").ok_or_else(|| {
-                    anyhow!(
-                        "Outbound create for '{}' is unsupported without detached instance identity",
-                        external_uid
-                    )
-                })?;
-                let parent_remote = map_service
-                    .get_remote_metadata(source_id, parent_external_uid)?
-                    .and_then(|metadata| metadata.remote_event_id)
-                    .ok_or_else(|| OutboundOperationError::MissingParentRemoteEventId {
-                        external_uid: parent_external_uid.to_string(),
-                    })?;
-                let remote = writer.patch_detached_instance(
-                    source,
-                    &parent_remote,
-                    external_uid,
-                    payload_json,
-                )?;
-                self.complete_outbound_upsert(
-                    source_id,
-                    external_uid,
-                    operation.local_event_id,
-                    &remote,
-                )
-            }
-            OUTBOUND_OPERATION_DELETE => {
-                let remote_event_id = map_service
-                    .get_remote_metadata(source_id, external_uid)?
-                    .and_then(|metadata| metadata.remote_event_id);
-
-                if let Some(remote_event_id) = remote_event_id {
-                    writer.delete_event(source, &remote_event_id)?;
-                }
-
-                self.clear_remote_identity_tracking(&map_service, source_id, external_uid)?;
-                Ok(())
-            }
-            _ => {
-                let payload_json = operation
-                    .payload_json
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("Outbound update operation is missing payload_json"))?;
-                let remote_event_id = map_service
-                    .get_remote_metadata(source_id, external_uid)?
-                    .and_then(|metadata| metadata.remote_event_id)
-                    .ok_or_else(|| OutboundOperationError::MissingRemoteEventId {
-                        external_uid: external_uid.to_string(),
-                    })?;
-                let remote = writer.update_event(source, &remote_event_id, payload_json)?;
-                self.complete_outbound_upsert(
-                    source_id,
-                    external_uid,
-                    operation.local_event_id,
-                    &remote,
-                )
-            }
-        }
-    }
-
-    fn complete_outbound_upsert(
-        &self,
-        source_id: i64,
-        external_uid: &str,
-        local_event_id: Option<i64>,
-        remote: &GoogleRemoteEvent,
-    ) -> Result<()> {
-        let map_service = EventSyncMapService::new(self.conn);
-        let local_event_id = local_event_id.ok_or_else(|| {
-            anyhow!(
-                "Outbound operation for '{}' is missing local_event_id",
-                external_uid
-            )
-        })?;
-        self.update_remote_tracking(
-            &map_service,
-            source_id,
-            external_uid,
-            local_event_id,
-            remote,
-        )
-    }
-
-    fn clear_remote_identity_tracking(
-        &self,
-        map_service: &EventSyncMapService<'_>,
-        source_id: i64,
-        external_uid: &str,
-    ) -> Result<()> {
-        map_service.delete_remote_metadata(source_id, external_uid)?;
-
-        if map_service
-            .get_by_source_and_uid(source_id, external_uid)?
-            .is_some()
-        {
-            map_service.delete_by_source_and_uid(source_id, external_uid)?;
-        }
-
-        Ok(())
     }
 
     fn reconcile_google_payload(
@@ -819,66 +508,6 @@ impl<'a> CalendarSyncEngine<'a> {
         Ok(result)
     }
 
-    fn preview_imported(
-        &self,
-        source_id: i64,
-        imported_events: Vec<ImportedIcsEvent>,
-    ) -> Result<SyncRunResult> {
-        let mut result = SyncRunResult {
-            source_id,
-            ..SyncRunResult::default()
-        };
-
-        let source_service = CalendarSourceService::new(self.conn);
-        source_service
-            .get_by_id(source_id)?
-            .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-
-        let map_service = EventSyncMapService::new(self.conn);
-        let event_service = EventService::new(self.conn);
-
-        let mut seen_uids: HashSet<String> = HashSet::new();
-
-        for imported in imported_events {
-            let Some(uid) = Self::effective_uid(&imported) else {
-                result.skipped_missing_uid += 1;
-                continue;
-            };
-
-            if !seen_uids.insert(uid.clone()) {
-                result.skipped_duplicate_uid += 1;
-                continue;
-            }
-
-            match map_service.get_by_source_and_uid(source_id, &uid)? {
-                Some(existing_map) => {
-                    if let Some(existing_event) = event_service.get(existing_map.local_event_id)? {
-                        if Self::is_effectively_unchanged(&existing_event, &imported.event) {
-                            result.unchanged += 1;
-                        } else {
-                            result.updated += 1;
-                        }
-                    } else {
-                        // Mapping exists but points to missing event; apply path would recreate it.
-                        result.created += 1;
-                    }
-                }
-                None => {
-                    result.created += 1;
-                }
-            }
-        }
-
-        let existing_maps = map_service.list_by_source_id(source_id)?;
-        for mapping in existing_maps {
-            if !seen_uids.contains(&mapping.external_uid) {
-                result.deleted += 1;
-            }
-        }
-
-        Ok(result)
-    }
-
     fn is_effectively_unchanged(existing: &Event, incoming: &Event) -> bool {
         existing.title == incoming.title
             && existing.description == incoming.description
@@ -890,49 +519,6 @@ impl<'a> CalendarSyncEngine<'a> {
             && existing.color == incoming.color
             && existing.recurrence_rule == incoming.recurrence_rule
             && existing.recurrence_exceptions == incoming.recurrence_exceptions
-    }
-
-    fn filter_imported_by_window(
-        source: &crate::models::calendar_source::CalendarSource,
-        imported_events: Vec<ImportedIcsEvent>,
-    ) -> (Vec<ImportedIcsEvent>, usize) {
-        let now = Local::now();
-        let past_cutoff = now - Duration::days(source.sync_past_days.max(0));
-        let future_cutoff = now + Duration::days(source.sync_future_days.max(1));
-
-        let mut kept = Vec::with_capacity(imported_events.len());
-        let mut skipped = 0usize;
-
-        for imported in imported_events {
-            let in_window =
-                imported.event.end >= past_cutoff && imported.event.start <= future_cutoff;
-            if in_window {
-                kept.push(imported);
-            } else {
-                skipped += 1;
-            }
-        }
-
-        (kept, skipped)
-    }
-
-    fn effective_uid(imported: &ImportedIcsEvent) -> Option<String> {
-        let base_uid = imported
-            .uid
-            .as_deref()
-            .map(str::trim)
-            .filter(|uid| !uid.is_empty())?
-            .to_string();
-
-        match imported
-            .recurrence_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|rid| !rid.is_empty())
-        {
-            Some(rid) => Some(format!("{}::RID::{}", base_uid, rid)),
-            None => Some(base_uid),
-        }
     }
 
     fn update_remote_tracking(
@@ -1164,11 +750,28 @@ mod tests {
     }
 
     impl GoogleOutboundWriter for FakeGoogleOutboundWriter {
+        fn get_event(
+            &self,
+            _source: &CalendarSource,
+            remote_event_id: &str,
+        ) -> anyhow::Result<Option<GoogleRemoteEvent>> {
+            Ok(Some(GoogleRemoteEvent {
+                remote_event_id: remote_event_id.into(),
+                external_uid: "uid-api-retry".into(),
+                etag: Some("\"etag-1\"".into()),
+                updated_at: None,
+                payload_hash: String::new(),
+                status: Some("confirmed".into()),
+                event: None,
+            }))
+        }
+
         fn update_event(
             &self,
             _source: &CalendarSource,
             remote_event_id: &str,
             _payload_json: &str,
+            _etag: Option<&str>,
         ) -> anyhow::Result<GoogleRemoteEvent> {
             self.updated_ids
                 .lock()
@@ -1196,6 +799,7 @@ mod tests {
             &self,
             _source: &CalendarSource,
             remote_event_id: &str,
+            _etag: Option<&str>,
         ) -> anyhow::Result<()> {
             self.deleted_ids
                 .lock()
@@ -1204,12 +808,11 @@ mod tests {
             Ok(())
         }
 
-        fn patch_detached_instance(
+        fn detached_instance(
             &self,
             _source: &CalendarSource,
             parent_remote_event_id: &str,
             detached_external_uid: &str,
-            _payload_json: &str,
         ) -> anyhow::Result<GoogleRemoteEvent> {
             self.patched_instances.lock().unwrap().push((
                 parent_remote_event_id.to_string(),
@@ -1244,30 +847,30 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let ics_first = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-100
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Original Title
-    LAST-MODIFIED:20260227T000000Z
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-100
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Original Title
+LAST-MODIFIED:20260227T000000Z
+END:VEVENT
+END:VCALENDAR"#;
 
         let result_first = engine.sync_source_from_ics(source_id, ics_first).unwrap();
         assert_eq!(result_first.created, 1);
         assert_eq!(result_first.updated, 0);
 
         let ics_second = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-100
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Updated Title
-    LAST-MODIFIED:20260227T010000Z
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-100
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Updated Title
+LAST-MODIFIED:20260227T010000Z
+END:VEVENT
+END:VCALENDAR"#;
 
         let result_second = engine.sync_source_from_ics(source_id, ics_second).unwrap();
         assert_eq!(result_second.created, 0);
@@ -1289,33 +892,33 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let ics_initial = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-a
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Event A
-    END:VEVENT
-    BEGIN:VEVENT
-    UID:uid-b
-    DTSTART:20260227T110000
-    DTEND:20260227T120000
-    SUMMARY:Event B
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-a
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Event A
+END:VEVENT
+BEGIN:VEVENT
+UID:uid-b
+DTSTART:20260227T110000
+DTEND:20260227T120000
+SUMMARY:Event B
+END:VEVENT
+END:VCALENDAR"#;
 
         let initial = engine.sync_source_from_ics(source_id, ics_initial).unwrap();
         assert_eq!(initial.created, 2);
 
         let ics_next = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-a
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Event A
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-a
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Event A
+END:VEVENT
+END:VCALENDAR"#;
 
         let next = engine.sync_source_from_ics(source_id, ics_next).unwrap();
         assert_eq!(next.deleted, 0);
@@ -1353,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sync_source_from_ics_skips_missing_uid() {
+    fn test_sync_source_from_ics_rejects_missing_uid() {
         let db = Database::new(":memory:").unwrap();
         db.initialize_schema().unwrap();
         let conn = db.connection();
@@ -1362,17 +965,15 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let ics = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:No UID Event
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:No UID Event
+END:VEVENT
+END:VCALENDAR"#;
 
-        let result = engine.sync_source_from_ics(source_id, ics).unwrap();
-        assert_eq!(result.skipped_missing_uid, 1);
-        assert_eq!(result.created, 0);
+        assert!(engine.sync_source_from_ics(source_id, ics).is_err());
 
         let event_service = EventService::new(conn);
         assert_eq!(event_service.list_all().unwrap().len(), 0);
@@ -1388,26 +989,26 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let good_ics = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-safe
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Existing Event
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-safe
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Existing Event
+END:VEVENT
+END:VCALENDAR"#;
 
         let initial = engine.sync_source_from_ics(source_id, good_ics).unwrap();
         assert_eq!(initial.created, 1);
 
         let suspicious_ics = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-safe
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-safe
+DTSTART:20260227T090000
+DTEND:20260227T100000
+END:VEVENT
+END:VCALENDAR"#;
 
         let result = engine.sync_source_from_ics(source_id, suspicious_ics);
         assert!(result.is_err());
@@ -1428,14 +1029,14 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let ics = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-200
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Stable Event
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-200
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Stable Event
+END:VEVENT
+END:VCALENDAR"#;
 
         let first = engine.sync_source_from_ics(source_id, ics).unwrap();
         assert_eq!(first.created, 1);
@@ -1455,14 +1056,14 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let ics = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:preview-1
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Preview Event
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:preview-1
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Preview Event
+END:VEVENT
+END:VCALENDAR"#;
 
         let preview = engine.preview_source_from_ics(source_id, ics).unwrap();
         assert_eq!(preview.created, 1);
@@ -1487,32 +1088,32 @@ mod tests {
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-a
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Event A
-    END:VEVENT
-    BEGIN:VEVENT
-    UID:uid-b
-    DTSTART:20260227T110000
-    DTEND:20260227T120000
-    SUMMARY:Event B
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-a
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Event A
+END:VEVENT
+BEGIN:VEVENT
+UID:uid-b
+DTSTART:20260227T110000
+DTEND:20260227T120000
+SUMMARY:Event B
+END:VEVENT
+END:VCALENDAR"#;
 
         let _ = engine.sync_source_from_ics(source_id, initial).unwrap();
 
         let next = r#"BEGIN:VCALENDAR
-    VERSION:2.0
-    BEGIN:VEVENT
-    UID:uid-a
-    DTSTART:20260227T090000
-    DTEND:20260227T100000
-    SUMMARY:Event A
-    END:VEVENT
-    END:VCALENDAR"#;
+VERSION:2.0
+BEGIN:VEVENT
+UID:uid-a
+DTSTART:20260227T090000
+DTEND:20260227T100000
+SUMMARY:Event A
+END:VEVENT
+END:VCALENDAR"#;
 
         let preview = engine.preview_source_from_ics(source_id, next).unwrap();
         assert_eq!(preview.deleted, 1);

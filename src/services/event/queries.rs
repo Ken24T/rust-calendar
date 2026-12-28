@@ -1,4 +1,4 @@
-use super::shared::{deserialize_exceptions, to_local_datetime};
+use super::shared::{deserialize_exceptions, event_datetime};
 use super::EventService;
 use crate::models::event::Event;
 use anyhow::Result;
@@ -13,13 +13,13 @@ impl<'a> EventService<'a> {
             "SELECT id, title, description, location, start_datetime, end_datetime,
                     is_all_day, category, color, recurrence_rule, recurrence_exceptions,
                     created_at, updated_at
-             FROM events
-             ORDER BY start_datetime ASC",
+             FROM events",
         )?;
 
-        let events = stmt
+        let mut events = stmt
             .query_map([], map_event_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        events.sort_by_key(|event| event.start);
 
         Ok(events)
     }
@@ -39,18 +39,21 @@ impl<'a> EventService<'a> {
              WHERE LOWER(title) LIKE ?1
                 OR LOWER(COALESCE(description, '')) LIKE ?1
                 OR LOWER(COALESCE(location, '')) LIKE ?1
-                OR LOWER(COALESCE(category, '')) LIKE ?1
-             ORDER BY start_datetime ASC",
+                OR LOWER(COALESCE(category, '')) LIKE ?1",
         )?;
 
-        let events = stmt
+        let mut events = stmt
             .query_map([&search_pattern], map_event_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        events.sort_by_key(|event| event.start);
 
         Ok(events)
     }
 
-    /// Find events, expanding the window slightly when recurrence is present.
+    /// Find overlapping events and earlier series that may recur in the window.
+    /// Compare timed events by instant and all-day events by calendar date.
+    /// SQLite may round fractions to the next second. Refine the coarse bounds
+    /// using the original timestamps and order the results across UTC offsets.
     pub fn find_by_date_range(
         &self,
         start: DateTime<Local>,
@@ -61,38 +64,48 @@ impl<'a> EventService<'a> {
                     is_all_day, category, color, recurrence_rule, recurrence_exceptions,
                     created_at, updated_at
              FROM events
-             WHERE (start_datetime <= ? AND end_datetime >= ?)
-                OR (recurrence_rule IS NOT NULL AND recurrence_rule != '' AND recurrence_rule != 'None' AND start_datetime <= ?)
-             ORDER BY start_datetime ASC",
+             WHERE (CASE WHEN is_all_day != 0 THEN substr(start_datetime, 1, 10) <= ?3
+                         ELSE unixepoch(start_datetime) <= ?1 END)
+               AND (recurrence_rule NOT IN ('', 'None')
+                    OR CASE WHEN is_all_day != 0 THEN substr(end_datetime, 1, 10) >= ?4
+                            ELSE unixepoch(end_datetime) >= ?2 END)",
         )?;
 
-        let events = stmt
+        let mut events = stmt
             .query_map(
-                [end.to_rfc3339(), start.to_rfc3339(), end.to_rfc3339()],
+                rusqlite::params![
+                    end.timestamp() + 1,
+                    start.timestamp(),
+                    end.date_naive().to_string(),
+                    start.date_naive().to_string()
+                ],
                 map_event_row,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        events.retain(|event| event.start <= end && (event.end > start || event.is_recurring()));
+        events.sort_by_key(|event| event.start);
 
         Ok(events)
     }
 }
 
-fn map_event_row(row: &Row<'_>) -> Result<Event, rusqlite::Error> {
-    let recurrence_exceptions = deserialize_exceptions(row.get(10)?)?;
+pub(super) fn map_event_row(row: &Row<'_>) -> Result<Event, rusqlite::Error> {
+    let all_day = row.get::<_, i32>(6)? != 0;
+    let recurrence_exceptions = deserialize_exceptions(row.get(10)?, all_day)?;
 
     Ok(Event {
         id: Some(row.get(0)?),
         title: row.get(1)?,
         description: row.get(2)?,
         location: row.get(3)?,
-        start: to_local_datetime(row.get::<_, String>(4)?)?,
-        end: to_local_datetime(row.get::<_, String>(5)?)?,
-        all_day: row.get::<_, i32>(6)? != 0,
+        start: event_datetime(row.get(4)?, all_day)?,
+        end: event_datetime(row.get(5)?, all_day)?,
+        all_day,
         category: row.get(7)?,
         color: row.get(8)?,
         recurrence_rule: row.get(9)?,
         recurrence_exceptions,
-        created_at: Some(to_local_datetime(row.get::<_, String>(11)?)?),
-        updated_at: Some(to_local_datetime(row.get::<_, String>(12)?)?),
+        created_at: Some(event_datetime(row.get(11)?, false)?),
+        updated_at: Some(event_datetime(row.get(12)?, false)?),
     })
 }

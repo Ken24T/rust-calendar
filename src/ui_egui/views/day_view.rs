@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::palette::{DayStripPalette, TimeGridPalette};
 use super::week_shared::{
-    render_ribbon_event_with_handles, EventInteractionResult, TIME_LABEL_WIDTH,
+    render_ribbon_event_with_handles, EventInteractionResult, SLOT_INTERVAL, TIME_LABEL_WIDTH,
 };
 use super::{
     filter_events_by_category, filter_events_by_sync_scope, is_ribbon_event,
@@ -206,8 +206,6 @@ impl DayView {
         focus_request: &mut Option<AutoFocusRequest>,
     ) -> EventInteractionResult {
         let mut result = EventInteractionResult::default();
-        // Always render 15-minute intervals (4 slots per hour)
-        const SLOT_INTERVAL: i64 = 15;
 
         // Remove vertical spacing between slots so time calculations are accurate
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -219,47 +217,13 @@ impl DayView {
                 let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap();
                 let is_hour_start = slot == 0;
 
-                // Calculate slot time range
-                let slot_start = time;
-                let slot_end = {
-                    let total_minutes = hour * 60 + (minute + SLOT_INTERVAL);
-                    let end_hour = (total_minutes / 60) as u32;
-                    let end_minute = (total_minutes % 60) as u32;
-                    if end_hour >= 24 {
-                        NaiveTime::from_hms_opt(23, 59, 59).unwrap()
-                    } else {
-                        NaiveTime::from_hms_opt(end_hour, end_minute, 0).unwrap()
-                    }
-                };
-
-                // Categorize events for this slot:
-                // 1. Events that START in this slot (render full details)
-                // 2. Events that are CONTINUING through this slot (render colored block only)
-                let mut starting_events: Vec<&Event> = Vec::new();
-                let mut continuing_events: Vec<&Event> = Vec::new();
-
-                for event in events.iter() {
-                    let event_start = event.start.time();
-                    let event_end = event.end.time();
-
-                    // Check if event overlaps with this slot
-                    if event_start < slot_end && event_end > slot_start {
-                        // Does it start in this slot?
-                        if event_start >= slot_start && event_start < slot_end {
-                            starting_events.push(event);
-                        } else if event_start < slot_start {
-                            // It started earlier and is continuing through this slot
-                            continuing_events.push(event);
-                        }
-                    }
-                }
+                let slot = super::time_slots::TimeSlot::new(date, time);
+                let (starting_events, continuing_events) = slot.events(events);
 
                 let slot_result = Self::render_time_slot(
                     ui,
-                    date,
-                    time,
+                    slot,
                     hour,
-                    slot_end,
                     is_hour_start,
                     &starting_events,
                     &continuing_events,

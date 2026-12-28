@@ -31,9 +31,9 @@ pub(super) fn parse_datetime(s: &str) -> Result<DateTime<Local>> {
 
 pub(super) fn parse_datetime_with_tzid(s: &str, tzid: Option<&str>) -> Result<DateTime<Local>> {
     let has_utc_suffix = s.ends_with('Z');
-    let normalized = s.trim_end_matches('Z');
+    let normalized = s.strip_suffix('Z').unwrap_or(s);
 
-    if normalized.len() < 15 {
+    if normalized.len() != 15 || !normalized.is_ascii() || normalized.as_bytes()[8] != b'T' {
         return Err(anyhow::anyhow!("Invalid datetime format: {}", normalized));
     }
 
@@ -71,7 +71,7 @@ pub(super) fn parse_datetime_with_tzid(s: &str, tzid: Option<&str>) -> Result<Da
 }
 
 pub(super) fn parse_date(s: &str) -> Result<DateTime<Local>> {
-    if s.len() < 8 {
+    if s.len() != 8 || !s.is_ascii() {
         return Err(anyhow::anyhow!("Invalid date format: {}", s));
     }
 

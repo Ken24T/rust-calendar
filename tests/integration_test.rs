@@ -1,17 +1,12 @@
 // Integration tests for database and settings persistence
 use rust_calendar::services::database::Database;
 use rust_calendar::services::settings::SettingsService;
-use std::path::PathBuf;
+use tempfile::tempdir;
 
 #[test]
 fn test_settings_persistence() {
-    // Create a temporary database file
-    let test_db_path = PathBuf::from("test_integration.db");
-
-    // Clean up any existing test database
-    if test_db_path.exists() {
-        std::fs::remove_file(&test_db_path).ok();
-    }
+    let directory = tempdir().expect("Failed to create test directory");
+    let test_db_path = directory.path().join("calendar.db");
 
     // Initialize database
     let db = Database::new(test_db_path.to_str().unwrap()).expect("Failed to create database");
@@ -42,20 +37,12 @@ fn test_settings_persistence() {
     assert!(loaded_settings.show_my_day);
     assert!(loaded_settings.show_ribbon);
     assert_eq!(loaded_settings.current_view, "Week");
-
-    // Clean up
-    std::fs::remove_file(&test_db_path).ok();
 }
 
 #[test]
 fn test_app_lifecycle_simulation() {
-    // Create a temporary database file
-    let test_db_path = PathBuf::from("test_lifecycle.db");
-
-    // Clean up any existing test database
-    if test_db_path.exists() {
-        std::fs::remove_file(&test_db_path).ok();
-    }
+    let directory = tempdir().expect("Failed to create test directory");
+    let test_db_path = directory.path().join("calendar.db");
 
     // Simulate first app launch
     {
@@ -84,18 +71,12 @@ fn test_app_lifecycle_simulation() {
             "Theme should persist across app restarts"
         );
     }
-
-    // Clean up
-    std::fs::remove_file(&test_db_path).ok();
 }
 
 #[test]
 fn test_view_type_persistence() {
-    let test_db_path = PathBuf::from("test_view_types.db");
-
-    if test_db_path.exists() {
-        std::fs::remove_file(&test_db_path).ok();
-    }
+    let directory = tempdir().expect("Failed to create test directory");
+    let test_db_path = directory.path().join("calendar.db");
 
     let db = Database::new(test_db_path.to_str().unwrap()).expect("Failed to create database");
     db.initialize_schema().expect("Failed to initialize schema");
@@ -119,6 +100,4 @@ fn test_view_type_persistence() {
             view_type
         );
     }
-
-    std::fs::remove_file(&test_db_path).ok();
 }

@@ -27,10 +27,8 @@ impl DayView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_time_slot(
         ui: &mut egui::Ui,
-        date: NaiveDate,
-        time: NaiveTime,
+        slot: super::time_slots::TimeSlot,
         hour: i64,
-        slot_end: NaiveTime,
         is_hour_start: bool,
         starting_events: &[&Event],
         continuing_events: &[&Event],
@@ -45,6 +43,9 @@ impl DayView {
         palette: &TimeGridPalette,
         focus_request: &mut Option<AutoFocusRequest>,
     ) -> EventInteractionResult {
+        let date = slot.start.date();
+        let time = slot.start.time();
+        let slot_end = slot.end_time();
         let mut result = EventInteractionResult::default();
 
         ui.horizontal(|ui| {
@@ -125,8 +126,7 @@ impl DayView {
             // Draw continuing events first (colored blocks only)
             for event in continuing_events {
                 let event_rect = day_event_rendering::render_event_continuation(ui, rect, event);
-                let event_end = event.end.time();
-                let is_ending = event_end > time && event_end <= slot_end;
+                let is_ending = slot.ends_in_slot(event);
                 event_hitboxes.push((event_rect, (*event).clone(), false, is_ending));
             }
 
@@ -138,9 +138,8 @@ impl DayView {
                     event,
                     is_synced_event(event.id, synced_event_ids),
                 );
-                let event_end = event.end.time();
-                let is_ending = event_end > time && event_end <= slot_end;
-                event_hitboxes.push((event_rect, (*event).clone(), true, is_ending));
+                let is_ending = slot.ends_in_slot(event);
+                event_hitboxes.push((event_rect, (*event).clone(), slot.starts_in_slot(event), is_ending));
             }
 
             // Build resize handle info for each event

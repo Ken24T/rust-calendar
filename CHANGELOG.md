@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Incomplete or invalid ICS subscriptions leave existing events intact. The
+  5 MiB limit also applies to downloads with no advertised size.
+- Sync saves related changes together. Retrying an interrupted Google push
+  checks for a previous success, and concurrent workers cannot claim the same
+  edit. Bulk retries leave open conflicts for individual review.
+- Excluding a date no longer extends a counted series. Monthly and yearly
+  series retain their original dates across short months and leap years.
+- Overnight events appear on both days and end exclusively at midnight.
+  Timed searches compare instants across offsets. All-day dates survive time
+  zone changes, restarts and daylight-saving transitions.
 - On Wayland, closing to the tray requests normal minimisation and keeps
   the calendar drawable. Countdown windows no longer wait for unsupported
   position changes or block the main window when covered.

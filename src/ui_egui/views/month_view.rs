@@ -260,13 +260,7 @@ impl MonthView {
                             // Get events for this day
                             let day_events: Vec<&Event> = events
                                 .iter()
-                                .filter(|e| {
-                                    if e.all_day {
-                                        super::event_covers_date(e, date)
-                                    } else {
-                                        e.start.date_naive() == date
-                                    }
-                                })
+                                .filter(|event| super::event_covers_date(event, date))
                                 .collect();
 
                             let (cell_action, delete_request, occurrence_to_edit) =

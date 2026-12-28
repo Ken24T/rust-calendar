@@ -45,16 +45,28 @@ quota or availability state, not a broken sync identity.
 
 ## Sync Token Recovery
 
-If Google invalidates an incremental sync token, the sync engine automatically
-falls back to a full incremental refresh path for that source. This is handled
-internally and should not require manual operator action unless repeated failures
-continue after the token reset.
+If Google invalidates a sync token, the app fetches the configured date range
+again. The previous token stays in the database until the complete refresh,
+including the new token, commits. An incomplete response or a database error
+leaves the previous events and token together.
 
 If repeated failures persist after token recovery:
 
 1. Check the most recent sync run errors in settings.
 2. Confirm the Google account is still connected and authorised.
 3. Re-run sync after the transient failure clears.
+
+## Interrupted Pushes
+
+A worker claims a push for five minutes. If the app exits during a push,
+leave the source enabled. The first sync after the claim expires checks
+Google for the change. If Google already has the edit or has removed the
+deleted event, the app records completion locally.
+
+When Google still has the original version, the app uses that version tag to
+guard the retry. If the remote version has changed or cannot be confirmed,
+review the latest error and any open conflict in Settings. Compare the copies
+before choosing **Retry Local**.
 
 ## Broken Mapping Symptoms
 
@@ -77,8 +89,8 @@ Typical symptoms:
 Use `Retry Failed Pushes` only for transient failures such as temporary Google
 errors or retryable backoff conditions.
 
-It intentionally skips broken-mapping failures so the queue does not keep
-reviving work that cannot succeed.
+A manual retry checks Google for a previous successful write. Broken mappings
+and open conflicts require individual review and are skipped by this button.
 
 ### Disconnect Broken Mapping
 

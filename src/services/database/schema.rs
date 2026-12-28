@@ -659,6 +659,20 @@ fn create_outbound_sync_operations_table(conn: &Connection) -> Result<()> {
     )
     .context("Failed to create outbound_sync_operations table")?;
 
+    // Existing queues can contain processing rows from an interrupted run.
+    migrations::ensure_column(
+        conn,
+        "outbound_sync_operations",
+        "claim_token",
+        "ALTER TABLE outbound_sync_operations ADD COLUMN claim_token TEXT",
+    )?;
+    migrations::ensure_column(
+        conn,
+        "outbound_sync_operations",
+        "claim_until",
+        "ALTER TABLE outbound_sync_operations ADD COLUMN claim_until INTEGER",
+    )?;
+
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_outbound_sync_operations_source_status
          ON outbound_sync_operations(source_id, status)",
@@ -769,33 +783,30 @@ fn normalize_all_day_event_times(conn: &Connection) -> Result<()> {
             continue;
         };
 
-        let start_local = start_dt.with_timezone(&Local);
-        let end_local = end_dt.with_timezone(&Local);
-
-        let start_needs_fix = start_local.time() != midnight;
-        let end_needs_fix = end_local.time() != midnight;
-
-        if !start_needs_fix && !end_needs_fix {
+        // All-day values are calendar dates in their stored offset. Converting
+        // them to instants in the current zone would shift the dates and cause
+        // repeated migrations when the user travels.
+        if start_dt.time() == midnight && end_dt.time() == midnight {
             continue;
         }
 
-        // Normalise start to midnight of same date
-        let new_start = start_local
-            .date_naive()
-            .and_time(midnight)
-            .and_local_timezone(Local)
-            .single()
-            .unwrap_or(start_local);
-
-        // For the end, treat the stored end_date as the user-intended inclusive
-        // last day, then add one day (iCal exclusive-end convention).
-        let inclusive_end_date = end_local.date_naive();
-        let exclusive_end_date = inclusive_end_date.succ_opt().unwrap_or(inclusive_end_date);
-        let new_end = exclusive_end_date
-            .and_time(midnight)
-            .and_local_timezone(Local)
-            .single()
-            .unwrap_or(end_local);
+        // Only a legacy non-midnight end represents an inclusive last day.
+        let end_date = if end_dt.time() == midnight && end_dt.date_naive() > start_dt.date_naive() {
+            end_dt.date_naive()
+        } else {
+            end_dt
+                .date_naive()
+                .succ_opt()
+                .context("Invalid all-day end date")?
+        };
+        let to_midnight =
+            |date: chrono::NaiveDate| date.and_time(midnight).and_local_timezone(Local).earliest();
+        let (Some(new_start), Some(new_end)) =
+            (to_midnight(start_dt.date_naive()), to_midnight(end_date))
+        else {
+            // Leave the original intact where the zone has no local midnight.
+            continue;
+        };
 
         update_stmt
             .execute(rusqlite::params![

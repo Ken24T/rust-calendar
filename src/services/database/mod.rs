@@ -6,6 +6,18 @@ mod schema_countdown;
 
 pub use connection::Database;
 
+/// Acquire the write lock before reading any state used by a multi-step edit.
+/// All services in the closure share this connection. Keep network I/O outside.
+pub(crate) fn write_transaction<T>(
+    conn: &rusqlite::Connection,
+    write: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let result = write()?;
+    tx.commit()?;
+    Ok(result)
+}
+
 /// Append to the full filename so calendar.db and calendar.sqlite stay distinct.
 pub(crate) fn sidecar(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
     let mut name = path.as_os_str().to_os_string();

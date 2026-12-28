@@ -2,6 +2,9 @@ use crate::models::event::Event;
 use anyhow::Result;
 use chrono::{Duration, Local};
 
+mod subscription;
+pub(crate) use subscription::parse_subscription;
+
 use super::utils::{parse_date, parse_datetime_with_tzid, unescape_text};
 
 #[derive(Debug, Clone)]
@@ -12,6 +15,19 @@ pub struct ImportedIcsEvent {
     pub raw_last_modified: Option<String>,
     pub has_start: bool,
     pub has_end: bool,
+}
+
+impl ImportedIcsEvent {
+    fn empty() -> Self {
+        Self {
+            event: blank_event(),
+            uid: None,
+            recurrence_id: None,
+            raw_last_modified: None,
+            has_start: false,
+            has_end: false,
+        }
+    }
 }
 
 pub fn from_str(ics_content: &str) -> Result<Vec<Event>> {
@@ -31,14 +47,7 @@ pub fn from_str_with_metadata(ics_content: &str) -> Result<Vec<ImportedIcsEvent>
 
         if line == "BEGIN:VEVENT" {
             in_event = true;
-            current_event = Some(ImportedIcsEvent {
-                event: blank_event(),
-                uid: None,
-                recurrence_id: None,
-                raw_last_modified: None,
-                has_start: false,
-                has_end: false,
-            });
+            current_event = Some(ImportedIcsEvent::empty());
         } else if line == "END:VEVENT" {
             in_event = false;
             if let Some(mut event) = current_event.take() {
@@ -148,7 +157,11 @@ fn parse_event_property(line: &str, imported: &mut ImportedIcsEvent) -> Result<(
                         }
                     })
                     .collect();
-                imported.event.recurrence_exceptions = Some(dates?);
+                imported
+                    .event
+                    .recurrence_exceptions
+                    .get_or_insert_with(Vec::new)
+                    .extend(dates?);
             }
             "CREATED" => {
                 imported.event.created_at = Some(parse_datetime_with_tzid(value, tzid)?);
@@ -175,18 +188,14 @@ fn finalize_event_times(imported: &mut ImportedIcsEvent) {
         return;
     }
 
-    if !imported.has_end {
+    if !imported.has_end || imported.event.end <= imported.event.start {
         imported.event.end = if imported.event.all_day {
-            imported.event.start + Duration::days(1)
-        } else {
-            imported.event.start + Duration::hours(1)
-        };
-        return;
-    }
-
-    if imported.event.end <= imported.event.start {
-        imported.event.end = if imported.event.all_day {
-            imported.event.start + Duration::days(1)
+            // A local calendar day can be 23 or 25 hours long.
+            imported
+                .event
+                .start
+                .checked_add_days(chrono::Days::new(1))
+                .unwrap_or_else(|| imported.event.start + Duration::days(1))
         } else {
             imported.event.start + Duration::hours(1)
         };

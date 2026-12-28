@@ -1,4 +1,4 @@
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{hash_map::DefaultHasher, HashSet};
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use std::time::Duration as StdDuration;
@@ -76,21 +76,32 @@ pub struct GoogleCalendarApiClient {
 }
 
 pub(crate) trait GoogleOutboundWriter {
+    fn get_event(
+        &self,
+        source: &CalendarSource,
+        remote_event_id: &str,
+    ) -> Result<Option<GoogleRemoteEvent>>;
+
     fn update_event(
         &self,
         source: &CalendarSource,
         remote_event_id: &str,
         payload_json: &str,
+        etag: Option<&str>,
     ) -> Result<GoogleRemoteEvent>;
 
-    fn delete_event(&self, source: &CalendarSource, remote_event_id: &str) -> Result<()>;
+    fn delete_event(
+        &self,
+        source: &CalendarSource,
+        remote_event_id: &str,
+        etag: Option<&str>,
+    ) -> Result<()>;
 
-    fn patch_detached_instance(
+    fn detached_instance(
         &self,
         source: &CalendarSource,
         parent_remote_event_id: &str,
         detached_external_uid: &str,
-        payload_json: &str,
     ) -> Result<GoogleRemoteEvent>;
 }
 
@@ -116,6 +127,7 @@ impl GoogleCalendarApiClient {
         })?;
 
         let mut page_token: Option<String> = None;
+        let mut pages_seen = HashSet::new();
         let mut items = Vec::new();
 
         loop {
@@ -171,19 +183,17 @@ impl GoogleCalendarApiClient {
                 .into());
             }
 
-            if !response.status().is_success() {
-                let status = response.status();
-                let body = response.text().unwrap_or_default();
-                return Err(anyhow!(
-                    "Google Calendar events API failed ({status}): {}",
-                    body.trim()
-                ));
-            }
+            anyhow::ensure!(
+                response.status().is_success(),
+                "Google Calendar events API failed ({})",
+                response.status()
+            );
 
             let payload: GoogleEventsResponse = response
                 .json()
                 .context("Failed to parse Google Calendar events response")?;
 
+            payload.validate_sync_page(&mut pages_seen)?;
             items.extend(payload.to_remote_events()?);
             page_token = payload.next_page_token;
             if page_token.is_none() {
@@ -238,8 +248,95 @@ impl GoogleCalendarApiClient {
             urlencoding::encode(remote_event_id)
         ))
     }
+}
 
-    fn find_detached_instance_remote(
+impl GoogleOutboundWriter for GoogleCalendarApiClient {
+    fn get_event(
+        &self,
+        source: &CalendarSource,
+        remote_event_id: &str,
+    ) -> Result<Option<GoogleRemoteEvent>> {
+        let response = self
+            .client
+            .get(Self::event_request_url(source, remote_event_id)?)
+            .bearer_auth(&self.access_token)
+            .send()
+            .context("Unable to check the Google event before retry")?;
+        if matches!(response.status().as_u16(), 404 | 410) {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            response.status().is_success(),
+            "Google event lookup failed ({})",
+            response.status()
+        );
+        let item: GoogleEventItem = response
+            .json()
+            .context("Invalid Google event lookup response")?;
+        anyhow::ensure!(
+            item.id == remote_event_id,
+            "Unexpected Google event in lookup"
+        );
+        if item.status.as_deref() == Some("cancelled") {
+            return Ok(None);
+        }
+        Ok(Some(
+            item.try_into_remote_event()?
+                .context("Google event has no identity")?,
+        ))
+    }
+
+    fn update_event(
+        &self,
+        source: &CalendarSource,
+        remote_event_id: &str,
+        payload_json: &str,
+        etag: Option<&str>,
+    ) -> Result<GoogleRemoteEvent> {
+        let mut request = self
+            .client
+            .patch(Self::event_request_url(source, remote_event_id)?)
+            .bearer_auth(&self.access_token)
+            .json(&build_google_event_request_body(payload_json)?);
+        if let Some(tag) = etag {
+            request = request.header(reqwest::header::IF_MATCH, tag);
+        }
+        let response = request
+            .send()
+            .context("Failed to call Google Calendar event update API")?;
+        anyhow::ensure!(
+            response.status().is_success(),
+            "Google Calendar event update failed ({})",
+            response.status()
+        );
+        Self::parse_single_event_response_body(&response.text()?)
+    }
+
+    fn delete_event(
+        &self,
+        source: &CalendarSource,
+        remote_event_id: &str,
+        etag: Option<&str>,
+    ) -> Result<()> {
+        let mut request = self
+            .client
+            .delete(Self::event_request_url(source, remote_event_id)?)
+            .bearer_auth(&self.access_token);
+        if let Some(tag) = etag {
+            request = request.header(reqwest::header::IF_MATCH, tag);
+        }
+        let response = request
+            .send()
+            .context("Failed to call Google Calendar event delete API")?;
+        anyhow::ensure!(
+            response.status().is_success() || matches!(response.status().as_u16(), 404 | 410),
+            "Google Calendar event delete failed ({})",
+            response.status()
+        );
+        Ok(())
+    }
+
+    fn detached_instance(
         &self,
         source: &CalendarSource,
         parent_remote_event_id: &str,
@@ -270,14 +367,11 @@ impl GoogleCalendarApiClient {
             .send()
             .context("Failed to call Google Calendar instances API")?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().unwrap_or_default();
-            return Err(anyhow!(
-                "Google Calendar instances API failed ({status}): {}",
-                body.trim()
-            ));
-        }
+        anyhow::ensure!(
+            response.status().is_success(),
+            "Google Calendar instances API failed ({})",
+            response.status()
+        );
 
         let payload: GoogleEventsResponse = response
             .json()
@@ -293,77 +387,6 @@ impl GoogleCalendarApiClient {
                     detached_external_uid
                 )
             })
-    }
-}
-
-impl GoogleOutboundWriter for GoogleCalendarApiClient {
-    fn update_event(
-        &self,
-        source: &CalendarSource,
-        remote_event_id: &str,
-        payload_json: &str,
-    ) -> Result<GoogleRemoteEvent> {
-        let url = Self::event_request_url(source, remote_event_id)?;
-        let body = build_google_event_request_body(payload_json)?;
-        let response = self
-            .client
-            .patch(url)
-            .bearer_auth(&self.access_token)
-            .json(&body)
-            .send()
-            .context("Failed to call Google Calendar event update API")?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().unwrap_or_default();
-            return Err(anyhow!(
-                "Google Calendar event update failed ({status}): {}",
-                body.trim()
-            ));
-        }
-
-        Self::parse_single_event_response_body(&response.text().unwrap_or_default())
-    }
-
-    fn delete_event(&self, source: &CalendarSource, remote_event_id: &str) -> Result<()> {
-        let url = Self::event_request_url(source, remote_event_id)?;
-        let response = self
-            .client
-            .delete(url)
-            .bearer_auth(&self.access_token)
-            .send()
-            .context("Failed to call Google Calendar event delete API")?;
-
-        if response.status().as_u16() == 404 {
-            return Ok(());
-        }
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().unwrap_or_default();
-            return Err(anyhow!(
-                "Google Calendar event delete failed ({status}): {}",
-                body.trim()
-            ));
-        }
-
-        Ok(())
-    }
-
-    fn patch_detached_instance(
-        &self,
-        source: &CalendarSource,
-        parent_remote_event_id: &str,
-        detached_external_uid: &str,
-        payload_json: &str,
-    ) -> Result<GoogleRemoteEvent> {
-        let instance = self.find_detached_instance_remote(
-            source,
-            parent_remote_event_id,
-            detached_external_uid,
-        )?;
-        let remote_event_id = instance.remote_event_id.clone();
-        self.update_event(source, &remote_event_id, payload_json)
     }
 }
 
@@ -407,18 +430,14 @@ fn build_google_event_request_body(payload_json: &str) -> Result<Value> {
     }
 
     if all_day {
+        // A queued operation may be sent in a different zone from the one
+        // in which the user selected these dates.
         let start_date = DateTime::parse_from_rfc3339(start)
-            .with_context(|| format!("Invalid outbound start datetime '{}'", start))?
-            .with_timezone(&Local)
-            .date_naive()
-            .format("%Y-%m-%d")
-            .to_string();
+            .context("Invalid outbound start datetime")?
+            .date_naive();
         let end_date = DateTime::parse_from_rfc3339(end)
-            .with_context(|| format!("Invalid outbound end datetime '{}'", end))?
-            .with_timezone(&Local)
-            .date_naive()
-            .format("%Y-%m-%d")
-            .to_string();
+            .context("Invalid outbound end datetime")?
+            .date_naive();
         body.insert("start".to_string(), json!({ "date": start_date }));
         body.insert("end".to_string(), json!({ "date": end_date }));
     } else {
@@ -446,7 +465,7 @@ fn build_google_event_request_body(payload_json: &str) -> Result<Value> {
                     .with_context(|| format!("Invalid outbound recurrence exception '{}'", value))
                     .map(|dt| {
                         if all_day {
-                            dt.with_timezone(&Local).format("%Y%m%d").to_string()
+                            dt.format("%Y%m%d").to_string()
                         } else {
                             dt.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ").to_string()
                         }
@@ -533,6 +552,15 @@ struct GoogleEventsResponse {
 }
 
 impl GoogleEventsResponse {
+    // A partial list must never replace the last good sync token.
+    fn validate_sync_page(&self, seen: &mut HashSet<String>) -> Result<()> {
+        match (&self.next_page_token, &self.next_sync_token) {
+            (Some(page), None) if !page.trim().is_empty() && seen.insert(page.clone()) => Ok(()),
+            (None, Some(token)) if !token.trim().is_empty() => Ok(()),
+            _ => Err(anyhow!("Incomplete or repeated Google Calendar sync page")),
+        }
+    }
+
     fn to_remote_events(&self) -> Result<Vec<GoogleRemoteEvent>> {
         self.items
             .clone()
@@ -730,26 +758,9 @@ fn extract_tzid(key_part: &str) -> Option<&str> {
 
 fn parse_google_datetime_with_tzid(s: &str, tzid: Option<&str>) -> Result<DateTime<Local>> {
     let has_utc_suffix = s.ends_with('Z');
-    let normalized = s.trim_end_matches('Z');
-
-    if normalized.len() < 15 {
-        return Err(anyhow!("Invalid Google recurrence datetime '{}'", s));
-    }
-
-    let naive = NaiveDateTime::new(
-        NaiveDate::from_ymd_opt(
-            normalized[0..4].parse()?,
-            normalized[4..6].parse()?,
-            normalized[6..8].parse()?,
-        )
-        .ok_or_else(|| anyhow!("Invalid Google recurrence date '{}'", s))?,
-        NaiveTime::from_hms_opt(
-            normalized[9..11].parse()?,
-            normalized[11..13].parse()?,
-            normalized[13..15].parse()?,
-        )
-        .ok_or_else(|| anyhow!("Invalid Google recurrence time '{}'", s))?,
-    );
+    let normalized = s.strip_suffix('Z').unwrap_or(s);
+    let naive = NaiveDateTime::parse_from_str(normalized, "%Y%m%dT%H%M%S")
+        .context("Invalid Google recurrence datetime")?;
 
     if has_utc_suffix {
         return Ok(Utc.from_utc_datetime(&naive).with_timezone(&Local));
@@ -842,6 +853,22 @@ mod tests {
         GoogleCalendarApiClient, GoogleCalendarApiError,
     };
     use chrono::Utc;
+
+    #[test]
+    fn incremental_sync_requires_distinct_pages_and_a_final_cursor() {
+        let mut seen = std::collections::HashSet::new();
+        let mut page: super::GoogleEventsResponse = serde_json::from_str("{}").unwrap();
+        assert!(page.validate_sync_page(&mut seen).is_err());
+        page.next_page_token = Some("page-2".into());
+        page.validate_sync_page(&mut seen).unwrap();
+        assert!(page.validate_sync_page(&mut seen).is_err());
+        page.next_sync_token = Some("next".into());
+        assert!(page.validate_sync_page(&mut seen).is_err());
+        page.next_page_token = None;
+        page.validate_sync_page(&mut seen).unwrap();
+        page.next_sync_token = Some(String::new());
+        assert!(page.validate_sync_page(&mut seen).is_err());
+    }
 
     #[test]
     fn parse_google_events_response_maps_master_and_cancelled_items() {
@@ -994,8 +1021,32 @@ mod tests {
         )
         .unwrap();
 
+        assert_eq!(body["start"]["date"], "2026-03-04");
+        assert_eq!(body["end"]["date"], "2026-03-05");
         assert_eq!(body["recurrence"][0], "RRULE:FREQ=WEEKLY;BYDAY=WE");
         assert_eq!(body["recurrence"][1], "EXDATE;VALUE=DATE:20260311,20260318");
+    }
+
+    #[test]
+    fn all_day_push_preserves_the_original_dates_across_offsets() {
+        for offset in ["+14:00", "-12:00"] {
+            let payload = serde_json::json!({
+                "start":format!("2026-12-31T00:00:00{offset}"),
+                "end":format!("2027-01-01T00:00:00{offset}"),
+                "all_day":true,
+                "recurrence_rule":"FREQ=DAILY",
+                "recurrence_exceptions":[format!("2027-01-03T00:00:00{offset}")],
+            });
+            let body = build_google_event_request_body(&payload.to_string()).unwrap();
+            assert_eq!(body["start"]["date"], "2026-12-31");
+            assert_eq!(body["end"]["date"], "2027-01-01");
+            assert_eq!(body["recurrence"][1], "EXDATE;VALUE=DATE:20270103");
+        }
+    }
+
+    #[test]
+    fn malformed_google_exception_returns_an_error() {
+        assert!(super::parse_google_datetime_with_tzid("202€1202T120000Z", None).is_err());
     }
 
     #[test]

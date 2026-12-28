@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+mod claim;
+use crate::services::database::write_transaction;
+
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
 use rusqlite::{params, Connection};
@@ -124,19 +127,27 @@ impl<'a> OutboundSyncService<'a> {
         Ok(stats)
     }
 
+    /// A manual retry must check for a lost acknowledgement just like a
+    /// scheduled retry. Open conflicts require an explicit resolution.
     pub fn reset_failed_for_source(&self, source_id: i64) -> Result<usize> {
         let rows_affected = self
             .conn
             .execute(
                 "UPDATE outbound_sync_operations
                  SET status = ?1,
-                     attempt_count = 0,
+                     attempt_count = MAX(attempt_count, 1),
                      next_retry_at = NULL,
                      last_error = NULL,
                      updated_at = ?2
                  WHERE source_id = ?3
                    AND status = ?4
-                   AND COALESCE(last_error, '') NOT LIKE ?5",
+                   AND COALESCE(last_error, '') NOT LIKE ?5
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sync_conflicts AS conflict
+                       WHERE conflict.source_id = outbound_sync_operations.source_id
+                         AND conflict.outbound_operation_id = outbound_sync_operations.id
+                         AND conflict.status = 'open'
+                   )",
                 params![
                     OUTBOUND_STATUS_PENDING,
                     Local::now().to_rfc3339(),
@@ -151,6 +162,10 @@ impl<'a> OutboundSyncService<'a> {
     }
 
     pub fn resolve_broken_mapping_failure(&self, operation_id: i64) -> Result<()> {
+        write_transaction(self.conn, || self.resolve_broken_mapping(operation_id))
+    }
+
+    fn resolve_broken_mapping(&self, operation_id: i64) -> Result<()> {
         let operation = self.get_operation_by_id(operation_id)?;
         let error = operation
             .last_error
@@ -289,11 +304,14 @@ impl<'a> OutboundSyncService<'a> {
                         created_at, updated_at
                  FROM outbound_sync_operations
                  WHERE source_id = ?1
+                   AND (claim_until IS NULL OR claim_until <= unixepoch(?4))
                    AND (
                         status = ?2
-                        OR (status = ?3 AND next_retry_at IS NOT NULL AND next_retry_at <= ?4)
+                        OR (status = ?3 AND unixepoch(next_retry_at) <= unixepoch(?4))
+                        OR (status = 'processing'
+                            AND COALESCE(claim_until, unixepoch(updated_at) + ?6, 0) <= unixepoch(?4))
                    )
-                 ORDER BY CASE WHEN status = ?2 THEN 0 ELSE 1 END, updated_at ASC
+                 ORDER BY CASE WHEN status = ?2 THEN 0 ELSE 1 END, updated_at ASC, id
                  LIMIT ?5",
             )
             .context("Failed to prepare runnable outbound operations query")?;
@@ -305,6 +323,7 @@ impl<'a> OutboundSyncService<'a> {
                 OUTBOUND_STATUS_FAILED,
                 now,
                 safe_limit,
+                claim::LEASE_SECONDS,
             ],
             |row| {
                 Ok(OutboundSyncOperation {
@@ -384,7 +403,7 @@ impl<'a> OutboundSyncService<'a> {
                      next_retry_at = NULL,
                      last_error = ?2,
                      updated_at = ?3
-                 WHERE id = ?4",
+                 WHERE id = ?4 AND claim_token IS NULL",
                 params![
                     OUTBOUND_STATUS_FAILED,
                     error,
@@ -425,7 +444,7 @@ impl<'a> OutboundSyncService<'a> {
                      next_retry_at = ?2,
                      last_error = ?3,
                      updated_at = ?4
-                 WHERE id = ?5",
+                 WHERE id = ?5 AND claim_token IS NULL",
                 params![
                     OUTBOUND_STATUS_FAILED,
                     retry_at.to_rfc3339(),
@@ -450,35 +469,6 @@ impl<'a> OutboundSyncService<'a> {
         self.update_operation_status(operation_id, OUTBOUND_STATUS_COMPLETED, None)
     }
 
-    pub fn mark_operation_processing(&self, operation_id: i64) -> Result<()> {
-        let rows_affected = self
-            .conn
-            .execute(
-                "UPDATE outbound_sync_operations
-                 SET status = ?1,
-                     attempt_count = attempt_count + 1,
-                     next_retry_at = NULL,
-                     last_error = NULL,
-                     updated_at = ?2
-                 WHERE id = ?3",
-                params![
-                    OUTBOUND_STATUS_PROCESSING,
-                    Local::now().to_rfc3339(),
-                    operation_id,
-                ],
-            )
-            .context("Failed to mark outbound sync operation as processing")?;
-
-        if rows_affected == 0 {
-            return Err(anyhow!(
-                "Outbound sync operation with id {} not found",
-                operation_id
-            ));
-        }
-
-        Ok(())
-    }
-
     pub fn reset_operation_to_pending(&self, operation_id: i64) -> Result<()> {
         let rows_affected = self
             .conn
@@ -489,7 +479,7 @@ impl<'a> OutboundSyncService<'a> {
                      next_retry_at = NULL,
                      last_error = NULL,
                      updated_at = ?2
-                 WHERE id = ?3",
+                 WHERE id = ?3 AND status = 'failed' AND claim_token IS NULL",
                 params![
                     OUTBOUND_STATUS_PENDING,
                     Local::now().to_rfc3339(),
@@ -624,7 +614,7 @@ impl<'a> OutboundSyncService<'a> {
                  SET status = ?1,
                      last_error = ?2,
                      updated_at = ?3
-                 WHERE id = ?4",
+                 WHERE id = ?4 AND claim_token IS NULL",
                 params![status, last_error, Local::now().to_rfc3339(), operation_id],
             )
             .context("Failed to update outbound sync operation status")?;

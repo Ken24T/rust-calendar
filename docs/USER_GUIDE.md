@@ -298,6 +298,17 @@ assigned per-category in **Edit → Manage Countdown Categories…**.
 - `Disconnect Broken Mapping` clears a broken remote link and keeps the event
   locally when a synced event is stuck with `missing remote_event_id`
 
+An ICS subscription must supply a complete iCalendar 2.0 feed of at most
+5 MiB. Each event needs a title, a start and a unique identifier. Exceptions
+can share the identifier when they have distinct recurrence IDs. If a download
+is cut short or validation fails, the calendar keeps the previous events.
+Check the latest error in Settings before retrying.
+
+A valid empty feed starts the usual removal grace period. An event must still
+be absent from a successful download after three polling intervals or 30
+minutes, whichever is longer, before the app removes it. An event outside the
+selected date range still counts as present when it remains in the feed.
+
 For OAuth setup, see [GOOGLE_OAUTH_SETUP.md](GOOGLE_OAUTH_SETUP.md).
 
 For operational guidance, see

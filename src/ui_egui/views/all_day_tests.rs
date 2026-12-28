@@ -246,3 +246,21 @@ fn recurring_all_day_span_covers_the_second_day_but_excludes_the_end() {
         );
     }
 }
+
+#[test]
+fn day_view_labels_the_overnight_segment_after_midnight() {
+    let db = calendar();
+    let service = EventService::new(db.connection());
+    let start = midnight(4) - Duration::hours(1);
+    for (title, end) in [
+        ("Overnight", midnight(4) + Duration::hours(2)),
+        ("Evening", midnight(4)),
+    ] {
+        let mut event = Event::new(title, start, end).unwrap();
+        event.recurrence_rule = Some("FREQ=DAILY;COUNT=2".into());
+        service.create(event).unwrap();
+    }
+    let labels = day_labels(db, midnight(4).date_naive(), true, None, false);
+    assert_eq!(labels.iter().filter(|s| *s == "Overnight").count(), 1);
+    assert!(!labels.iter().any(|s| s == "Evening"));
+}

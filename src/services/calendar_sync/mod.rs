@@ -257,34 +257,36 @@ impl<'a> CalendarSourceService<'a> {
         error: Option<&str>,
         diagnostics: Option<&SyncRunDiagnostics>,
     ) -> Result<()> {
-        let rows_affected = self
-            .conn
-            .execute(
-                "UPDATE calendar_sources
-                 SET last_sync_at = ?1,
+        crate::services::database::write_transaction(self.conn, || {
+            let rows_affected = self
+                .conn
+                .execute(
+                    "UPDATE calendar_sources
+                 SET last_sync_at = CASE WHEN ?2 = 'success' THEN ?1 ELSE last_sync_at END,
                      last_sync_status = ?2,
                      last_error = ?3,
                      updated_at = ?4
                  WHERE id = ?5",
-                params![
-                    Local::now().to_rfc3339(),
-                    status,
-                    error,
-                    Local::now().to_rfc3339(),
-                    id,
-                ],
-            )
-            .context("Failed to update calendar source sync status")?;
+                    params![
+                        Local::now().to_rfc3339(),
+                        status,
+                        error,
+                        Local::now().to_rfc3339(),
+                        id,
+                    ],
+                )
+                .context("Failed to update calendar source sync status")?;
 
-        if rows_affected == 0 {
-            return Err(anyhow!("Calendar source with id {} not found", id));
-        }
+            if rows_affected == 0 {
+                return Err(anyhow!("Calendar source with id {} not found", id));
+            }
 
-        if let Some(diag) = diagnostics {
-            self.record_sync_run(diag)?;
-        }
+            if let Some(diag) = diagnostics {
+                self.record_sync_run(diag)?;
+            }
 
-        Ok(())
+            Ok(())
+        })
     }
 
     pub fn record_sync_run(&self, diagnostics: &SyncRunDiagnostics) -> Result<()> {
