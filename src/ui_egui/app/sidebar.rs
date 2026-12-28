@@ -2,7 +2,8 @@
 
 use super::CalendarApp;
 use crate::models::event::Event;
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use crate::ui_egui::views::event_is_past;
+use chrono::{Datelike, Duration, Local, NaiveDate};
 use egui::{Color32, RichText};
 
 impl CalendarApp {
@@ -265,7 +266,11 @@ impl CalendarApp {
         let selected_date = self.current_date;
         let is_today = selected_date == today;
 
-        let events = self.get_events_for_date(selected_date);
+        let events = self
+            .context
+            .event_service()
+            .events_for_day(selected_date)
+            .unwrap_or_default();
 
         // Show different header based on whether viewing today or another date
         let header = if is_today {
@@ -337,6 +342,10 @@ impl CalendarApp {
         ui.horizontal(|ui| {
             ui.set_max_width(available_width);
 
+            if event.all_day && event_is_past(event, Local::now()) {
+                ui.set_opacity(0.55);
+            }
+
             // Color indicator
             let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 16.0), egui::Sense::hover());
             ui.painter().rect_filled(rect, 2.0, event_color);
@@ -373,24 +382,6 @@ impl CalendarApp {
             });
         });
         ui.add_space(2.0);
-    }
-
-    /// Get events for a specific date
-    fn get_events_for_date(&self, date: NaiveDate) -> Vec<Event> {
-        let event_service = self.context.event_service();
-
-        let start_of_day = Local
-            .from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let end_of_day = Local
-            .from_local_datetime(&date.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start_of_day, end_of_day)
-            .unwrap_or_default()
     }
 
     /// Get upcoming events (starting from now)

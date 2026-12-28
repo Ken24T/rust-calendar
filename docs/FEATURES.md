@@ -30,12 +30,11 @@ A summary of the features available in Rust Calendar.
 - Resizable (150–300 px), dockable left or right
 - Toggle with `Ctrl+\`
 
-## Multi-Day Event Ribbon
+## All-Day Event Ribbon
 
-- Top banner for events spanning two or more days
-- Compact, expanded, and auto display modes
-- Progress indicators for events in progress
-- Keeps the main calendar grid uncluttered
+- Show or hide all-day events above the Day, Week and Work Week time grids
+- Scroll a busy Day ribbon separately from the time grid
+- Dim completed all-day events across calendar views after their final day
 
 ## Countdown Timers
 

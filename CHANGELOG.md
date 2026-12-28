@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Day view now shows all-day events in the optional ribbon above the time grid.
+- Empty days no longer shift all-day events into earlier columns in Week or Work Week.
+- All-day events dim consistently after their final local day. Recurring multi-day
+  events remain visible when the displayed period starts partway through an occurrence.
+
 ## [2.4.38] - 2026-06-23
 
 ### Fixed

@@ -210,6 +210,8 @@ impl WorkWeekView {
                                         Vec2::new(col_width, 18.0),
                                         egui::Layout::left_to_right(egui::Align::Min),
                                         |lane_ui| {
+                                            // Empty cells must still reserve their date and lane.
+                                            lane_ui.set_min_size(Vec2::new(col_width, 18.0));
                                             if let Some(event) =
                                                 lane.iter().copied().find(|event| {
                                                     super::event_covers_date(event, *date)

@@ -1,19 +1,21 @@
-use chrono::{Local, NaiveDate, NaiveTime, TimeZone, Timelike};
+use chrono::{Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Color32, Margin, Stroke};
 use std::collections::HashSet;
 
 use super::palette::{DayStripPalette, TimeGridPalette};
-use super::week_shared::EventInteractionResult;
-use super::{AutoFocusRequest, CountdownRequest};
+use super::week_shared::{
+    render_ribbon_event_with_handles, EventInteractionResult, TIME_LABEL_WIDTH,
+};
+use super::{
+    filter_events_by_category, filter_events_by_sync_scope, is_ribbon_event,
+    load_read_only_synced_event_ids, AutoFocusRequest, CountdownRequest,
+};
+
 use crate::models::event::Event;
 use crate::models::settings::Settings;
 use crate::services::database::Database;
 use crate::services::event::EventService;
 use crate::ui_egui::theme::CalendarTheme;
-
-use super::{
-    filter_events_by_category, filter_events_by_sync_scope, load_read_only_synced_event_ids,
-};
 
 pub struct DayView;
 
@@ -44,9 +46,12 @@ impl DayView {
 
         // Get events for this day
         let event_service = EventService::new(database.connection());
-        let events = Self::get_events_for_day(&event_service, *current_date);
+        let events = event_service
+            .events_for_day(*current_date)
+            .unwrap_or_default();
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
+        let (all_day, timed): (Vec<_>, Vec<_>) = events.into_iter().partition(is_ribbon_event);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
 
         // Day header
@@ -118,6 +123,26 @@ impl DayView {
 
         ui.add_space(8.0);
 
+        if settings.show_ribbon && !all_day.is_empty() {
+            Self::show_ribbon(ui, *current_date, |ui| {
+                for event in &all_day {
+                    // Day has no adjacent date columns to resize into.
+                    let (interaction, _) = render_ribbon_event_with_handles(
+                        ui,
+                        event,
+                        countdown_requests,
+                        active_countdown_events,
+                        database,
+                        &synced_event_ids,
+                        false,
+                        false,
+                        None,
+                    );
+                    result.merge(interaction);
+                }
+            });
+        }
+
         // Scrollable time slots
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -125,7 +150,7 @@ impl DayView {
                 let slot_result = Self::render_time_slots(
                     ui,
                     *current_date,
-                    &events,
+                    &timed,
                     &synced_event_ids,
                     settings,
                     database,
@@ -142,6 +167,25 @@ impl DayView {
             });
 
         result
+    }
+
+    /// Keep the ribbon above the grid and scroll it separately on busy days.
+    fn show_ribbon(ui: &mut egui::Ui, date: NaiveDate, rows: impl FnOnce(&mut egui::Ui)) {
+        let max_height = (ui.available_height() / 3.0).max(22.0);
+        ui.horizontal_top(|ui| {
+            ui.add_sized(
+                [TIME_LABEL_WIDTH, 20.0],
+                egui::Label::new(egui::RichText::new("All day").small().strong()),
+            );
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_source(("day_all_day_ribbon", date))
+                    .max_height(max_height)
+                    .min_scrolled_height(20.0)
+                    .auto_shrink([false, true])
+                    .show(ui, rows);
+            });
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -277,23 +321,5 @@ impl DayView {
         }
 
         result
-    }
-
-    fn get_events_for_day(event_service: &EventService, date: NaiveDate) -> Vec<Event> {
-        let start = Local
-            .from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let end = Local
-            .from_local_datetime(&date.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start, end)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| !e.all_day)
-            .collect()
     }
 }

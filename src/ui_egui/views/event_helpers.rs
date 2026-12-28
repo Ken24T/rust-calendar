@@ -137,6 +137,15 @@ pub fn event_covers_date(event: &Event, date: NaiveDate) -> bool {
     date >= start_date && date <= end_date
 }
 
+/// All segments of an all-day event stay bright through its final local date.
+pub(crate) fn event_is_past(event: &Event, now: DateTime<Local>) -> bool {
+    if event.all_day {
+        event_display_end_date(event) < now.date_naive()
+    } else {
+        event.end < now
+    }
+}
+
 pub fn build_ribbon_lanes(events: &[Event]) -> Vec<Vec<&Event>> {
     let mut sorted: Vec<&Event> = events
         .iter()

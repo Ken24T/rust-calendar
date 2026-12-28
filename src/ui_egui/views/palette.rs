@@ -1,4 +1,7 @@
+use super::{event_is_past, event_rendering::parse_color};
+use crate::models::event::Event;
 use crate::ui_egui::theme::CalendarTheme;
+use chrono::{DateTime, Local};
 use egui::Color32;
 
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {
@@ -9,6 +12,42 @@ fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let lerp = |c1: u8, c2: u8| -> u8 { ((c1 as f32 * (1.0 - t)) + (c2 as f32 * t)).round() as u8 };
     Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
+}
+
+/// Colours shared by all-day ribbons and Month event bars.
+pub(super) struct EventPalette {
+    pub background: Color32,
+    pub text: Color32,
+    pub is_past: bool,
+}
+
+impl EventPalette {
+    pub fn for_event(event: &Event, now: DateTime<Local>) -> Self {
+        let is_past = event_is_past(event, now);
+        let base = event
+            .color
+            .as_deref()
+            .and_then(parse_color)
+            .unwrap_or(Color32::from_rgb(100, 150, 200));
+        if is_past {
+            Self {
+                background: Color32::from_rgba_unmultiplied(
+                    (base.r() as f32 * 0.4) as u8,
+                    (base.g() as f32 * 0.4) as u8,
+                    (base.b() as f32 * 0.4) as u8,
+                    140,
+                ),
+                text: Color32::from_white_alpha(150),
+                is_past,
+            }
+        } else {
+            Self {
+                background: base,
+                text: Color32::WHITE,
+                is_past,
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -9,6 +9,7 @@
 
 use super::state::ViewType;
 use super::CalendarApp;
+use crate::ui_egui::views::workweek_view::WorkWeekView;
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use egui::{Color32, RichText, Sense};
 
@@ -301,18 +302,8 @@ impl CalendarApp {
         let event_service = self.context.event_service();
         let today = Local::now().date_naive();
 
-        // Today's events
-        let today_start = Local
-            .from_local_datetime(&today.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let today_end = Local
-            .from_local_datetime(&today.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
         let today_count = event_service
-            .expand_recurring_events(today_start, today_end)
+            .events_for_day(today)
             .map(|events| events.len())
             .unwrap_or(0);
 
@@ -336,11 +327,15 @@ impl CalendarApp {
                 (week_start, week_end)
             }
             ViewType::WorkWeek => {
-                let weekday = self.current_date.weekday().num_days_from_sunday() as i64;
-                let offset = (weekday - self.settings.first_day_of_work_week as i64 + 7) % 7;
-                let work_start = self.current_date - Duration::days(offset);
-                let work_end = work_start + Duration::days(4);
-                (work_start, work_end)
+                let week_start = WorkWeekView::get_week_start(
+                    self.current_date,
+                    self.settings.first_day_of_week,
+                );
+                let days = WorkWeekView::get_work_week_dates(week_start, &self.settings);
+                match (days.first(), days.last()) {
+                    (Some(first), Some(last)) => (*first, *last),
+                    _ => return 0,
+                }
             }
             ViewType::Month => {
                 let first_of_month = self.current_date.with_day(1).unwrap();

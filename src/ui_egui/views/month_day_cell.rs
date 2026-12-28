@@ -8,9 +8,9 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashSet;
 
 use super::month_context_menu;
-use super::palette::CalendarCellPalette;
-use super::week_shared::{parse_color, DeleteConfirmRequest};
-use super::{is_synced_event, CountdownRequest};
+use super::palette::{CalendarCellPalette, EventPalette};
+use super::week_shared::DeleteConfirmRequest;
+use super::{event_is_past, is_synced_event, CountdownRequest};
 use crate::models::event::Event;
 use crate::services::database::Database;
 
@@ -176,25 +176,7 @@ impl MonthView {
 
         for &event in events.iter().take(3) {
             let event_is_synced = is_synced_event(event.id, synced_event_ids);
-            let is_past = event.end < now;
-
-            let base_color = event
-                .color
-                .as_deref()
-                .and_then(parse_color)
-                .unwrap_or(Color32::from_rgb(100, 150, 200));
-
-            // Dim past events with stronger dimming for visibility (matching week view)
-            let event_color = if is_past {
-                Color32::from_rgba_unmultiplied(
-                    (base_color.r() as f32 * 0.4) as u8,
-                    (base_color.g() as f32 * 0.4) as u8,
-                    (base_color.b() as f32 * 0.4) as u8,
-                    140,
-                )
-            } else {
-                base_color
-            };
+            let colors = EventPalette::for_event(event, now);
 
             // Event indicator bar
             let event_rect = Rect::from_min_size(
@@ -202,15 +184,10 @@ impl MonthView {
                 Vec2::new(rect.width() - 6.0, 16.0),
             );
 
-            ui.painter().rect_filled(event_rect, 2.0, event_color);
+            ui.painter().rect_filled(event_rect, 2.0, colors.background);
             event_hitboxes.push((event_rect, event.clone()));
 
-            // Dim text for past events (matching week view)
-            let text_color = if is_past {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 150)
-            } else {
-                Color32::WHITE
-            };
+            let text_color = colors.text;
 
             // Build title text with location icon and category badge if present
             let location_icon = if event
@@ -378,7 +355,13 @@ impl MonthView {
                             } else {
                                 event.start.format("%H:%M").to_string()
                             };
-                            ui.label(format!("• {} - {}", time_str, event.title));
+                            let label =
+                                egui::RichText::new(format!("• {} - {}", time_str, event.title));
+                            ui.label(if event.all_day && event_is_past(event, now) {
+                                label.weak()
+                            } else {
+                                label
+                            });
                         }
                         ui.label(egui::RichText::new("\nClick to view day").small().weak());
                     },

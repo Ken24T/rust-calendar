@@ -31,10 +31,29 @@ pub(super) fn push_if_in_range(
     range_start: DateTime<Local>,
     range_end: DateTime<Local>,
 ) {
-    if start >= range_start && start <= range_end {
+    if start > range_end {
+        return;
+    }
+
+    let end = if event.all_day {
+        // Preserve the original number of calendar days across offset changes.
+        // A local midnight-to-midnight occurrence can span 23 or 25 hours.
+        let span = event.end.date_naive() - event.start.date_naive();
+        let end_date = start.date_naive() + span;
+        if end_date < range_start.date_naive() {
+            return;
+        }
+        resolve_local_datetime(end_date, event.end.time()).unwrap_or(start + duration)
+    } else {
+        start + duration
+    };
+
+    // Include an all-day span already in progress when the visible range
+    // starts, but never repeat it on its exclusive end date.
+    if start >= range_start || (event.all_day && end > range_start) {
         let mut occurrence = event.clone();
         occurrence.start = start;
-        occurrence.end = start + duration;
+        occurrence.end = end;
         occurrences.push(occurrence);
     }
 }

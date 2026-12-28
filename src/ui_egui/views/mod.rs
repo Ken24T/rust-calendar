@@ -51,6 +51,8 @@ pub fn render_countdown_menu_items(
     }
 }
 
+#[cfg(test)]
+mod all_day_tests;
 mod day_context_menu;
 mod day_event_rendering;
 mod day_time_slot;

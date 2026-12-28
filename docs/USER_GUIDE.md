@@ -96,11 +96,14 @@ the right side in **Edit → Settings → View → Position on right side**.
 
 ## All-Day Event Ribbon
 
-Events that span multiple days appear in a ribbon at the top of Day, Week, and
-Work Week views. Toggle this with **View → Show All-Day Events Ribbon**.
+Choose **View → Show All-Day Events Ribbon** to see all-day events above the
+time grid in Day, Week and Work Week. In Day view, scroll the ribbon separately
+when there are many events. Hiding the ribbon leaves timed events in the grid
+and all-day events in Month view.
 
-The ribbon has three display modes (compact, expanded, auto) and shows progress
-indicators for events currently in progress.
+An all-day event stays at full brightness through its last day. For example,
+a trip from Monday to Wednesday stays bright on all three days until Thursday
+begins, when the whole trip dims.
 
 ## Countdown Timers
 

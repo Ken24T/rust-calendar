@@ -33,11 +33,11 @@ with local-first data storage and no cloud dependencies.
 - Configurable positioning (left, right, or hidden) and adjustable width
 - Auto-updates as you navigate the calendar
 
-### Multi-Day Event Ribbon
+### All-Day Event Ribbon
 
-- Top banner for events spanning two or more days
-- Multiple display modes (compact, expanded, auto)
-- Progress indicators for ongoing events
+- Optional ribbon above the time grid in Day, Week and Work Week
+- Single-day and multi-day events stay bright through the final day, then dim
+  across calendar views
 
 ### Countdown Timers
 
