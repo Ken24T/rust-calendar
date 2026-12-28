@@ -111,7 +111,10 @@ The presentation layer. Everything here is egui-specific.
 - `views/` — calendar view implementations:
   - `day_view.rs`, `week_view.rs`, `workweek_view.rs`, `month_view.rs`
   - `quarter_view.rs` is outside the desktop view selector
-  - `time_grid.rs`, `time_grid_cell.rs` — shared time axis rendering
+  - `day_time_slot.rs`, `time_grid.rs`, `time_grid_cell.rs` — time axis and event bars
+  - `slot_interactions.rs` — shared hit testing, resize handles and clicks
+  - `event_gesture.rs` — pointer press, preview and release across the grid and ribbon
+  - `event_change.rs` — move and resize rules for timed and all-day events
   - `event_helpers.rs`, `event_rendering.rs` — event layout calculations
   - `palette.rs` — event colour scheme
 - `event_dialog/` — event create/edit dialog (state, rendering, recurrence,
@@ -119,10 +122,16 @@ The presentation layer. Everything here is egui-specific.
 - `dialogs/` — modal dialogs (backup, categories, countdown categories,
   countdown card templates, export, search, event templates, themes)
 - `commands/` — `UndoManager` (undo/redo support)
-- `drag.rs` — drag-and-drop handling
-- `resize.rs` — event resize interaction
+- `drag.rs`, `resize.rs` — drag and resize types, local times and handle geometry
 - `theme.rs` — `CalendarTheme` struct
 - `settings_dialog.rs` — settings dialog
+
+A calendar gesture captures the event on pointer press. After the grid has
+drawn every cell, the release produces at most one `UpdateEventCommand`.
+The app applies it through the same guarded write as Redo. A successful
+write refreshes linked countdowns and enters Undo history. If sync has
+changed the event or its calendar is no longer writable, the app reports
+the failure and preserves the newer data.
 
 ### Utils (`src/utils/`)
 

@@ -5,16 +5,15 @@
 
 use chrono::{Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Color32, Vec2};
-use std::collections::HashSet;
 
 use super::palette::TimeGridPalette;
-use super::time_grid_cell::{render_time_cell, TimeCellConfig};
+use super::slot_interactions::SlotInteractions;
+use super::time_grid_cell::render_time_cell;
 use super::week_shared::{
     EventInteractionResult, COLUMN_SPACING, SLOT_HEIGHT, SLOT_INTERVAL, TIME_LABEL_WIDTH,
 };
-use super::{AutoFocusRequest, CountdownRequest};
+
 use crate::models::event::Event;
-use crate::services::database::Database;
 
 /// Draw the current time indicator line across a day column.
 pub fn draw_current_time_indicator(
@@ -60,23 +59,14 @@ pub fn draw_current_time_indicator(
 }
 
 /// Render the full time grid for a set of dates.
-#[allow(clippy::too_many_arguments)]
-pub fn render_time_grid(
+pub(super) fn render_time_grid(
     ui: &mut egui::Ui,
     col_width: f32,
     dates: &[NaiveDate],
     events: &[Event],
-    database: &'static Database,
-    show_event_dialog: &mut bool,
-    event_dialog_date: &mut Option<NaiveDate>,
-    event_dialog_time: &mut Option<NaiveTime>,
-    event_dialog_recurrence: &mut Option<String>,
-    countdown_requests: &mut Vec<CountdownRequest>,
-    active_countdown_events: &HashSet<i64>,
-    synced_event_ids: &HashSet<i64>,
     palette: &TimeGridPalette,
-    focus_request: &mut Option<AutoFocusRequest>,
-    config: &TimeCellConfig,
+    check_weekend: bool,
+    interactions: &mut SlotInteractions<'_>,
 ) -> EventInteractionResult {
     let mut result = EventInteractionResult::default();
 
@@ -115,26 +105,14 @@ pub fn render_time_grid(
                 // Day columns
                 for (day_idx, date) in dates.iter().enumerate() {
                     let slot = super::time_slots::TimeSlot::new(*date, time);
-                    let (starting_events, continuing_events) = slot.events(events);
-
                     let cell_result = render_time_cell(
                         ui,
                         col_width,
                         slot,
-                        is_hour_start,
-                        &starting_events,
-                        &continuing_events,
-                        database,
-                        show_event_dialog,
-                        event_dialog_date,
-                        event_dialog_time,
-                        event_dialog_recurrence,
-                        countdown_requests,
-                        active_countdown_events,
-                        synced_event_ids,
+                        events,
                         palette,
-                        focus_request,
-                        config,
+                        check_weekend,
+                        interactions,
                     );
                     result.merge(cell_result);
 

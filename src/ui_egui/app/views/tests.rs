@@ -4,6 +4,8 @@ use crate::services::database::Database;
 use chrono::NaiveDate;
 use egui::{vec2, Context, Event as Input, FullOutput, Pos2, RawInput, Rect, Shape};
 
+mod gestures;
+
 fn calendar(ctx: &Context) -> CalendarApp {
     let db = Box::leak(Box::new(Database::new(":memory:").unwrap()));
     db.initialize_schema().unwrap();

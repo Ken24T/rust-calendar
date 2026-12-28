@@ -3,9 +3,10 @@
 //! Visual feedback for the event resize system: handle circles/bars drawn
 //! on hovered events and translucent preview silhouettes during active drags.
 
-use chrono::NaiveDate;
 use chrono::NaiveTime;
+use chrono::{NaiveDate, NaiveDateTime};
 use egui::{Pos2, Rect, Vec2};
+use std::ops::Range;
 
 use super::resize::{HandleRects, ResizeContext, ResizeHandle, HANDLE_VISUAL_SIZE};
 
@@ -157,31 +158,34 @@ pub fn draw_resize_preview(
         None => return, // No valid preview yet
     };
 
-    // Only draw preview in the correct column (same date as the event)
-    // For vertical resize, the date doesn't change
-    let event_date = resize_ctx.original_start.date_naive();
-    if slot_date != event_date {
+    draw_interval(
+        ui,
+        slot_rect,
+        slot_date.and_time(slot_time)..slot_date.and_time(slot_end_time),
+        preview_start.naive_local()..preview_end.naive_local(),
+        event_color,
+        left_margin,
+    );
+}
+
+/// Intersect full local timestamps so a preview can cross midnight.
+pub(super) fn draw_interval(
+    ui: &egui::Ui,
+    slot_rect: Rect,
+    slot: Range<NaiveDateTime>,
+    event: Range<NaiveDateTime>,
+    event_color: egui::Color32,
+    left_margin: f32,
+) {
+    let start = event.start.max(slot.start);
+    let end = event.end.min(slot.end);
+    if start >= end {
         return;
     }
 
-    let preview_start_time = preview_start.time();
-    let preview_end_time = preview_end.time();
-
-    // Check if this slot overlaps with the preview time range
-    let slot_overlaps = preview_start_time < slot_end_time && preview_end_time > slot_time;
-
-    if !slot_overlaps {
-        return;
-    }
-
-    // Calculate the visible portion of the preview in this slot
-    let visible_start = preview_start_time.max(slot_time);
-    let visible_end = preview_end_time.min(slot_end_time);
-
-    // Calculate Y positions within the slot
-    let slot_duration = (slot_end_time - slot_time).num_minutes() as f32;
-    let start_offset = (visible_start - slot_time).num_minutes() as f32 / slot_duration;
-    let end_offset = (visible_end - slot_time).num_minutes() as f32 / slot_duration;
+    let duration = (slot.end - slot.start).num_milliseconds() as f32;
+    let start_offset = (start - slot.start).num_milliseconds() as f32 / duration;
+    let end_offset = (end - slot.start).num_milliseconds() as f32 / duration;
 
     let top_y = slot_rect.top() + slot_rect.height() * start_offset;
     let bottom_y = slot_rect.top() + slot_rect.height() * end_offset;

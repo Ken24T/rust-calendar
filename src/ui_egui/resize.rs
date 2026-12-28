@@ -8,6 +8,7 @@
 use chrono::{DateTime, Local, NaiveDate, NaiveTime};
 use egui::{Context, Id, Pos2, Rect, Vec2};
 
+use super::drag::local_time;
 use crate::models::event::Event;
 
 /// Which edge of the event is being resized
@@ -119,87 +120,30 @@ impl ResizeContext {
         }
     }
 
-    /// Calculate the new start time based on drag position
     pub fn calculate_new_start(&self) -> Option<DateTime<Local>> {
         match self.handle {
-            ResizeHandle::Top => {
-                // Vertical resize - use hovered time with original date
-                self.hovered_time.and_then(|time| {
-                    let naive = self.original_start.date_naive().and_time(time);
-                    // Handle DST transitions
-                    match naive.and_local_timezone(Local) {
-                        chrono::LocalResult::Single(dt) => Some(dt),
-                        chrono::LocalResult::Ambiguous(dt, _) => Some(dt),
-                        chrono::LocalResult::None => {
-                            // Time doesn't exist - try one hour later
-                            let adjusted = self
-                                .original_start
-                                .date_naive()
-                                .and_time(time + chrono::Duration::hours(1));
-                            adjusted.and_local_timezone(Local).single()
-                        }
-                    }
-                })
-            }
-            ResizeHandle::Left => {
-                // Horizontal resize - use hovered date with original time
-                self.hovered_date.and_then(|date| {
-                    let naive = date.and_time(self.original_start.time());
-                    // Handle DST transitions
-                    match naive.and_local_timezone(Local) {
-                        chrono::LocalResult::Single(dt) => Some(dt),
-                        chrono::LocalResult::Ambiguous(dt, _) => Some(dt),
-                        chrono::LocalResult::None => {
-                            // Time doesn't exist - try one hour later
-                            let adjusted = date
-                                .and_time(self.original_start.time() + chrono::Duration::hours(1));
-                            adjusted.and_local_timezone(Local).single()
-                        }
-                    }
-                })
-            }
+            ResizeHandle::Top => local_time(
+                Local,
+                self.original_start
+                    .date_naive()
+                    .and_time(self.hovered_time?),
+            ),
+            ResizeHandle::Left => local_time(
+                Local,
+                self.hovered_date?.and_time(self.original_start.time()),
+            ),
             _ => Some(self.original_start),
         }
     }
 
-    /// Calculate the new end time based on drag position
     pub fn calculate_new_end(&self) -> Option<DateTime<Local>> {
         match self.handle {
-            ResizeHandle::Bottom => {
-                // Vertical resize - use hovered time with original date
-                self.hovered_time.and_then(|time| {
-                    let naive = self.original_end.date_naive().and_time(time);
-                    // Handle DST transitions
-                    match naive.and_local_timezone(Local) {
-                        chrono::LocalResult::Single(dt) => Some(dt),
-                        chrono::LocalResult::Ambiguous(dt, _) => Some(dt),
-                        chrono::LocalResult::None => {
-                            // Time doesn't exist - try one hour later
-                            let adjusted = self
-                                .original_end
-                                .date_naive()
-                                .and_time(time + chrono::Duration::hours(1));
-                            adjusted.and_local_timezone(Local).single()
-                        }
-                    }
-                })
-            }
+            ResizeHandle::Bottom => local_time(
+                Local,
+                self.original_end.date_naive().and_time(self.hovered_time?),
+            ),
             ResizeHandle::Right => {
-                // Horizontal resize - use hovered date with original time
-                self.hovered_date.and_then(|date| {
-                    let naive = date.and_time(self.original_end.time());
-                    // Handle DST transitions
-                    match naive.and_local_timezone(Local) {
-                        chrono::LocalResult::Single(dt) => Some(dt),
-                        chrono::LocalResult::Ambiguous(dt, _) => Some(dt),
-                        chrono::LocalResult::None => {
-                            // Time doesn't exist - try one hour later
-                            let adjusted = date
-                                .and_time(self.original_end.time() + chrono::Duration::hours(1));
-                            adjusted.and_local_timezone(Local).single()
-                        }
-                    }
-                })
+                local_time(Local, self.hovered_date?.and_time(self.original_end.time()))
             }
             _ => Some(self.original_end),
         }
@@ -315,8 +259,9 @@ impl HandleRects {
     /// - show_top: true if this is the starting slot for the event
     /// - show_bottom: true if this is the ending slot for the event
     pub fn for_timed_event_in_slot(event_rect: Rect, show_top: bool, show_bottom: bool) -> Self {
-        // Height of the hit zone at each edge
-        let zone_height = HANDLE_SIZE + 4.0; // Handle size plus small padding
+        // Short Week bars need a grabbable middle even when both handles
+        // span the entire column width.
+        let zone_height = (HANDLE_SIZE + 4.0).min(event_rect.height() / 3.0);
 
         // Add extra padding to catch drag starts that slip just outside the event
         const EDGE_PADDING: f32 = 6.0;

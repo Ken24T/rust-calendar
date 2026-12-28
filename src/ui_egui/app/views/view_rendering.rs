@@ -7,7 +7,8 @@
 use super::super::confirm::ConfirmAction;
 use super::super::state::ViewType;
 use super::super::CalendarApp;
-use crate::ui_egui::commands::UpdateEventCommand;
+use crate::services::event::EventService;
+use crate::ui_egui::commands::Command;
 use crate::ui_egui::views::day_view::DayView;
 use crate::ui_egui::views::month_view::{MonthView, MonthViewAction};
 use crate::ui_egui::views::week_shared::{DeleteConfirmRequest, EventInteractionResult};
@@ -96,16 +97,24 @@ impl CalendarApp {
                 .remove_cards_for_event(event_id);
         }
 
-        // Handle moved events - sync countdown cards
-        for event in view_result.moved_events {
-            self.sync_cards_from_event(&event);
-        }
-
-        // Handle undo requests from drag/resize operations
-        for (old_event, new_event) in view_result.undo_requests {
-            let cmd: Box<dyn crate::ui_egui::commands::Command + Send + Sync> =
-                Box::new(UpdateEventCommand::new(old_event, new_event));
-            self.undo_manager.push(cmd);
+        // Use the same guarded write and countdown update as Redo. Only a
+        // successful commit should add history or clear the existing Redo stack.
+        if let Some(drop) = view_result.event_drop {
+            let command = match drop {
+                Ok(command) => command,
+                Err(reason) => {
+                    self.toast_manager.warning(reason);
+                    return;
+                }
+            };
+            let events = EventService::new(self.context.database().connection());
+            let cards = self.context.countdown_service_mut();
+            match command.apply(&events, Some(cards), false) {
+                Ok(()) => self.undo_manager.push(command),
+                Err(error) => self
+                    .toast_manager
+                    .error(format!("Could not change the event. {error}")),
+            }
         }
     }
 

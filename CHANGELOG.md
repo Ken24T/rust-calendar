@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Day, Week and Work Week now keep a change received during a drag
+  instead of overwriting it on release. Drag the middle of a short
+  appointment to move it or either edge to resize it. Press Esc to cancel.
 - **Keep Remote** discards the conflicting change so a bulk retry cannot
   resend it. **Retry Local** now saves the decision and the queue change
   together. An outdated conflict cannot discard a newer edit.

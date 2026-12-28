@@ -194,8 +194,19 @@ Card visuals follow a four-tier model:
 
 ## Drag and Drop
 
-In Day, Week, and Work Week views, you can **drag events** to move them to a
-different time slot or day. The event's duration is preserved.
+In Day, Week and Work Week, drag the middle of an appointment to move it
+without changing its duration. Drag the top or bottom handle to adjust one
+end in 15-minute steps. A resized appointment must last at least 15 minutes.
+In Week and Work Week, drag either end of an all-day bar to change its
+first or last day.
+
+Press **Esc** or release outside the grid to cancel. Use **Ctrl+Z** to undo
+a saved change. Linked countdowns follow the event.
+
+Read-only, past and recurring events cannot be dragged. Open the editor to
+change a series or one occurrence. If sync changes the event during a drag,
+Rust Calendar keeps the incoming change and asks you to review it. Choose a
+different slot if the local time is skipped when daylight saving begins.
 
 You can also **drag `.ics` files** from your file manager into the calendar
 window to import events.

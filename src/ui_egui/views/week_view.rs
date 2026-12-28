@@ -2,11 +2,13 @@ use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Color32, Margin, Stroke, Vec2};
 use std::collections::HashSet;
 
+use super::event_gesture::GestureFrame;
 use super::palette::DayStripPalette;
+use super::slot_interactions::SlotInteractions;
 use super::utils::{get_full_day_names, get_short_day_names};
 use super::week_shared::{
     self, format_short_date, get_week_start, render_ribbon_event, render_ribbon_event_with_handles,
-    render_time_grid, EventInteractionResult, TimeCellConfig, COLUMN_SPACING, TIME_LABEL_WIDTH,
+    render_time_grid, EventInteractionResult, COLUMN_SPACING, TIME_LABEL_WIDTH,
 };
 use super::{
     filter_events_by_category, filter_events_by_sync_scope, load_read_only_synced_event_ids,
@@ -15,9 +17,7 @@ use super::{
 use crate::models::event::Event;
 use crate::models::settings::Settings;
 use crate::services::database::Database;
-use crate::services::event::EventService;
 use crate::ui_egui::drag::DragView;
-use crate::ui_egui::resize::{ResizeManager, ResizeView};
 use crate::ui_egui::theme::CalendarTheme;
 
 /// Blend header color for weekend columns (slightly darker/lighter)
@@ -68,6 +68,7 @@ impl WeekView {
         let (all_day_events, events): (Vec<_>, Vec<_>) =
             events.into_iter().partition(super::is_ribbon_event);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
+        let mut gesture = GestureFrame::begin(ui.ctx(), DragView::Week, *current_date);
 
         let total_spacing = COLUMN_SPACING * 6.0; // 6 gaps between 7 columns
         let show_week_numbers = settings.show_week_numbers;
@@ -257,7 +258,7 @@ impl WeekView {
                                                             event,
                                                             countdown_requests,
                                                             active_countdown_events,
-                                                            database,
+                                                            &mut gesture,
                                                             &synced_event_ids,
                                                             is_first_day,
                                                             is_last_day,
@@ -270,7 +271,7 @@ impl WeekView {
                                                         event,
                                                         countdown_requests,
                                                         active_countdown_events,
-                                                        database,
+                                                        &mut gesture,
                                                         &synced_event_ids,
                                                     );
                                                     result.merge(ribbon_result);
@@ -282,87 +283,10 @@ impl WeekView {
                             },
                         );
 
-                        // Track resize hover for this column using the response rect
-                        let col_rect = col_response.response.rect;
-                        if ResizeManager::is_active_for_view(ui.ctx(), ResizeView::Ribbon) {
-                            if let Some(pointer_pos) = ui.input(|i| i.pointer.hover_pos()) {
-                                if col_rect.contains(pointer_pos) {
-                                    // Update hovered date for ribbon resize
-                                    // Use midnight as time since we're resizing dates, not times
-                                    let midnight = NaiveTime::from_hms_opt(0, 0, 0).unwrap();
-                                    let end_of_day = NaiveTime::from_hms_opt(23, 59, 59).unwrap();
-                                    ResizeManager::update_hover(
-                                        ui.ctx(),
-                                        *date,
-                                        midnight,
-                                        end_of_day,
-                                        pointer_pos,
-                                    );
-                                }
-                            }
-                        }
+                        gesture.ribbon(ui, col_response.response.rect, *date);
 
                         if i < week_dates.len() - 1 {
                             ui.add_space(COLUMN_SPACING);
-                        }
-                    }
-
-                    // Handle ribbon resize completion (mouse release)
-                    let primary_released = ui.input(|i| i.pointer.primary_released());
-                    if primary_released
-                        && ResizeManager::is_active_for_view(ui.ctx(), ResizeView::Ribbon)
-                    {
-                        if let Some(resize_ctx) =
-                            ResizeManager::finish_for_view(ui.ctx(), ResizeView::Ribbon)
-                        {
-                            log::info!(
-                                "Ribbon resize finished: handle={:?}, hovered_date={:?}",
-                                resize_ctx.handle,
-                                resize_ctx.hovered_date
-                            );
-                            // Calculate new dates based on handle
-                            if let (Some(new_start), Some(mut new_end)) = (
-                                resize_ctx.calculate_new_start(),
-                                resize_ctx.calculate_new_end(),
-                            ) {
-                                let event_service = EventService::new(database.connection());
-                                if let Ok(Some(mut event)) = event_service.get(resize_ctx.event_id)
-                                {
-                                    // For all-day events, the hovered column is the
-                                    // inclusive last visible date.  Convert to
-                                    // exclusive end (iCal convention: midnight of
-                                    // the following day).
-                                    if event.all_day {
-                                        if let Some(next) = new_end.date_naive().succ_opt() {
-                                            let midnight =
-                                                NaiveTime::from_hms_opt(0, 0, 0).unwrap();
-                                            if let Some(dt) = next
-                                                .and_time(midnight)
-                                                .and_local_timezone(Local)
-                                                .single()
-                                            {
-                                                new_end = dt;
-                                            }
-                                        }
-                                    }
-                                    log::info!("New dates: start={}, end={}", new_start, new_end);
-                                    let old_event = event.clone();
-                                    event.start = new_start;
-                                    event.end = new_end;
-                                    if let Err(err) =
-                                        event_service.update_if_current(&old_event, &event)
-                                    {
-                                        log::error!(
-                                            "Failed to resize ribbon event {}: {}",
-                                            resize_ctx.event_id,
-                                            err
-                                        );
-                                    } else {
-                                        result.undo_requests.push((old_event, event.clone()));
-                                        result.moved_events.push(event);
-                                    }
-                                }
-                            }
                         }
                     }
                 });
@@ -381,34 +305,30 @@ impl WeekView {
         // Scrollable time slots
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |scroll_ui| {
-                // Use the same col_width calculated at top level for alignment
-                let config = TimeCellConfig {
-                    drag_view: DragView::Week,
-                    resize_view: ResizeView::Week,
-                    check_weekend: true,
-                };
-
-                let grid_result = render_time_grid(
-                    scroll_ui,
-                    col_width,
-                    &week_dates,
-                    &events,
+            .show(ui, |ui| {
+                let mut interactions = SlotInteractions {
+                    gesture: &mut gesture,
                     database,
+                    read_only: &synced_event_ids,
                     show_event_dialog,
                     event_dialog_date,
                     event_dialog_time,
                     event_dialog_recurrence,
                     countdown_requests,
                     active_countdown_events,
-                    &synced_event_ids,
-                    &grid_palette,
                     focus_request,
-                    &config,
-                );
-                result.merge(grid_result);
+                };
+                result.merge(render_time_grid(
+                    ui,
+                    col_width,
+                    &week_dates,
+                    &events,
+                    &grid_palette,
+                    true,
+                    &mut interactions,
+                ));
+                result.event_drop = gesture.finish(ui);
             });
-
         result
     }
 

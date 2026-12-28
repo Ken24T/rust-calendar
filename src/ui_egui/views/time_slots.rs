@@ -3,6 +3,7 @@ use super::{event_time_segment_for_date, week_shared::SLOT_INTERVAL};
 use crate::models::event::Event;
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 
+#[derive(Clone, Copy)]
 pub(super) struct TimeSlot {
     pub start: NaiveDateTime,
     pub end: NaiveDateTime,
@@ -17,8 +18,8 @@ impl TimeSlot {
         }
     }
 
-    /// The focus and drag APIs use times on one date. Event overlap always
-    /// uses the full timestamp so the last slot ends at the next midnight.
+    /// The focus API uses times on one date. Event overlap and gestures
+    /// use the full timestamp so the last slot ends at the next midnight.
     pub fn end_time(&self) -> NaiveTime {
         if self.end.date() == self.start.date() {
             self.end.time()

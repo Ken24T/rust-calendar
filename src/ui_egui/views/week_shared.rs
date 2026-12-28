@@ -10,19 +10,19 @@ use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Align, Color32, CursorIcon, Rect, Sense, Vec2};
 use std::collections::HashSet;
 
+use super::event_change::{editable, Action};
+use super::event_gesture::{DropResult, GestureFrame};
 use super::palette::EventPalette;
 use super::{
     countdown_menu_state, is_synced_event, render_countdown_menu_items, AutoFocusRequest,
     CountdownMenuState, CountdownRequest,
 };
 use crate::models::event::Event;
-use crate::services::database::Database;
-use crate::ui_egui::resize::{draw_handles, HandleRects, ResizeContext, ResizeManager, ResizeView};
+use crate::ui_egui::resize::{draw_handles, HandleRects};
 
 // Re-export items from extracted modules so existing consumers compile unchanged.
 pub use super::event_rendering::{format_event_tooltip, parse_color};
-pub use super::time_grid::render_time_grid;
-pub use super::time_grid_cell::TimeCellConfig;
+pub(super) use super::time_grid::render_time_grid;
 
 /// Constants for time grid rendering
 pub const SLOT_INTERVAL: i64 = 15;
@@ -50,14 +50,12 @@ pub struct EventInteractionResult {
     pub occurrence_to_edit: Option<Event>,
     /// IDs of events that were deleted (need countdown card cleanup)
     pub deleted_event_ids: Vec<i64>,
-    /// Events that were moved via drag-and-drop (need countdown card sync)
-    pub moved_events: Vec<Event>,
+    /// At most one release per frame. The app applies the command after rendering.
+    pub event_drop: Option<DropResult>,
     /// Request to show delete confirmation dialog
     pub delete_confirm_request: Option<DeleteConfirmRequest>,
     /// Request to create event from template (template_id, date, optional time)
     pub template_selection: Option<(i64, NaiveDate, Option<NaiveTime>)>,
-    /// Undo requests: (old_event, new_event) pairs for drag/resize operations
-    pub undo_requests: Vec<(Event, Event)>,
 }
 
 impl EventInteractionResult {
@@ -69,14 +67,15 @@ impl EventInteractionResult {
             self.occurrence_to_edit = other.occurrence_to_edit;
         }
         self.deleted_event_ids.extend(other.deleted_event_ids);
-        self.moved_events.extend(other.moved_events);
+        if other.event_drop.is_some() {
+            self.event_drop = other.event_drop;
+        }
         if other.delete_confirm_request.is_some() {
             self.delete_confirm_request = other.delete_confirm_request;
         }
         if other.template_selection.is_some() {
             self.template_selection = other.template_selection;
         }
-        self.undo_requests.extend(other.undo_requests);
     }
 }
 
@@ -98,12 +97,12 @@ pub fn maybe_focus_slot(
 }
 
 /// Render a single-day event with both resize handles in a week strip.
-pub fn render_ribbon_event(
+pub(super) fn render_ribbon_event(
     ui: &mut egui::Ui,
     event: &Event,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
-    _database: &'static Database,
+    gesture: &mut GestureFrame,
     synced_event_ids: &HashSet<i64>,
 ) -> EventInteractionResult {
     render_ribbon_event_with_handles(
@@ -111,7 +110,7 @@ pub fn render_ribbon_event(
         event,
         countdown_requests,
         active_countdown_events,
-        _database,
+        gesture,
         synced_event_ids,
         true,
         true,
@@ -124,12 +123,12 @@ pub fn render_ribbon_event(
 /// In a multi-day strip, pass the column date and enable only the outer
 /// handles. For Day view, omit the column date and disable both handles.
 #[allow(clippy::too_many_arguments)]
-pub fn render_ribbon_event_with_handles(
+pub(super) fn render_ribbon_event_with_handles(
     ui: &mut egui::Ui,
     event: &Event,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
-    _database: &'static Database,
+    gesture: &mut GestureFrame,
     synced_event_ids: &HashSet<i64>,
     show_left_handle: bool,
     show_right_handle: bool,
@@ -217,10 +216,8 @@ pub fn render_ribbon_event_with_handles(
         })
         .response;
 
-    let can_resize = !is_synced
-        && !colors.is_past
-        && event.recurrence_rule.is_none()
-        && (show_left_handle || show_right_handle);
+    let can_resize =
+        editable(event, is_synced) && !colors.is_past && (show_left_handle || show_right_handle);
     let response = response.interact(if can_resize {
         Sense::click_and_drag()
     } else {
@@ -384,23 +381,8 @@ pub fn render_ribbon_event_with_handles(
 
         // Set cursor for resize handles
         if let Some(handle) = hovered_handle {
-            ui.output_mut(|out| out.cursor_icon = handle.cursor_icon());
-        }
-
-        // Detect drag start on handles to initiate resize
-        if interactive_response.drag_started() {
-            let drag_start_pos = interactive_response.interact_pointer_pos();
-            if let Some(pos) = drag_start_pos {
-                if let Some(handle) = handles.hit_test(pos) {
-                    // Start resize operation
-                    if let Some(resize_context) =
-                        ResizeContext::from_event(event, handle, ResizeView::Ribbon)
-                    {
-                        ResizeManager::begin(ui.ctx(), resize_context);
-                        ui.output_mut(|out| out.cursor_icon = handle.cursor_icon());
-                    }
-                }
-            }
+            ui.ctx().set_cursor_icon(handle.cursor_icon());
+            gesture.press(&interactive_response, event, Action::Resize(handle));
         }
     }
 
@@ -411,15 +393,6 @@ pub fn render_ribbon_event_with_handles(
 
     (result, Some(event_rect))
 }
-
-// render_event_in_cell, render_event_continuation, format_event_tooltip
-// moved to event_rendering.rs
-
-// parse_color moved to event_rendering.rs
-// draw_current_time_indicator, TimeCellConfig, render_time_cell, render_time_grid
-// moved to time_grid.rs
-
-// NOTE: All of these are re-exported at the top of this file for backwards compatibility.
 
 /// Get the start of the week containing the given date.
 pub fn get_week_start(date: NaiveDate, first_day_of_week: u8) -> NaiveDate {

@@ -2,7 +2,9 @@ use chrono::{Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Color32, Margin, Stroke};
 use std::collections::HashSet;
 
+use super::event_gesture::GestureFrame;
 use super::palette::{DayStripPalette, TimeGridPalette};
+use super::slot_interactions::SlotInteractions;
 use super::week_shared::{
     render_ribbon_event_with_handles, EventInteractionResult, SLOT_INTERVAL, TIME_LABEL_WIDTH,
 };
@@ -14,6 +16,7 @@ use super::{
 use crate::models::event::Event;
 use crate::models::settings::Settings;
 use crate::services::database::Database;
+use crate::ui_egui::drag::DragView;
 use crate::ui_egui::theme::CalendarTheme;
 
 pub struct DayView;
@@ -49,6 +52,7 @@ impl DayView {
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
         let (all_day, timed): (Vec<_>, Vec<_>) = events.into_iter().partition(is_ribbon_event);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
+        let mut gesture = GestureFrame::begin(ui.ctx(), DragView::Day, *current_date);
 
         // Day header
         let day_name = current_date.format("%A").to_string();
@@ -128,7 +132,7 @@ impl DayView {
                         event,
                         countdown_requests,
                         active_countdown_events,
-                        database,
+                        &mut gesture,
                         &synced_event_ids,
                         false,
                         false,
@@ -143,25 +147,27 @@ impl DayView {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let slot_result = Self::render_time_slots(
-                    ui,
-                    *current_date,
-                    &timed,
-                    &synced_event_ids,
-                    settings,
+                let mut interactions = SlotInteractions {
+                    gesture: &mut gesture,
                     database,
+                    read_only: &synced_event_ids,
                     show_event_dialog,
                     event_dialog_date,
                     event_dialog_time,
                     event_dialog_recurrence,
                     countdown_requests,
                     active_countdown_events,
-                    &time_palette,
                     focus_request,
-                );
-                result.merge(slot_result);
+                };
+                result.merge(Self::render_time_slots(
+                    ui,
+                    *current_date,
+                    &timed,
+                    &time_palette,
+                    &mut interactions,
+                ));
+                result.event_drop = gesture.finish(ui);
             });
-
         result
     }
 
@@ -184,22 +190,12 @@ impl DayView {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_time_slots(
         ui: &mut egui::Ui,
         date: NaiveDate,
         events: &[Event],
-        synced_event_ids: &HashSet<i64>,
-        _settings: &Settings,
-        database: &'static Database,
-        show_event_dialog: &mut bool,
-        event_dialog_date: &mut Option<NaiveDate>,
-        event_dialog_time: &mut Option<NaiveTime>,
-        event_dialog_recurrence: &mut Option<String>,
-        countdown_requests: &mut Vec<CountdownRequest>,
-        active_countdown_events: &HashSet<i64>,
         palette: &TimeGridPalette,
-        focus_request: &mut Option<AutoFocusRequest>,
+        interactions: &mut SlotInteractions<'_>,
     ) -> EventInteractionResult {
         let mut result = EventInteractionResult::default();
 
@@ -211,29 +207,9 @@ impl DayView {
             for slot in 0..4 {
                 let minute = slot * SLOT_INTERVAL;
                 let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap();
-                let is_hour_start = slot == 0;
 
                 let slot = super::time_slots::TimeSlot::new(date, time);
-                let (starting_events, continuing_events) = slot.events(events);
-
-                let slot_result = Self::render_time_slot(
-                    ui,
-                    slot,
-                    hour,
-                    is_hour_start,
-                    &starting_events,
-                    &continuing_events,
-                    synced_event_ids,
-                    database,
-                    show_event_dialog,
-                    event_dialog_date,
-                    event_dialog_time,
-                    event_dialog_recurrence,
-                    countdown_requests,
-                    active_countdown_events,
-                    palette,
-                    focus_request,
-                );
+                let slot_result = Self::render_time_slot(ui, slot, events, palette, interactions);
                 result.merge(slot_result);
             }
         }
