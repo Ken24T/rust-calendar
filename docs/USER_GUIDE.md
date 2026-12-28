@@ -290,8 +290,13 @@ assigned per-category in **Edit → Manage Countdown Categories…**.
 - Google Calendar sync configuration (ICS feed URL, sync interval, startup
   delay)
 - Linked writable Google sources can push local changes and pull remote changes
-- Writable CRUD requires Google OAuth with a Desktop App client ID from Google
-  Cloud
+- For writable sync, enter your Google Desktop client ID and the client
+  secret if issued. Select **Connect / Reconnect** and finish signing in
+  through your browser. Confirm the email and enable **Read/write** for
+  the source. Check **Preview Sync** before applying changes.
+- The desktop credential store protects Google tokens, the client secret
+  and private subscription addresses. Unlock it before adding a private
+  feed. When editing a source, leave the URL blank to keep the saved link.
 - Writable Google sync shows source health, recent sync runs, outbound queue
   counts, and the latest outbound error in settings
 - `Retry Failed Pushes` is for transient failures only
@@ -343,6 +348,11 @@ All data is stored locally:
 - **Themes**: TOML files in `assets/themes/` (built-in) or in the database
   (custom themes)
 - **Backups**: timestamped database copies in the backups subdirectory
+
+Backups include events and account details. New backups omit the Google
+tokens, client secret and private subscription addresses. Keep older backups
+private as they may contain these credentials. After restoring or moving a
+database you may need to reconnect Google and re-enter private links.
 
 No data is sent to any Rust Calendar server. If you enable Google Calendar
 sync, the app communicates directly with Google services that you explicitly

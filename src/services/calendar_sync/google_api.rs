@@ -72,7 +72,7 @@ pub struct GoogleEventsSyncPayload {
 
 pub struct GoogleCalendarApiClient {
     client: Client,
-    access_token: String,
+    access_token: zeroize::Zeroizing<String>,
 }
 
 pub(crate) trait GoogleOutboundWriter {
@@ -109,12 +109,13 @@ impl GoogleCalendarApiClient {
     pub fn new(access_token: impl Into<String>) -> Result<Self> {
         let client = Client::builder()
             .timeout(StdDuration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("Failed to build Google Calendar API HTTP client")?;
 
         Ok(Self {
             client,
-            access_token: access_token.into(),
+            access_token: zeroize::Zeroizing::new(access_token.into()),
         })
     }
 
@@ -140,7 +141,7 @@ impl GoogleCalendarApiClient {
             let mut request = self
                 .client
                 .get(url)
-                .bearer_auth(&self.access_token)
+                .bearer_auth(self.access_token.as_str())
                 .query(&[("showDeleted", "true"), ("maxResults", "2500")]);
 
             if let Some(sync_token) = source.api_sync_token.as_deref() {
@@ -259,7 +260,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         let response = self
             .client
             .get(Self::event_request_url(source, remote_event_id)?)
-            .bearer_auth(&self.access_token)
+            .bearer_auth(self.access_token.as_str())
             .send()
             .context("Unable to check the Google event before retry")?;
         if matches!(response.status().as_u16(), 404 | 410) {
@@ -296,7 +297,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         let mut request = self
             .client
             .patch(Self::event_request_url(source, remote_event_id)?)
-            .bearer_auth(&self.access_token)
+            .bearer_auth(self.access_token.as_str())
             .json(&build_google_event_request_body(payload_json)?);
         if let Some(tag) = etag {
             request = request.header(reqwest::header::IF_MATCH, tag);
@@ -321,7 +322,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         let mut request = self
             .client
             .delete(Self::event_request_url(source, remote_event_id)?)
-            .bearer_auth(&self.access_token);
+            .bearer_auth(self.access_token.as_str());
         if let Some(tag) = etag {
             request = request.header(reqwest::header::IF_MATCH, tag);
         }
@@ -357,7 +358,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         let response = self
             .client
             .get(url)
-            .bearer_auth(&self.access_token)
+            .bearer_auth(self.access_token.as_str())
             .query(&[
                 ("showDeleted", "true"),
                 ("timeMin", time_min.as_str()),

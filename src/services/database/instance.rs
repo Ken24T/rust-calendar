@@ -1,7 +1,7 @@
 //! One desktop owner per calendar. SQLite still coordinates the owner's worker connections.
 use anyhow::{ensure, Context, Result};
 use std::cell::Cell;
-use std::fs::{self, File, TryLockError};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -36,7 +36,7 @@ fn calendar_path(path: &Path) -> Result<PathBuf> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
+    super::privacy::calendar_directory(parent)?;
     Ok(parent
         .canonicalize()?
         .join(path.file_name().context("Invalid calendar filename")?))
@@ -45,7 +45,13 @@ fn calendar_path(path: &Path) -> Result<PathBuf> {
 impl CalendarInstance {
     fn claim(path: &Path) -> Result<Option<Self>> {
         let lock_path = super::sidecar(path, ".lock");
-        let file = File::options()
+        let mut options = File::options();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
             .read(true)
             .write(true)
             .create(true)
@@ -89,10 +95,37 @@ impl Database {
         let Some(instance) = CalendarInstance::claim(&path)? else {
             return Ok(None);
         };
+        if let Some(parent) = path.parent() {
+            super::privacy::calendar_directory(parent)?;
+        }
+        if path.try_exists()? {
+            super::privacy::database(&path)?;
+        }
         BackupService::auto_backup_on_startup(&path, None)
             .context("Could not back up the calendar before schema updates")?;
         let mut database = Self::new(path.to_str().context("Invalid calendar path")?)?;
         database.initialize_schema()?;
+        // A locked desktop store must never make local events inaccessible.
+        // Keep any unmigrated values in the private original and offer retry.
+        let conn = database.connection();
+        let before_migration = conn.total_changes();
+        if crate::services::google_account::migrate(conn).is_err() {
+            log::warn!("Unlock the desktop credential store to finish protecting Google sign-in");
+        }
+        if crate::services::calendar_sync::CalendarSourceService::new(conn)
+            .protect_legacy_links()
+            .is_err()
+        {
+            log::warn!("Unlock the desktop credential store to finish protecting subscriptions");
+        }
+        if conn.total_changes() != before_migration {
+            let checkpoint = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            });
+            if !matches!(checkpoint, Ok(0)) {
+                log::warn!("Could not truncate the private journal after credential migration");
+            }
+        }
         database.instance = Some(instance);
         Ok(Some(database))
     }

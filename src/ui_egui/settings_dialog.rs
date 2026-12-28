@@ -529,6 +529,9 @@ pub fn render_settings_dialog(
         *show_dialog = false;
     }
 
+    if !*show_dialog {
+        dialog_state.clear_private_drafts();
+    }
     SettingsDialogResponse::new(saved, show_ribbon_changed)
 }
 

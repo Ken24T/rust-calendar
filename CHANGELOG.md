@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Google sign-in opens the system browser and uses the desktop OAuth flow
+  with PKCE. New connections request access to calendar events and email.
+- Google tokens, client secrets and private feed links use the desktop
+  credential store. New backups exclude these secrets, including during
+  upgrades. Older backups may still contain them.
+- On Unix the calendar database, journal files and new backups have
+  owner-only permissions.
+
 ### Fixed
 
 - Incomplete or invalid ICS subscriptions leave existing events intact. The

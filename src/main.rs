@@ -37,8 +37,17 @@ fn load_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
-    // Initialize logging
-    env_logger::init();
+    // Suppress request and desktop diagnostics that may contain sign-in data.
+    env_logger::Builder::from_default_env()
+        .filter_module("oauth2", log::LevelFilter::Off)
+        .filter_module("h2", log::LevelFilter::Warn)
+        .filter_module("webbrowser", log::LevelFilter::Off)
+        .filter_module("keyring", log::LevelFilter::Off)
+        .filter_module("secret_service", log::LevelFilter::Off)
+        .filter_module("zbus", log::LevelFilter::Warn)
+        .filter_module("reqwest", log::LevelFilter::Warn)
+        .filter_module("hyper", log::LevelFilter::Warn)
+        .init();
 
     let result = run_calendar();
     if let Err(eframe::Error::AppCreation(err)) = &result {

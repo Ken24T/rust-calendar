@@ -20,6 +20,8 @@ impl IcsFetcher {
     pub fn new() -> Result<Self> {
         let client = Client::builder()
             .timeout(Duration::from_secs(20))
+            .https_only(true)
+            .referer(false)
             .build()
             .context("Failed to build ICS fetch HTTP client")?;
 

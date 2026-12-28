@@ -100,8 +100,9 @@ impl<'a> CalendarSyncEngine<'a> {
         {
             self.sync_source_from_google_api(source_id)
         } else {
-            self.fetcher
-                .fetch_ics(&source.ics_url)
+            source_service
+                .for_request(&source)
+                .and_then(|resolved| self.fetcher.fetch_ics(&resolved.ics_url))
                 .and_then(|ics| self.apply_ics(&source, &ics))
         };
 
@@ -180,8 +181,9 @@ impl<'a> CalendarSyncEngine<'a> {
         if source.sync_capability == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE {
             self.preview_source_from_google_api(source_id)
         } else {
-            self.fetcher
-                .fetch_ics(&source.ics_url)
+            source_service
+                .for_request(&source)
+                .and_then(|resolved| self.fetcher.fetch_ics(&resolved.ics_url))
                 .and_then(|ics| self.preview_source_from_ics(source_id, &ics))
         }
     }
@@ -257,7 +259,8 @@ impl<'a> CalendarSyncEngine<'a> {
         let access_token = account_service.valid_access_token()?;
         let client = GoogleCalendarApiClient::new(access_token)?;
 
-        self.process_pending_outbound_operations(&source, &client)?;
+        let mut request = source_service.for_request(&source)?;
+        self.process_pending_outbound_operations(&request, &client)?;
 
         // Reload after writes, which may have advanced the last push time.
         let current = source_service
@@ -267,11 +270,12 @@ impl<'a> CalendarSyncEngine<'a> {
             current.ics_url == source.ics_url && current.sync_capability == source.sync_capability,
             "Google calendar connection changed during sync"
         );
-        let payload = match client.fetch_events_incremental(&current) {
+        request.api_sync_token.clone_from(&current.api_sync_token);
+        let payload = match client.fetch_events_incremental(&request) {
             Ok(payload) => payload,
             Err(err) if Self::should_reset_api_sync_token(&err) => {
                 // Retain the last stored cursor until the full refresh commits.
-                let mut refreshed_source = current.clone();
+                let mut refreshed_source = request;
                 refreshed_source.api_sync_token = None;
                 client.fetch_events_incremental(&refreshed_source)?
             }
@@ -290,6 +294,7 @@ impl<'a> CalendarSyncEngine<'a> {
         let access_token = account_service.valid_access_token()?;
         let client = GoogleCalendarApiClient::new(access_token)?;
 
+        let source = source_service.for_request(&source)?;
         let payload = match client.fetch_events_incremental(&source) {
             Ok(payload) => payload,
             Err(err) if Self::should_reset_api_sync_token(&err) => {

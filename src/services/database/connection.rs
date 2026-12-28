@@ -15,9 +15,13 @@ impl Database {
     /// Open a worker, staging or test connection. Desktop launches must
     /// use `open_calendar` first to obtain the per-calendar ownership lock.
     pub fn new(path: &str) -> Result<Self> {
+        if path != ":memory:" {
+            super::privacy::database(std::path::Path::new(path))?;
+        }
         let conn =
             Connection::open(path).context(format!("Failed to open database at {}", path))?;
 
+        conn.pragma_update(None, "secure_delete", true)?;
         conn.execute("PRAGMA foreign_keys = ON", [])
             .context("Failed to enable foreign keys")?;
 

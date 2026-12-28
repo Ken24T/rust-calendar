@@ -5,6 +5,7 @@ pub mod backup;
 pub mod calendar_sync;
 pub mod category;
 pub mod countdown;
+pub(crate) mod credentials;
 pub mod database;
 pub mod event;
 pub mod google_account;

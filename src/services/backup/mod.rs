@@ -1,3 +1,6 @@
+mod privacy;
+#[cfg(test)]
+mod privacy_tests;
 mod snapshot;
 
 use anyhow::{Context, Result};
@@ -70,12 +73,7 @@ impl BackupService {
 
         let backup_dir = app_data.join("rust-calendar").join("backups");
 
-        // Create directory if it doesn't exist
-        if !backup_dir.try_exists()? {
-            fs::create_dir_all(&backup_dir)
-                .with_context(|| format!("Failed to create backup directory: {:?}", backup_dir))?;
-        }
-
+        crate::services::database::privacy::directory(&backup_dir, true)?;
         Ok(backup_dir)
     }
 

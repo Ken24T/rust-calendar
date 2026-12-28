@@ -502,6 +502,13 @@ fn create_google_account_table(conn: &Connection) -> Result<()> {
     migrations::ensure_column(
         conn,
         "google_account",
+        "credential_ref",
+        "ALTER TABLE google_account ADD COLUMN credential_ref TEXT",
+    )?;
+
+    migrations::ensure_column(
+        conn,
+        "google_account",
         "oauth_client_id",
         "ALTER TABLE google_account ADD COLUMN oauth_client_id TEXT",
     )?;

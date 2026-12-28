@@ -64,7 +64,10 @@ pub(super) fn verify_sqlite_file(path: &Path) -> Result<()> {
 
 pub(super) fn create(db_path: &Path, dir: &Path, prefix: &str) -> Result<PathBuf> {
     let source = read_only(db_path)?;
-    std::fs::create_dir_all(dir)?;
+    crate::services::database::privacy::directory(
+        dir,
+        dir == crate::services::database::sidecar(db_path, ".backups"),
+    )?;
     // Only completed, checked snapshots have a .db name. The random suffix
     // distinguishes simultaneous requests even on low-resolution clocks.
     let pending = tempfile::Builder::new()
@@ -78,6 +81,7 @@ pub(super) fn create(db_path: &Path, dir: &Path, prefix: &str) -> Result<PathBuf
         mode.eq_ignore_ascii_case("delete"),
         "Backup is not self-contained"
     );
+    super::privacy::scrub(&destination)?;
     drop(destination);
     verify_sqlite_file(pending.path())?;
     pending.as_file().sync_all()?;
@@ -110,6 +114,7 @@ fn validate_calendar(db: &Database) -> Result<()> {
 }
 
 fn replace(source: &Connection, destination: &Path) -> Result<()> {
+    crate::services::database::privacy::database(destination)?;
     let mut conn = Connection::open(destination)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     copy_database(source, &mut conn)
@@ -152,9 +157,20 @@ pub(super) fn restore<T>(
     stage
         .initialize_schema()
         .context("Backup schema is incompatible")?;
+    super::privacy::scrub(conn)?;
     validate_calendar(&stage).context("Backup validation failed")?;
 
+    let mut private_rollback = None;
     let safety = if target.try_exists()? && target.metadata()?.len() != 0 {
+        // A published copy deliberately excludes legacy secrets. If the
+        // store is locked, preserve the exact original for rollback only.
+        let current = read_only(target)?;
+        if super::privacy::has_legacy(&current)? {
+            let rollback = work.path().join("rollback.db");
+            replace(&current, &rollback)?;
+            verify_sqlite_file(&rollback)?;
+            private_rollback = Some(rollback);
+        }
         let dir = BackupService::directory_for(target)?;
         Some(
             create(target, &dir, "calendar_before_restore_")
@@ -173,7 +189,7 @@ pub(super) fn restore<T>(
         Ok(state) => Ok(state),
         Err(err) => {
             if let Some(original) = safety {
-                read_only(&original)
+                read_only(private_rollback.as_ref().unwrap_or(&original))
                     .and_then(|source| replace(&source, target))
                     .context(super::RecoveryFailure(original))?;
             }

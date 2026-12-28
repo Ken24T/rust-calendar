@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod fetcher;
 mod google_api;
+pub(crate) mod links;
 pub mod mapping;
 mod sanitizer;
 pub mod scheduler;
@@ -41,6 +42,14 @@ impl<'a> CalendarSourceService<'a> {
     pub fn create(&self, mut source: CalendarSource) -> Result<CalendarSource> {
         source.validate().map_err(|err| anyhow!(err))?;
 
+        let url = std::mem::take(&mut source.ics_url);
+        self.with_link(&url, None, |stored| {
+            source.ics_url = stored.to_owned();
+            self.insert_source(source)
+        })
+    }
+
+    fn insert_source(&self, mut source: CalendarSource) -> Result<CalendarSource> {
         let now = Local::now().to_rfc3339();
         self.conn
             .execute(
@@ -112,12 +121,29 @@ impl<'a> CalendarSourceService<'a> {
     }
 
     pub fn update(&self, source: &CalendarSource) -> Result<()> {
-        source.validate().map_err(|err| anyhow!(err))?;
-
         let id = source
             .id
             .ok_or_else(|| anyhow!("Calendar source ID is required for update"))?;
+        let previous = self
+            .get_by_id(id)?
+            .ok_or_else(|| anyhow!("Calendar source no longer exists"))?;
+        if source.ics_url == previous.ics_url {
+            source.validate_settings().map_err(|err| anyhow!(err))?;
+        } else {
+            source.validate().map_err(|err| anyhow!(err))?;
+        }
+        self.with_link(&source.ics_url, Some(&previous.ics_url), |stored| {
+            self.update_source(id, source, stored, &previous.ics_url)
+        })
+    }
 
+    fn update_source(
+        &self,
+        id: i64,
+        source: &CalendarSource,
+        stored: &str,
+        previous: &str,
+    ) -> Result<()> {
         let rows_affected = self
             .conn
             .execute(
@@ -133,11 +159,11 @@ impl<'a> CalendarSourceService<'a> {
                  api_sync_token = ?9,
                  last_push_at = ?10,
                  updated_at = ?11
-             WHERE id = ?12",
+             WHERE id = ?12 AND ics_url = ?13",
                 params![
                     source.name,
                     source.source_type,
-                    source.ics_url,
+                    stored,
                     source.enabled as i32,
                     source.poll_interval_minutes,
                     source.sync_past_days,
@@ -147,6 +173,7 @@ impl<'a> CalendarSourceService<'a> {
                     source.last_push_at,
                     Local::now().to_rfc3339(),
                     id,
+                    previous,
                 ],
             )
             .context("Failed to update calendar source")?;
@@ -362,16 +389,17 @@ impl<'a> CalendarSourceService<'a> {
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
-        let rows_affected = self
-            .conn
-            .execute("DELETE FROM calendar_sources WHERE id = ?1", [id])
-            .context("Failed to delete calendar source")?;
-
-        if rows_affected == 0 {
-            return Err(anyhow!("Calendar source with id {} not found", id));
-        }
-
-        Ok(())
+        let source = self
+            .get_by_id(id)?
+            .ok_or_else(|| anyhow!("Calendar source no longer exists"))?;
+        self.with_link("", Some(&source.ics_url), |_| {
+            let rows = self.conn.execute(
+                "DELETE FROM calendar_sources WHERE id=?1 AND ics_url=?2",
+                params![id, source.ics_url],
+            )?;
+            anyhow::ensure!(rows == 1, "Calendar source changed while deleting");
+            Ok(())
+        })
     }
 
     fn row_to_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarSource> {

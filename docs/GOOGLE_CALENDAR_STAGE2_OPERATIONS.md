@@ -43,6 +43,19 @@ Expected operator behaviour:
 Do not use manual recovery for a normal `backoff` condition. It is a transient
 quota or availability state, not a broken sync identity.
 
+## Sign-in and private subscriptions
+
+The Google access token grants API access. The separate sync token records
+where the next incremental download starts. When sign-in fails, unlock the
+desktop credential store and select **Refresh Token**. If the grant has
+expired or been revoked, select **Connect / Reconnect**. Keep the source and
+its event mappings intact.
+
+After restoring or moving a calendar, check the account email and select
+**Preview Sync**. A missing private feed needs its ICS address entered again
+on the existing source. Select **Update** to save it. See the
+[credential recovery steps](GOOGLE_OAUTH_SETUP.md#recover-a-connection).
+
 ## Sync Token Recovery
 
 If Google invalidates a sync token, the app fetches the configured date range

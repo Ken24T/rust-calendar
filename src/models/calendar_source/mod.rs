@@ -6,7 +6,7 @@ pub const GOOGLE_ICS_SOURCE_TYPE: &str = "google_ics";
 pub const SYNC_CAPABILITY_READ_ONLY: &str = "read_only";
 pub const SYNC_CAPABILITY_READ_WRITE: &str = "read_write";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarSource {
     pub id: Option<i64>,
     pub name: String,
@@ -24,8 +24,26 @@ pub struct CalendarSource {
     pub last_push_at: Option<String>,
 }
 
+// Private URLs and incremental sync tokens never belong in diagnostics.
+impl std::fmt::Debug for CalendarSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CalendarSource")
+            .field("id", &self.id)
+            .field("enabled", &self.enabled)
+            .field("sync_capability", &self.sync_capability)
+            .finish_non_exhaustive()
+    }
+}
+
 impl CalendarSource {
     pub fn validate(&self) -> Result<(), String> {
+        if !Self::is_valid_google_ics_url(&self.ics_url) {
+            return Err("Calendar source URL must be a valid Google Calendar ICS URL".to_string());
+        }
+        self.validate_settings()
+    }
+
+    pub(crate) fn validate_settings(&self) -> Result<(), String> {
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Calendar source name cannot be empty".to_string());
@@ -33,10 +51,6 @@ impl CalendarSource {
 
         if self.source_type != GOOGLE_ICS_SOURCE_TYPE {
             return Err("Calendar source type must be 'google_ics'".to_string());
-        }
-
-        if !Self::is_valid_google_ics_url(&self.ics_url) {
-            return Err("Calendar source URL must be a valid Google Calendar ICS URL".to_string());
         }
 
         if self.poll_interval_minutes <= 0 {
