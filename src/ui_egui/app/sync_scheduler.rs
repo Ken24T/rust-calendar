@@ -77,6 +77,19 @@ impl CalendarApp {
             return;
         }
 
+        let sync = &mut self.state.settings_dialog_state.sync;
+        if sync.has_active_worker() {
+            // poll_manual_sync collects the worker even when Settings closes.
+            ctx.request_repaint_after(StdDuration::from_millis(500));
+            return;
+        }
+        if std::mem::take(&mut sync.sources_changed) {
+            self.calendar_sync_idle = false;
+            self.calendar_sync_poll_due_at = None;
+        }
+        if self.calendar_sync_idle {
+            return;
+        }
         if let Some(due_at) = self.calendar_sync_poll_due_at {
             if now < due_at {
                 let remaining = (due_at - now).to_std().unwrap_or_default();
@@ -119,6 +132,16 @@ impl CalendarApp {
         ctx: &egui::Context,
         now: DateTime<Local>,
     ) {
+        if result.attempted_count() == 0 {
+            self.calendar_sync_status_message = None;
+            self.calendar_sync_status_is_error = false;
+            if result.next_due_at.is_none() {
+                self.calendar_sync_idle = true;
+                self.calendar_sync_next_due_in = None;
+                self.calendar_sync_poll_due_at = None;
+                return;
+            }
+        }
         // A result can sit in the channel while the laptop sleeps. Keep the
         // original deadline and run a single overdue poll on the next frame.
         let due_at = result

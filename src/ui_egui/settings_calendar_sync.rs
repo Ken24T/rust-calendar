@@ -6,34 +6,23 @@
 use crate::models::calendar_source::{CalendarSource, GOOGLE_ICS_SOURCE_TYPE};
 use crate::models::calendar_source::{SYNC_CAPABILITY_READ_ONLY, SYNC_CAPABILITY_READ_WRITE};
 mod account;
+mod source;
 use crate::models::settings::Settings;
 use crate::models::sync_conflict::{
     SYNC_CONFLICT_REASON_LOCAL_CREATE_PENDING, SYNC_CONFLICT_REASON_LOCAL_DELETE_PENDING,
     SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING, SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
     SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
 };
-use crate::services::calendar_sync::engine::{CalendarSyncEngine, SyncRunResult};
+use crate::services::calendar_sync::engine::SyncRunResult;
 use crate::services::calendar_sync::CalendarSourceService;
 use crate::services::database::Database;
 use crate::services::outbound_sync::OutboundSyncService;
 use crate::services::sync_conflict::SyncConflictService;
 use egui::{Color32, RichText};
+use source::CalendarSourceDraft;
 use std::collections::BTreeMap;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
-
-/// Draft state for editing an existing calendar source inline.
-#[derive(Default)]
-struct CalendarSourceDraft {
-    name: String,
-    ics_url: String,
-    poll_interval_minutes: i64,
-    sync_past_days: i64,
-    sync_future_days: i64,
-    sync_capability: String,
-    enabled: bool,
-}
 
 #[derive(Clone, Copy)]
 enum SyncJobKind {
@@ -46,6 +35,8 @@ type SyncWorkerMessage = Result<(String, SyncJobKind, SyncRunResult), String>;
 /// Mutable state for the calendar sync section of the settings dialog.
 #[derive(Default)]
 pub struct CalendarSyncState {
+    pub(crate) scheduled_active: bool,
+    pub(crate) sources_changed: bool,
     source_drafts: BTreeMap<i64, CalendarSourceDraft>,
     new_source_name: String,
     new_source_url: String,
@@ -65,9 +56,7 @@ impl CalendarSyncState {
         use zeroize::Zeroize;
         self.account.clear_draft();
         self.new_source_url.zeroize();
-        for draft in self.source_drafts.values_mut() {
-            draft.ics_url.zeroize();
-        }
+        self.source_drafts.clear();
     }
 
     pub(crate) fn has_active_worker(&self) -> bool {
@@ -150,7 +139,8 @@ pub fn render_calendar_sync_section(
     database: &Database,
     state: &mut CalendarSyncState,
 ) {
-    state.account.render(ui, database);
+    let syncing = state.scheduled_active || state.source_sync_result_rx.is_some();
+    ui.add_enabled_ui(!syncing, |ui| state.account.render(ui, database));
     ui.add_space(12.0);
     ui.separator();
     ui.add_space(8.0);
@@ -184,10 +174,27 @@ pub fn render_calendar_sync_section(
         ui.colored_label(Color32::LIGHT_RED, message);
     }
 
+    if state.scheduled_active {
+        ui.label("Scheduled sync is running. Source controls will be available when it finishes.");
+    }
+    ui.add_enabled_ui(
+        !state.scheduled_active && !state.has_active_worker(),
+        |ui| {
+            render_sources(ui, label_width, database, state);
+        },
+    );
+}
+
+fn render_sources(
+    ui: &mut egui::Ui,
+    label_width: f32,
+    database: &Database,
+    state: &mut CalendarSyncState,
+) {
     let source_service = CalendarSourceService::new(database.connection());
     let outbound_service = OutboundSyncService::new(database.connection());
     let conflict_service = SyncConflictService::new(database.connection());
-    let mut sources = match source_service.list_all() {
+    let sources = match source_service.list_all() {
         Ok(list) => list,
         Err(err) => {
             ui.colored_label(
@@ -225,7 +232,7 @@ pub fn render_calendar_sync_section(
 
         let mut write_back_enabled = state.new_source_sync_capability == SYNC_CAPABILITY_READ_WRITE;
         if ui
-            .checkbox(&mut write_back_enabled, "Enable read/write sync preview")
+            .checkbox(&mut write_back_enabled, "Read/write (send edits to Google)")
             .changed()
         {
             state.new_source_sync_capability = if write_back_enabled {
@@ -312,6 +319,7 @@ pub fn render_calendar_sync_section(
 
             match source_service.create(new_source) {
                 Ok(created) => {
+                    state.sources_changed = true;
                     state.new_source_name.clear();
                     zeroize::Zeroize::zeroize(&mut state.new_source_url);
                     state.new_source_poll_interval = 15;
@@ -331,200 +339,15 @@ pub fn render_calendar_sync_section(
     ui.label(RichText::new("Configured Sources").strong());
 
     // Render each configured source
-    let mut deleted_source_ids: Vec<i64> = Vec::new();
-
-    for source in &mut sources {
+    for source in &sources {
         let Some(source_id) = source.id else {
             continue;
         };
 
-        let draft = state
-            .source_drafts
-            .entry(source_id)
-            .or_insert_with(|| CalendarSourceDraft {
-                name: source.name.clone(),
-                ics_url: String::new(),
-                poll_interval_minutes: source.poll_interval_minutes,
-                sync_past_days: source.sync_past_days,
-                sync_future_days: source.sync_future_days,
-                sync_capability: source.sync_capability.clone(),
-                enabled: source.enabled,
-            });
-
         ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut draft.enabled, "Enabled");
-                ui.label("Name:");
-                ui.add_sized([140.0, 20.0], egui::TextEdit::singleline(&mut draft.name));
-            });
-
-            if crate::services::calendar_sync::links::needs_protection(&source.ics_url) {
-                ui.colored_label(ui.visuals().warn_fg_color, "Private link awaiting protection. Unlock the desktop credential store and select Update.");
-            } else if source.ics_url == crate::services::calendar_sync::links::MISSING_FEED {
-                ui.colored_label(ui.visuals().warn_fg_color, "Re-enter this calendar's private link to resume sync.");
+            if state.render_source_actions(ui, database, source, source_id) {
+                return;
             }
-
-            ui.horizontal(|ui| {
-                ui.label("ICS URL:");
-                ui.add_sized(
-                    [390.0, 20.0],
-                    egui::TextEdit::singleline(&mut draft.ics_url).password(true).hint_text("Leave blank to keep the saved link"),
-                );
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("Poll:");
-                ui.add(
-                    egui::DragValue::new(&mut draft.poll_interval_minutes)
-                        .range(1..=1440)
-                        .speed(1)
-                        .suffix(" min"),
-                );
-
-                ui.label("Past:");
-                ui.add(
-                    egui::DragValue::new(&mut draft.sync_past_days)
-                        .range(0..=3650)
-                        .speed(1)
-                        .suffix(" d"),
-                );
-
-                ui.label("Future:");
-                ui.add(
-                    egui::DragValue::new(&mut draft.sync_future_days)
-                        .range(1..=3650)
-                        .speed(1)
-                        .suffix(" d"),
-                );
-
-                let mut write_back_enabled = draft.sync_capability == SYNC_CAPABILITY_READ_WRITE;
-                if ui.checkbox(&mut write_back_enabled, "Read/write").changed() {
-                    draft.sync_capability = if write_back_enabled {
-                        SYNC_CAPABILITY_READ_WRITE.to_string()
-                    } else {
-                        SYNC_CAPABILITY_READ_ONLY.to_string()
-                    };
-                }
-
-                if ui.button("Update").clicked() {
-                    state.source_status_message = None;
-                    state.source_error_message = None;
-
-                    let updated = CalendarSource {
-                        id: Some(source_id),
-                        name: draft.name.trim().to_string(),
-                        source_type: GOOGLE_ICS_SOURCE_TYPE.to_string(),
-                        ics_url: if draft.ics_url.trim().is_empty() {
-                            source.ics_url.clone()
-                        } else { draft.ics_url.trim().to_owned() },
-                        enabled: draft.enabled,
-                        poll_interval_minutes: draft.poll_interval_minutes,
-                        sync_past_days: draft.sync_past_days,
-                        sync_future_days: draft.sync_future_days,
-                        sync_capability: draft.sync_capability.clone(),
-                        api_sync_token: source.api_sync_token.clone(),
-                        last_push_at: source.last_push_at.clone(),
-                        last_sync_at: source.last_sync_at.clone(),
-                        last_sync_status: source.last_sync_status.clone(),
-                        last_error: source.last_error.clone(),
-                    };
-
-                    match source_service.update(&updated) {
-                        Ok(_) => {
-                            zeroize::Zeroize::zeroize(&mut draft.ics_url);
-                            state.source_status_message =
-                                Some(format!("Updated source '{}'", updated.name));
-                        }
-                        Err(err) => {
-                            state.source_error_message =
-                                Some(format!("Failed to update source: {}", err));
-                        }
-                    }
-                }
-
-                let sync_in_progress = state.source_sync_in_progress_id == Some(source_id);
-                let any_sync_in_progress = state.source_sync_in_progress_id.is_some();
-                let sync_button_text = if sync_in_progress {
-                    "Running..."
-                } else {
-                    "Sync Now"
-                };
-
-                if ui
-                    .add_enabled(!any_sync_in_progress, egui::Button::new("Preview Sync"))
-                    .clicked()
-                {
-                    state.source_error_message = None;
-                    state.source_sync_in_progress_id = Some(source_id);
-
-                    let source_name = draft.name.clone();
-                    state.source_status_message = Some(format!("Previewing '{}'...", source_name));
-
-                    let db_path = database.path().to_string();
-                    let (tx, rx) = mpsc::channel();
-                    state.source_sync_result_rx = Some(rx);
-
-                    thread::spawn(move || {
-                        let result = (|| -> SyncWorkerMessage {
-                            let db = Database::new(&db_path).map_err(|err| err.to_string())?;
-                            let engine = CalendarSyncEngine::new(db.connection())
-                                .map_err(|err| err.to_string())?;
-                            let summary = engine
-                                .preview_source(source_id)
-                                .map_err(|err| err.to_string())?;
-                            Ok((source_name, SyncJobKind::Preview, summary))
-                        })();
-
-                        let _ = tx.send(result);
-                    });
-                }
-
-                if ui
-                    .add_enabled(!any_sync_in_progress, egui::Button::new(sync_button_text))
-                    .clicked()
-                {
-                    state.source_error_message = None;
-                    state.source_sync_in_progress_id = Some(source_id);
-
-                    let source_name = draft.name.clone();
-                    state.source_status_message = Some(format!("Syncing '{}'...", source_name));
-
-                    let db_path = database.path().to_string();
-                    let (tx, rx) = mpsc::channel();
-                    state.source_sync_result_rx = Some(rx);
-
-                    thread::spawn(move || {
-                        let result = (|| -> SyncWorkerMessage {
-                            let db = Database::new(&db_path).map_err(|err| err.to_string())?;
-                            let engine = CalendarSyncEngine::new(db.connection())
-                                .map_err(|err| err.to_string())?;
-                            let summary = engine
-                                .sync_source(source_id)
-                                .map_err(|err| err.to_string())?;
-                            Ok((source_name, SyncJobKind::Apply, summary))
-                        })();
-
-                        let _ = tx.send(result);
-                    });
-                }
-
-                if ui.button("Delete").clicked() {
-                    state.source_status_message = None;
-                    state.source_error_message = None;
-
-                    match source_service.delete(source_id) {
-                        Ok(_) => {
-                            deleted_source_ids.push(source_id);
-                            state.source_status_message = Some("Source deleted".to_string());
-                        }
-                        Err(err) => {
-                            state.source_error_message =
-                                Some(format!("Failed to delete source: {}", err));
-                        }
-                    }
-                }
-            });
-
             if let Some(status) = &source.last_sync_status {
                 ui.label(format!("Last status: {}", status));
             }
@@ -790,11 +613,6 @@ pub fn render_calendar_sync_section(
 
         ui.add_space(6.0);
     }
-
-    // Clean up drafts for deleted sources
-    for source_id in deleted_source_ids {
-        state.source_drafts.remove(&source_id);
-    }
 }
 
 fn describe_sync_conflict(reason: &str, remote_change_type: &str) -> String {
@@ -824,6 +642,7 @@ fn describe_conflict_resolution(resolution: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
 
     #[test]
     fn only_applied_event_changes_request_a_card_refresh() {

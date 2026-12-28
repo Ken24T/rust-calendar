@@ -16,6 +16,9 @@ use super::CalendarSourceService;
 struct SourceScheduleState {
     next_run_at: Option<DateTime<Local>>,
     consecutive_failures: u32,
+    // Recalculate ordinary polling after an interval edit. Never shorten a
+    // provider's retry deadline on account of a settings change.
+    last_success_at: Option<DateTime<Local>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -95,6 +98,16 @@ impl CalendarSyncScheduler {
     ) -> Result<SchedulerTickResult> {
         let now = clock();
         let mut result = SchedulerTickResult::default();
+        let sources = CalendarSourceService::new(conn).list_all()?;
+        self.source_state.retain(|id, state| {
+            sources.iter().any(|source| {
+                source.id == Some(*id) && (source.enabled || state.consecutive_failures > 0)
+            })
+        });
+        if !sources.iter().any(|source| source.enabled) {
+            return Ok(result);
+        }
+
         if let Some(ready_at) = self.startup_sync_ready_at {
             if now < ready_at {
                 result.set_due(Some(ready_at), now);
@@ -104,27 +117,18 @@ impl CalendarSyncScheduler {
             self.startup_sync_ready_at = None;
         }
 
-        let source_service = CalendarSourceService::new(conn);
-        let sources = source_service.list_all()?;
-
-        let enabled_sources = sources
-            .into_iter()
-            .filter(|source| source.enabled)
-            .collect::<Vec<_>>();
-
-        self.source_state.retain(|source_id, _| {
-            enabled_sources
-                .iter()
-                .any(|source| source.id == Some(*source_id))
-        });
-
-        for source in enabled_sources {
+        let enabled_sources = sources.iter().filter(|source| source.enabled);
+        for source in enabled_sources.clone() {
             let Some(source_id) = source.id else {
                 continue;
             };
 
             let now = clock();
             let state = self.source_state.entry(source_id).or_default();
+            let interval = source.poll_interval_minutes.max(1);
+            if let Some(previous) = state.last_success_at {
+                state.next_run_at = checked_deadline(previous, interval);
+            }
             let is_due = state
                 .next_run_at
                 .is_none_or(|next_run_at| now >= next_run_at);
@@ -136,8 +140,8 @@ impl CalendarSyncScheduler {
 
             // A corrupted interval must not panic the worker, poison the
             // scheduler mutex or prevent other calendars from syncing.
-            let interval = source.poll_interval_minutes.max(1);
             if checked_deadline(now, interval).is_none() {
+                state.last_success_at = None;
                 result
                     .failed_sources
                     .push((source_id, "Invalid calendar poll interval".into()));
@@ -147,10 +151,13 @@ impl CalendarSyncScheduler {
             match runner(source_id) {
                 Ok(sync_result) => {
                     state.consecutive_failures = 0;
-                    state.next_run_at = checked_deadline(clock(), interval);
+                    let finished = clock();
+                    state.last_success_at = Some(finished);
+                    state.next_run_at = checked_deadline(finished, interval);
                     result.successful.push(sync_result);
                 }
                 Err(err) => {
+                    state.last_success_at = None;
                     state.consecutive_failures = state.consecutive_failures.saturating_add(1);
                     let backoff_minutes = Self::calculate_backoff_minutes_for_error(
                         source.poll_interval_minutes,
@@ -171,10 +178,8 @@ impl CalendarSyncScheduler {
             }
         }
 
-        let next_due_at = self
-            .source_state
-            .values()
-            .filter_map(|state| state.next_run_at)
+        let next_due_at = enabled_sources
+            .filter_map(|source| self.source_state.get(&source.id?)?.next_run_at)
             .min();
 
         result.set_due(next_due_at, clock());
@@ -449,6 +454,75 @@ mod tests {
         assert_eq!(result.successful.len(), 1);
         assert_eq!(result.successful[0].source_id, healthy);
         assert_eq!(result.failed_sources[0].0, invalid);
+    }
+
+    #[test]
+    fn source_revision_updates_the_deadline_without_overriding_a_retry() {
+        use chrono::Duration;
+        let db = Database::new(":memory:").unwrap();
+        db.initialize_schema().unwrap();
+        let conn = db.connection();
+        let id = create_source(conn, "work", 60, true);
+        let mut scheduler = CalendarSyncScheduler::with_startup_delay(Duration::zero());
+        let now = Local::now();
+        let first = scheduler
+            .tick_with_runner_at(conn, now, |_| Ok(SyncRunResult::default()))
+            .unwrap();
+        assert_eq!(first.next_due_at, Some(now + Duration::minutes(60)));
+        conn.execute_batch("UPDATE calendar_sources SET poll_interval_minutes=10")
+            .unwrap();
+        let edited = scheduler
+            .tick_with_runner_at(conn, now + Duration::minutes(3), |_| panic!("early poll"))
+            .unwrap();
+        assert_eq!(edited.next_due_at, Some(now + Duration::minutes(10)));
+        let limited = scheduler
+            .tick_with_runner_at(conn, now + Duration::minutes(10), |_| {
+                Err(GoogleCalendarApiError::RetryAfter {
+                    status_code: 429,
+                    retry_after_minutes: 45,
+                }
+                .into())
+            })
+            .unwrap();
+        assert_eq!(limited.attempted_source_ids, [id]);
+        conn.execute_batch("UPDATE calendar_sources SET enabled=0, poll_interval_minutes=1")
+            .unwrap();
+        let paused = scheduler
+            .tick_with_runner_at(conn, now + Duration::minutes(12), |_| panic!("paused poll"))
+            .unwrap();
+        assert_eq!(paused.next_due_at, None);
+        conn.execute_batch("UPDATE calendar_sources SET enabled=1")
+            .unwrap();
+        let resumed = scheduler
+            .tick_with_runner_at(conn, now + Duration::minutes(13), |_| panic!("early retry"))
+            .unwrap();
+        assert_eq!(resumed.next_due_at, Some(now + Duration::minutes(55)));
+    }
+
+    #[test]
+    fn source_revision_suppresses_empty_startup_countdown_and_wakes_for_a_new_source() {
+        let db = Database::new(":memory:").unwrap();
+        db.initialize_schema().unwrap();
+        let conn = db.connection();
+        create_source(conn, "paused", 60, false);
+        let now = Local::now();
+        let mut scheduler = CalendarSyncScheduler::with_startup_delay(chrono::Duration::minutes(5));
+        let delayed = scheduler
+            .tick_with_runner_at(conn, now, |_| panic!("paused source"))
+            .unwrap();
+        assert!(delayed.next_due_at.is_none());
+        let added = create_source(conn, "new", 15, true);
+        let waiting = scheduler
+            .tick_with_runner_at(conn, now, |_| panic!("still in startup delay"))
+            .unwrap();
+        assert_eq!(waiting.next_due_at, scheduler.startup_sync_ready_at);
+        assert!(waiting.next_due_at.is_some());
+        let first = scheduler
+            .tick_with_runner_at(conn, now + chrono::Duration::minutes(6), |_| {
+                Ok(SyncRunResult::default())
+            })
+            .unwrap();
+        assert_eq!(first.attempted_source_ids, [added]);
     }
 
     #[test]

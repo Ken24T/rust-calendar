@@ -12,17 +12,20 @@ use anyhow::{ensure, Context, Result};
 impl CalendarSyncEngine<'_> {
     pub(super) fn process_pending_outbound_operations<W: GoogleOutboundWriter>(
         &self,
-        source: &CalendarSource,
+        subscription: &CalendarSource,
         writer: &W,
-    ) -> Result<()> {
-        let source_id = source.id.context("Missing calendar source ID")?;
+    ) -> Result<CalendarSource> {
+        // Keep the stored reference for claim checks and resolve the link
+        // just once for the provider's writes and subsequent fetch.
+        let source = CalendarSourceService::new(self.conn).for_request(subscription)?;
+        let source_id = subscription.id.context("Missing calendar source ID")?;
         let queue = OutboundSyncService::new(self.conn);
         for _ in 0..100 {
-            let Some(claim) = queue.claim_next(source_id)? else {
+            let Some(claim) = queue.claim_next(source_id, &subscription.ics_url)? else {
                 break;
             };
             let op = &claim.operation;
-            let outcome = self.send_operation(source, writer, op);
+            let outcome = self.send_operation(&source, writer, op);
             let backoff = outcome
                 .as_ref()
                 .err()
@@ -73,7 +76,7 @@ impl CalendarSyncEngine<'_> {
                 "Outbound operation changed during sync. A fresh sync is required."
             );
         }
-        Ok(())
+        Ok(source)
     }
 
     fn send_operation<W: GoogleOutboundWriter>(

@@ -141,6 +141,7 @@ impl CalendarApp {
             calendar_sync_status_is_error: false,
             calendar_sync_next_due_in: None,
             calendar_sync_poll_due_at: None,
+            calendar_sync_idle: false,
             calendar_sync_result_rx: None,
             calendar_sync_in_progress: false,
             undo_manager: UndoManager::new(),

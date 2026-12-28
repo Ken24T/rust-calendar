@@ -295,6 +295,8 @@ impl CalendarApp {
     }
 
     pub(super) fn render_settings_dialog(&mut self, ctx: &egui::Context) {
+        self.state.settings_dialog_state.sync.scheduled_active =
+            self.calendar_sync_in_progress || self.calendar_sync_result_rx.is_some();
         let response = render_settings_dialog(
             ctx,
             &mut self.settings,

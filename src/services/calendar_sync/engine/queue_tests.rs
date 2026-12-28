@@ -23,7 +23,7 @@ fn source(conn: &Connection) -> CalendarSource {
 fn queued_db() -> Database {
     let db = database();
     let conn = db.connection();
-    conn.execute_batch("UPDATE calendar_sources SET sync_capability='read_write'")
+    conn.execute_batch("UPDATE calendar_sources SET sync_capability='read_write', ics_url='https://calendar.google.com/calendar/ical/work/public/basic.ics'")
         .unwrap();
     CalendarSyncEngine::new(conn)
         .unwrap()
@@ -103,7 +103,7 @@ fn competing_connections_cannot_both_claim_or_finish_the_same_edit() {
             let db = Database::new(path.to_str().unwrap()).unwrap();
             barrier.wait();
             OutboundSyncService::new(db.connection())
-                .claim_next(1)
+                .claim_next(1, &source(db.connection()).ics_url)
                 .unwrap()
         };
         let a = scope.spawn(claim);
@@ -116,9 +116,12 @@ fn competing_connections_cannot_both_claim_or_finish_the_same_edit() {
     let db = Database::new(path.to_str().unwrap()).unwrap();
     let conn = db.connection();
     let queue = OutboundSyncService::new(conn);
-    assert!(queue.claim_next(1).unwrap().is_none());
+    assert!(queue
+        .claim_next(1, &source(conn).ics_url)
+        .unwrap()
+        .is_none());
     expire(conn);
-    let second = queue.claim_next(1).unwrap().unwrap();
+    let second = queue.claim_next(1, &source(conn).ics_url).unwrap().unwrap();
     assert!(!queue
         .finish_claim(&first, |_| panic!("expired owner"))
         .unwrap());
@@ -135,19 +138,22 @@ fn late_responses_do_not_acknowledge_newer_edits() {
     let engine = CalendarSyncEngine::new(conn).unwrap();
     let queue = OutboundSyncService::new(conn);
     let current = source(conn);
-    let first = queue.claim_next(1).unwrap().unwrap();
+    let first = queue.claim_next(1, &source(conn).ics_url).unwrap().unwrap();
     assert!(engine
         .commit_google_payload(1, payload(), Some(&current))
         .is_err());
     edit(conn, "Newer");
-    assert!(queue.claim_next(1).unwrap().is_none());
+    assert!(queue
+        .claim_next(1, &source(conn).ics_url)
+        .unwrap()
+        .is_none());
     assert!(!queue
         .finish_claim(&first, |_| panic!("superseded edit"))
         .unwrap());
     assert!(engine
         .commit_google_payload(1, payload(), Some(&current))
         .is_err());
-    let newer = queue.claim_next(1).unwrap().unwrap();
+    let newer = queue.claim_next(1, &source(conn).ics_url).unwrap().unwrap();
     assert!(newer.operation.payload_json.unwrap().contains("Newer"));
     assert_eq!(
         EventService::new(conn).list_all().unwrap()[0].title,
@@ -337,7 +343,7 @@ fn recovered_delete_checks_for_already_removed_event() {
         .delete_local(events.list_all().unwrap()[0].id.unwrap())
         .unwrap();
     let queue = OutboundSyncService::new(conn);
-    queue.claim_next(1).unwrap().unwrap();
+    queue.claim_next(1, &source(conn).ics_url).unwrap().unwrap();
     expire(conn);
     let writer = Provider::new(conn, None);
     CalendarSyncEngine::new(conn)
@@ -357,7 +363,7 @@ fn manual_retry_checks_the_provider_even_after_a_lost_response() {
     let db = queued_db();
     let conn = db.connection();
     let queue = OutboundSyncService::new(conn);
-    let claim = queue.claim_next(1).unwrap().unwrap();
+    let claim = queue.claim_next(1, &source(conn).ics_url).unwrap().unwrap();
     queue
         .finish_claim(&claim, |id| {
             queue.mark_operation_failed_with_retry(id, 1, 1, "Timeout")
@@ -389,4 +395,119 @@ fn bulk_retry_leaves_open_conflicts_for_explicit_review() {
     let queue = OutboundSyncService::new(conn);
     assert_eq!(queue.queue_stats_for_source(1).unwrap().failed, 1);
     assert_eq!(queue.reset_failed_for_source(1).unwrap(), 0);
+}
+
+#[test]
+fn source_revision_stops_a_stale_worker_before_the_first_request() {
+    for change in [
+        "enabled=0",
+        "sync_capability='read_only'",
+        "ics_url='https://calendar.google.com/calendar/ical/other/public/basic.ics'",
+    ] {
+        let db = queued_db();
+        let conn = db.connection();
+        let original = source(conn);
+        conn.execute_batch(&format!("UPDATE calendar_sources SET {change}"))
+            .unwrap();
+        let engine = CalendarSyncEngine::new(conn).unwrap();
+        let writer = Provider::new(conn, None);
+        let result = engine.process_pending_outbound_operations(&original, &writer);
+        assert_eq!(
+            (writer.reads.get(), writer.writes.get()),
+            (0, 0),
+            "{change}"
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            OutboundSyncService::new(conn)
+                .queue_stats_for_source(1)
+                .unwrap()
+                .pending,
+            1
+        );
+    }
+}
+
+#[test]
+fn source_revision_checks_each_claim_and_keeps_an_acknowledged_write() {
+    let db = queued_db();
+    let conn = db.connection();
+    let service = CalendarSourceService::new(conn);
+    let queue = OutboundSyncService::new(conn);
+    queue.enqueue_delete_for_identity(1, "later", None).unwrap();
+    let mut subscription = source(conn);
+    subscription.ics_url = subscription.ics_url.replace("public", "private-test");
+    service.update(&subscription).unwrap();
+    let saved = source(conn);
+    assert_ne!(subscription.ics_url, saved.ics_url);
+
+    // The first write completes after a pause, before the next claim.
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER pause_on_ack AFTER UPDATE OF status ON outbound_sync_operations
+        WHEN NEW.status='completed' BEGIN UPDATE calendar_sources SET enabled=0; END;",
+    )
+    .unwrap();
+    let engine = CalendarSyncEngine::new(conn).unwrap();
+    let writer = Provider::new(conn, None);
+    assert!(engine
+        .process_pending_outbound_operations(&saved, &writer)
+        .is_err());
+    let stats = queue.queue_stats_for_source(1).unwrap();
+    assert_eq!(
+        (stats.completed, stats.pending, stats.processing),
+        (1, 1, 0)
+    );
+    assert_eq!(writer.writes.get(), 1);
+    assert!(source(conn).last_push_at.is_some());
+    assert!(engine
+        .sync_source_with(1, |_| panic!("disabled source started"))
+        .is_err());
+    assert!(engine
+        .preview_source(1)
+        .unwrap_err()
+        .to_string()
+        .contains("Enable"));
+}
+
+#[test]
+fn source_revision_removal_waits_for_claims_and_keeps_local_events() {
+    let db = queued_db();
+    let conn = db.connection();
+    let service = CalendarSourceService::new(conn);
+    let current = source(conn);
+    let events = EventService::new(conn).list_all().unwrap();
+    let queue = OutboundSyncService::new(conn);
+    queue.claim_next(1, &current.ics_url).unwrap().unwrap();
+    assert!(service.remove_confirmed(&current).is_err());
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().processing, 1);
+    expire(conn);
+    assert!(service.delete(1).is_err());
+    service.remove_confirmed(&current).unwrap();
+    assert!(service.get_by_id(1).unwrap().is_none());
+    assert_eq!(EventService::new(conn).list_all().unwrap(), events);
+    assert!(EventSyncMapService::new(conn)
+        .list_by_source_id(1)
+        .unwrap()
+        .is_empty());
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().processing, 0);
+}
+
+#[test]
+fn source_revision_mapped_events_alone_prevent_retargeting() {
+    let db = queued_db();
+    let conn = db.connection();
+    conn.execute_batch("DELETE FROM outbound_sync_operations; DELETE FROM event_remote_metadata;")
+        .unwrap();
+    let service = CalendarSourceService::new(conn);
+    let mut draft = source(conn);
+    draft.ics_url = draft.ics_url.replace("work", "home");
+    assert!(service.update(&draft).is_err());
+    assert_eq!(
+        EventSyncMapService::new(conn)
+            .list_by_source_id(1)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_ne!(source(conn).ics_url, draft.ics_url);
 }

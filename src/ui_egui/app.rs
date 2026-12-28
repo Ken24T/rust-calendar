@@ -84,6 +84,8 @@ pub struct CalendarApp {
     calendar_sync_next_due_in: Option<std::time::Duration>,
     /// Wall-clock due time for next scheduler run
     calendar_sync_poll_due_at: Option<chrono::DateTime<chrono::Local>>,
+    /// No enabled sources. Wake on a subscription change or a restore.
+    calendar_sync_idle: bool,
     /// Receiver for in-flight background scheduler result
     calendar_sync_result_rx: Option<
         std::sync::mpsc::Receiver<

@@ -50,8 +50,18 @@ impl Kind {
     }
 
     pub fn read(self, conn: &Connection, handle: &str) -> Result<Zeroizing<String>> {
-        platform::read(&self.key(conn, handle)?)?
+        self.read_optional(conn, handle)?
             .context("Saved credential missing. Reconnect Google or re-enter the subscription URL in Settings.")
+    }
+
+    /// A missing item after restore can be re-entered. A locked store must
+    /// propagate its error so a known calendar cannot be silently replaced.
+    pub(crate) fn read_optional(
+        self,
+        conn: &Connection,
+        handle: &str,
+    ) -> Result<Option<Zeroizing<String>>> {
+        platform::read(&self.key(conn, handle)?)
     }
 
     pub fn delete(self, conn: &Connection, handle: &str) -> Result<()> {
@@ -61,7 +71,7 @@ impl Kind {
     /// A restored reference may already be missing. A locked store must
     /// instead leave the reference available so the user can retry removal.
     pub fn check_removal(self, conn: &Connection, handle: &str) -> Result<()> {
-        platform::read(&self.key(conn, handle)?)?;
+        self.read_optional(conn, handle)?;
         Ok(())
     }
 

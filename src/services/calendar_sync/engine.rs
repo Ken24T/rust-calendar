@@ -99,7 +99,7 @@ impl<'a> CalendarSyncEngine<'a> {
         self.sync_source_with(source_id, |source| {
             if source.sync_capability == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE
             {
-                self.sync_source_from_google_api(source_id)
+                self.sync_source_from_google_api(source)
             } else {
                 CalendarSourceService::new(self.conn)
                     .for_request(source)
@@ -118,6 +118,7 @@ impl<'a> CalendarSyncEngine<'a> {
         let source = source_service
             .get_by_id(source_id)?
             .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
+        anyhow::ensure!(source.enabled, "Enable this calendar before syncing.");
 
         let started_at = Local::now();
         let timer = Instant::now();
@@ -199,9 +200,10 @@ impl<'a> CalendarSyncEngine<'a> {
         let source = source_service
             .get_by_id(source_id)?
             .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
+        anyhow::ensure!(source.enabled, "Enable this calendar before syncing.");
 
         if source.sync_capability == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE {
-            self.preview_source_from_google_api(source_id)
+            self.preview_source_from_google_api(&source)
         } else {
             source_service
                 .for_request(&source)
@@ -271,25 +273,27 @@ impl<'a> CalendarSyncEngine<'a> {
         self.reconcile_google_payload(source_id, &payload, false)
     }
 
-    fn sync_source_from_google_api(&self, source_id: i64) -> Result<SyncRunResult> {
+    fn sync_source_from_google_api(&self, source: &CalendarSource) -> Result<SyncRunResult> {
         let source_service = CalendarSourceService::new(self.conn);
-        let source = source_service
-            .get_by_id(source_id)?
-            .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-
+        let source_id = source
+            .id
+            .ok_or_else(|| anyhow!("Missing calendar source ID"))?;
         let account_service = GoogleAccountService::new(self.conn)?;
         let access_token = account_service.valid_access_token()?;
         let client = GoogleCalendarApiClient::new(access_token)?;
 
-        let mut request = source_service.for_request(&source)?;
-        self.process_pending_outbound_operations(&request, &client)?;
+        let mut request = self.process_pending_outbound_operations(source, &client)?;
 
         // Reload after writes, which may have advanced the last push time.
         let current = source_service
             .get_by_id(source_id)?
             .ok_or_else(|| anyhow!("Source removed during sync"))?;
         anyhow::ensure!(
-            current.ics_url == source.ics_url && current.sync_capability == source.sync_capability,
+            current.enabled
+                && current.ics_url == source.ics_url
+                && current.sync_capability == source.sync_capability
+                && current.sync_past_days == source.sync_past_days
+                && current.sync_future_days == source.sync_future_days,
             "Google calendar connection changed during sync"
         );
         request.api_sync_token.clone_from(&current.api_sync_token);
@@ -306,17 +310,16 @@ impl<'a> CalendarSyncEngine<'a> {
         self.commit_google_payload(source_id, payload, Some(&current))
     }
 
-    fn preview_source_from_google_api(&self, source_id: i64) -> Result<SyncRunResult> {
+    fn preview_source_from_google_api(&self, source: &CalendarSource) -> Result<SyncRunResult> {
         let source_service = CalendarSourceService::new(self.conn);
-        let source = source_service
-            .get_by_id(source_id)?
-            .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-
+        let source_id = source
+            .id
+            .ok_or_else(|| anyhow!("Missing calendar source ID"))?;
         let account_service = GoogleAccountService::new(self.conn)?;
         let access_token = account_service.valid_access_token()?;
         let client = GoogleCalendarApiClient::new(access_token)?;
 
-        let source = source_service.for_request(&source)?;
+        let source = source_service.for_request(source)?;
         let payload = match client.fetch_events_incremental(&source) {
             Ok(payload) => payload,
             Err(err) if Self::should_reset_api_sync_token(&err) => {
@@ -505,7 +508,7 @@ mod tests {
              ) VALUES (?1, 'google_ics', ?2, 1, 15, ?3)",
             params![
                 name,
-                "https://calendar.google.com/calendar/ical/test%40gmail.com/private-token/basic.ics",
+                "https://calendar.google.com/calendar/ical/test%40gmail.com/public/basic.ics",
                 SYNC_CAPABILITY_READ_WRITE,
             ],
         )

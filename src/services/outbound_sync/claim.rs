@@ -14,8 +14,20 @@ pub(crate) struct Claim {
 }
 
 impl OutboundSyncService<'_> {
-    pub(crate) fn claim_next(&self, source_id: i64) -> Result<Option<Claim>> {
+    pub(crate) fn claim_next(&self, source_id: i64, expected_link: &str) -> Result<Option<Claim>> {
         write_transaction(self.conn, || {
+            // A worker may have been waiting on the network for a previous
+            // operation. Check the stored reference, never the resolved secret.
+            let writable: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM calendar_sources
+                 WHERE id=?1 AND ics_url=?2 AND enabled=1 AND sync_capability=?3)",
+                params![source_id, expected_link, super::SYNC_CAPABILITY_READ_WRITE],
+                |row| row.get(0),
+            )?;
+            anyhow::ensure!(
+                writable,
+                "Calendar was paused, removed or changed during sync."
+            );
             let Some(operation) = self.list_runnable_for_source(source_id, 1)?.pop() else {
                 return Ok(None);
             };

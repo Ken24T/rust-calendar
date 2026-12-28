@@ -228,3 +228,31 @@ fn hidden_sync_updates_moved_cards_and_removes_deleted_ones_before_dismissal() {
         assert_eq!(card.comment.as_deref(), Some("My notes"));
     }
 }
+
+#[test]
+fn source_revision_idle_scheduler_stops_showing_running_and_a_countdown() {
+    let ctx = Context::default();
+    let (_dir, mut app) = test_app(&ctx, WindowBackend::Wayland);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.calendar_sync_status_message = Some("↻ Calendar sync running…".into());
+    app.calendar_sync_in_progress = true;
+    app.calendar_sync_result_rx = Some(rx);
+    tx.send(Ok(SchedulerTickResult::default())).unwrap();
+    for _ in 0..2 {
+        app.run_calendar_sync_scheduler_at(&ctx, chrono::Local::now());
+        assert!(!app.calendar_sync_in_progress);
+        assert!(app.calendar_sync_status_message.is_none());
+        assert!(app.calendar_sync_next_due_in.is_none());
+    }
+    app.state.settings_dialog_state.sync.sources_changed = true;
+    app.run_calendar_sync_scheduler_at(&ctx, chrono::Local::now());
+    assert!(app.calendar_sync_in_progress);
+    let result = app
+        .calendar_sync_result_rx
+        .take()
+        .unwrap()
+        .recv_timeout(std::time::Duration::from_secs(8))
+        .unwrap()
+        .unwrap();
+    assert!(result.next_due_at.is_none());
+}
