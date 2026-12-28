@@ -60,6 +60,12 @@ pub struct SyncRunResult {
     pub duration_ms: u128,
 }
 
+impl SyncRunResult {
+    pub(crate) fn affects_linked_events(&self) -> bool {
+        self.updated > 0 || self.deleted > 0
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncBatchResult {
     pub completed: Vec<SyncRunResult>,
@@ -90,6 +96,24 @@ impl<'a> CalendarSyncEngine<'a> {
     }
 
     pub fn sync_source(&self, source_id: i64) -> Result<SyncRunResult> {
+        self.sync_source_with(source_id, |source| {
+            if source.sync_capability == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE
+            {
+                self.sync_source_from_google_api(source_id)
+            } else {
+                CalendarSourceService::new(self.conn)
+                    .for_request(source)
+                    .and_then(|resolved| self.fetcher.fetch_ics(&resolved.ics_url))
+                    .and_then(|ics| self.apply_ics(source, &ics))
+            }
+        })
+    }
+
+    fn sync_source_with(
+        &self,
+        source_id: i64,
+        run: impl FnOnce(&CalendarSource) -> Result<SyncRunResult>,
+    ) -> Result<SyncRunResult> {
         let source_service = CalendarSourceService::new(self.conn);
         let source = source_service
             .get_by_id(source_id)?
@@ -98,18 +122,7 @@ impl<'a> CalendarSyncEngine<'a> {
         let started_at = Local::now();
         let timer = Instant::now();
 
-        let result = if source.sync_capability
-            == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE
-        {
-            self.sync_source_from_google_api(source_id)
-        } else {
-            source_service
-                .for_request(&source)
-                .and_then(|resolved| self.fetcher.fetch_ics(&resolved.ics_url))
-                .and_then(|ics| self.apply_ics(&source, &ics))
-        };
-
-        match result {
+        match run(&source) {
             Ok(mut success) => {
                 let finished_at = Local::now();
                 success.started_at = Some(started_at.to_rfc3339());
@@ -145,9 +158,15 @@ impl<'a> CalendarSyncEngine<'a> {
             }
             Err(err) => {
                 let finished_at = Local::now();
-                let redacted_error =
-                    sanitizer::sanitize_error_message(&err.to_string(), &source.ics_url);
-                let sync_status = Self::sync_status_for_error(&err);
+                let safe_error = match GoogleCalendarApiError::backoff(&err) {
+                    Some(backoff) => anyhow::Error::new(backoff),
+                    None => anyhow!(sanitizer::sanitize_error_message(
+                        &err.to_string(),
+                        &source.ics_url
+                    )),
+                };
+                let redacted_error = safe_error.to_string();
+                let sync_status = Self::sync_status_for_error(&safe_error);
 
                 let diagnostics = SyncRunDiagnostics {
                     source_id,
@@ -170,7 +189,7 @@ impl<'a> CalendarSyncEngine<'a> {
                     Some(&redacted_error),
                     Some(&diagnostics),
                 );
-                Err(anyhow!(redacted_error))
+                Err(safe_error)
             }
         }
     }

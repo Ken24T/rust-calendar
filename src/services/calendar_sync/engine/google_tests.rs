@@ -313,3 +313,48 @@ fn an_invalid_initial_sync_window_fails_before_fetch() {
         None
     );
 }
+
+#[test]
+fn scheduled_backoff_survives_error_redaction_and_is_recorded_without_secrets() {
+    use crate::services::calendar_sync::scheduler::CalendarSyncScheduler;
+    let db = database();
+    let conn = db.connection();
+    conn.execute_batch("UPDATE calendar_sources SET poll_interval_minutes=5")
+        .unwrap();
+    let engine = CalendarSyncEngine::new(conn).unwrap();
+    let mut scheduler = CalendarSyncScheduler::with_startup_delay(chrono::Duration::zero());
+    let now = Local::now();
+    let result = scheduler
+        .tick_with_runner_at(conn, now, |id| {
+            engine.sync_source_with(id, |_| {
+                Err(anyhow::Error::new(GoogleCalendarApiError::RetryAfter {
+                    status_code: 429,
+                    retry_after_minutes: 45,
+                })
+                .context("Bearer private-value https://example.org/sensitive"))
+            })
+        })
+        .unwrap();
+    let diagnostics = CalendarSourceService::new(conn)
+        .latest_sync_run(1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(diagnostics.status, "backoff");
+    let outputs = [
+        result.failed_sources[0].1.as_str(),
+        diagnostics.error_message.as_deref().unwrap(),
+    ];
+    for message in outputs {
+        assert!(!message.contains("private-value") && !message.contains("sensitive"));
+    }
+    assert_eq!(
+        result.next_due_in,
+        Some(std::time::Duration::from_secs(45 * 60))
+    );
+    let before = scheduler
+        .tick_with_runner_at(conn, now + chrono::Duration::minutes(44), |_| {
+            panic!("Early retry")
+        })
+        .unwrap();
+    assert_eq!(before.attempted_count(), 0);
+}

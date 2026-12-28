@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Native Wayland and optional XWayland smoke tests inside a private X server.
 set -euo pipefail
-if (( $# < 1 || $# > 2 )) || [[ $# == 2 && $2 != --xwayland ]]; then
-    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland]" >&2
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && $2 != --xwayland && $2 != --lifecycle ]]; then
+    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland|--lifecycle]" >&2
     exit 2
 fi
 binary=$(realpath -- "$1")
+test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 [[ -x $binary && -f $binary ]] || { echo "Missing executable $binary" >&2; exit 1; }
 tools=(dbus-run-session xvfb-run xauth muffin)
 if [[ ${2:-} == --xwayland ]]; then
     tools+=(Xwayland mcookie cc)
+elif [[ ${2:-} == --lifecycle ]]; then
+    tools+=(python3 xdotool xwininfo busctl)
 fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
@@ -26,8 +29,9 @@ if ! env -i PATH="$PATH" HOME="$profile" XDG_RUNTIME_DIR="$profile/run" \
     GIO_USE_VFS=local GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
     timeout --kill-after=4s 120s dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1680x1060x24 -nolisten tcp' \
-    bash -seu -o pipefail -- "$binary" "${2:-}" > session.log 2>&1 <<'NESTED'
+    bash -seu -o pipefail -- "$binary" "${2:-}" "$test_dir" > session.log 2>&1 <<'NESTED'
 app=$1
+outer_display=$DISPLAY
 muffin --nested --wayland --no-x11 --sm-disable </dev/null &
 wm=$!
 trap 'kill "$wm" 2>/dev/null || true; wait "$wm" || true' EXIT
@@ -60,6 +64,11 @@ check_backend() {
 check_backend Wayland
 check_backend Wayland --x11
 DISPLAY=:65533 check_backend Wayland --x11
+if [[ $2 == --lifecycle ]]; then
+    DISPLAY="$outer_display" python3 -u "$3/wayland_lifecycle.py" "$app" </dev/null
+    kill -0 "$wm"
+    exit 0
+fi
 [[ $2 == --xwayland ]] || exit 0
 
 # Require authentication from the first connection. The server chooses a free
@@ -110,4 +119,4 @@ if [[ -n $(find "$profile" -name calendar.db -print -quit) ]]; then
     exit 1
 fi
 grep '^Verified ' session.log
-echo 'No calendar database was created.'
+echo 'No calendar database remains in the temporary profile.'

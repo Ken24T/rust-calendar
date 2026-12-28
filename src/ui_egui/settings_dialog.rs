@@ -26,7 +26,6 @@ pub fn render_settings_dialog(
     show_dialog: &mut bool,
 ) -> SettingsDialogResponse {
     let mut save = false;
-    settings_calendar_sync::poll_sync_result(ctx, &mut dialog_state.sync);
     let draft = dialog_state
         .draft
         .get_or_insert_with(|| draft::Draft::new(committed));

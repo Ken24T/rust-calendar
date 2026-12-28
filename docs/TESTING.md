@@ -566,6 +566,17 @@ tests/wayland_launch.sh target/release/rust-calendar
 tests/wayland_launch.sh target/release/rust-calendar --xwayland
 ```
 
+The lifecycle test also needs Python 3, `xdotool`, `xwininfo` and `busctl`.
+It opens a disposable calendar inside the nested compositor and sends close
+requests from the private virtual display. It checks ordinary exit with the
+tray disabled, then minimises twice with countdown windows open. It restores
+the calendar through the tray and a second launch, checks tray exit and
+verifies the saved window positions. The temporary profile is removed on exit.
+
+```bash
+tests/wayland_launch.sh target/release/rust-calendar --lifecycle
+```
+
 On a disposable Wayland profile, toggle the [XWayland option](USER_GUIDE.md#use-xwayland-for-this-calendar).
 Cancel once and reopen Settings to check the previous value. Then save, fully
 exit and reopen. Check **Help → About → Display** for X11. A second launch

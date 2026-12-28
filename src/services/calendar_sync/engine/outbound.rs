@@ -2,8 +2,9 @@
 //! provider response only if this worker still owns the same local edit.
 use super::{
     CalendarSource, CalendarSourceService, CalendarSyncEngine, EventService, EventSyncMapService,
-    GoogleOutboundWriter, GoogleRemoteEvent, OutboundOperationError, OutboundSyncOperation,
-    OutboundSyncService, OUTBOUND_OPERATION_CREATE, OUTBOUND_OPERATION_DELETE,
+    GoogleCalendarApiError, GoogleOutboundWriter, GoogleRemoteEvent, OutboundOperationError,
+    OutboundSyncOperation, OutboundSyncService, OUTBOUND_OPERATION_CREATE,
+    OUTBOUND_OPERATION_DELETE,
 };
 use crate::models::outbound_sync_operation::OUTBOUND_STATUS_PENDING;
 use anyhow::{ensure, Context, Result};
@@ -22,6 +23,10 @@ impl CalendarSyncEngine<'_> {
             };
             let op = &claim.operation;
             let outcome = self.send_operation(source, writer, op);
+            let backoff = outcome
+                .as_ref()
+                .err()
+                .and_then(GoogleCalendarApiError::backoff);
             let accepted = queue.finish_claim(&claim, |id| match outcome {
                 Ok(remote) => {
                     self.accept_response(op, remote)?;
@@ -29,6 +34,19 @@ impl CalendarSyncEngine<'_> {
                     CalendarSourceService::new(self.conn).mark_last_push_now(source_id)
                 }
                 Err(error) => {
+                    if let Some(
+                        limit @ GoogleCalendarApiError::RetryAfter {
+                            retry_after_minutes,
+                            ..
+                        },
+                    ) = backoff
+                    {
+                        return queue.mark_operation_retry_after(
+                            id,
+                            retry_after_minutes,
+                            &limit.to_string(),
+                        );
+                    }
                     let message = super::sanitizer::sanitize_error_message(
                         &error.to_string(),
                         &source.ics_url,
@@ -45,6 +63,11 @@ impl CalendarSyncEngine<'_> {
                     }
                 }
             })?;
+            // The queue transition must commit before reporting the delay.
+            // Stop this source even if the claimed edit was superseded.
+            if let Some(limit) = backoff {
+                return Err(limit.into());
+            }
             ensure!(
                 accepted,
                 "Outbound operation changed during sync. A fresh sync is required."

@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 
 use super::CalendarApp;
 use crate::services::backup::{BackupService, RecoveryFailure};
-use crate::ui_egui::{dialogs::backup_manager::BackupAction, settings_calendar_sync};
+use crate::ui_egui::dialogs::backup_manager::BackupAction;
 
 impl CalendarApp {
     pub(super) fn handle_backup_action(&mut self, ctx: &egui::Context, action: BackupAction) {
@@ -49,7 +49,7 @@ impl CalendarApp {
     fn restore_calendar(&mut self, ctx: &egui::Context, path: &Path) -> Result<()> {
         // Settings may have been closed while a manual sync or sign-in ran.
         // The scheduler cannot start another worker during this UI callback.
-        settings_calendar_sync::poll_sync_result(ctx, &mut self.state.settings_dialog_state.sync);
+        self.poll_manual_sync(ctx);
         ensure!(
             !self.calendar_sync_in_progress
                 && self.calendar_sync_result_rx.is_none()

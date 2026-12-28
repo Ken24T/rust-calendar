@@ -24,9 +24,16 @@ pub struct SchedulerTickResult {
     pub successful: Vec<SyncRunResult>,
     pub failed_sources: Vec<(i64, String)>,
     pub next_due_in: Option<StdDuration>,
+    /// Keep the deadline if the desktop sleeps before collecting the result.
+    pub next_due_at: Option<DateTime<Local>>,
 }
 
 impl SchedulerTickResult {
+    fn set_due(&mut self, deadline: Option<DateTime<Local>>, now: DateTime<Local>) {
+        self.next_due_at = deadline;
+        self.next_due_in = deadline.map(|due| (due - now).to_std().unwrap_or_default());
+    }
+
     pub fn attempted_count(&self) -> usize {
         self.attempted_source_ids.len()
     }
@@ -53,7 +60,7 @@ impl CalendarSyncScheduler {
         let startup_sync_ready_at = if startup_delay <= Duration::zero() {
             None
         } else {
-            Some(Local::now() + startup_delay)
+            Local::now().checked_add_signed(startup_delay)
         };
 
         Self {
@@ -64,29 +71,34 @@ impl CalendarSyncScheduler {
     }
 
     pub fn tick(&mut self, conn: &Connection) -> Result<SchedulerTickResult> {
-        let now = Local::now();
         let engine = CalendarSyncEngine::new(conn)?;
-        self.tick_with_runner_at(conn, now, |source_id| engine.sync_source(source_id))
+        self.tick_with_clock(conn, Local::now, |source_id| engine.sync_source(source_id))
     }
 
     pub fn tick_with_runner_at<F>(
         &mut self,
         conn: &Connection,
         now: DateTime<Local>,
-        mut runner: F,
+        runner: F,
     ) -> Result<SchedulerTickResult>
     where
         F: FnMut(i64) -> Result<SyncRunResult>,
     {
+        self.tick_with_clock(conn, || now, runner)
+    }
+
+    fn tick_with_clock(
+        &mut self,
+        conn: &Connection,
+        clock: impl Fn() -> DateTime<Local>,
+        mut runner: impl FnMut(i64) -> Result<SyncRunResult>,
+    ) -> Result<SchedulerTickResult> {
+        let now = clock();
+        let mut result = SchedulerTickResult::default();
         if let Some(ready_at) = self.startup_sync_ready_at {
             if now < ready_at {
-                let wait = (ready_at - now)
-                    .to_std()
-                    .unwrap_or_else(|_| StdDuration::from_secs(0));
-                return Ok(SchedulerTickResult {
-                    next_due_in: Some(wait),
-                    ..SchedulerTickResult::default()
-                });
+                result.set_due(Some(ready_at), now);
+                return Ok(result);
             }
 
             self.startup_sync_ready_at = None;
@@ -106,13 +118,12 @@ impl CalendarSyncScheduler {
                 .any(|source| source.id == Some(*source_id))
         });
 
-        let mut result = SchedulerTickResult::default();
-
         for source in enabled_sources {
             let Some(source_id) = source.id else {
                 continue;
             };
 
+            let now = clock();
             let state = self.source_state.entry(source_id).or_default();
             let is_due = state
                 .next_run_at
@@ -123,11 +134,20 @@ impl CalendarSyncScheduler {
 
             result.attempted_source_ids.push(source_id);
 
+            // A corrupted interval must not panic the worker, poison the
+            // scheduler mutex or prevent other calendars from syncing.
+            let interval = source.poll_interval_minutes.max(1);
+            if checked_deadline(now, interval).is_none() {
+                result
+                    .failed_sources
+                    .push((source_id, "Invalid calendar poll interval".into()));
+                state.next_run_at = checked_deadline(now, self.max_backoff_minutes);
+                continue;
+            }
             match runner(source_id) {
                 Ok(sync_result) => {
                     state.consecutive_failures = 0;
-                    state.next_run_at =
-                        Some(now + Duration::minutes(source.poll_interval_minutes.max(1)));
+                    state.next_run_at = checked_deadline(clock(), interval);
                     result.successful.push(sync_result);
                 }
                 Err(err) => {
@@ -138,7 +158,11 @@ impl CalendarSyncScheduler {
                         self.max_backoff_minutes,
                         &err,
                     );
-                    state.next_run_at = Some(now + Duration::minutes(backoff_minutes));
+                    // Retry-After starts when the response arrives, even for
+                    // a slow request or a batch containing multiple sources.
+                    let finished = clock();
+                    state.next_run_at = checked_deadline(finished, backoff_minutes)
+                        .or_else(|| checked_deadline(finished, self.max_backoff_minutes));
 
                     let redacted_error =
                         sanitizer::sanitize_error_message(&err.to_string(), &source.ics_url);
@@ -153,15 +177,7 @@ impl CalendarSyncScheduler {
             .filter_map(|state| state.next_run_at)
             .min();
 
-        result.next_due_in = next_due_at.map(|next_due_at| {
-            let delta = next_due_at - now;
-            if delta <= Duration::zero() {
-                StdDuration::from_secs(0)
-            } else {
-                delta.to_std().unwrap_or_else(|_| StdDuration::from_secs(0))
-            }
-        });
-
+        result.set_due(next_due_at, clock());
         Ok(result)
     }
 
@@ -195,6 +211,10 @@ impl CalendarSyncScheduler {
 
         Self::calculate_backoff_minutes(base_poll_minutes, failures, max_backoff_minutes)
     }
+}
+
+fn checked_deadline(now: DateTime<Local>, minutes: i64) -> Option<DateTime<Local>> {
+    now.checked_add_signed(Duration::try_minutes(minutes)?)
 }
 
 #[cfg(test)]
@@ -408,5 +428,82 @@ mod tests {
             .unwrap();
 
         assert_eq!(after_ready.attempted_source_ids, vec![source_id]);
+    }
+
+    #[test]
+    fn invalid_poll_period_cannot_stop_a_healthy_source() {
+        let db = Database::new(":memory:").unwrap();
+        db.initialize_schema().unwrap();
+        let conn = db.connection();
+        let invalid = create_source(conn, "bad", i64::MAX, true);
+        let healthy = create_source(conn, "ok", 10, true);
+        let mut scheduler = CalendarSyncScheduler::with_startup_delay(chrono::Duration::zero());
+        let result = scheduler
+            .tick_with_runner_at(conn, Local::now(), |source_id| {
+                Ok(SyncRunResult {
+                    source_id,
+                    ..Default::default()
+                })
+            })
+            .unwrap();
+        assert_eq!(result.successful.len(), 1);
+        assert_eq!(result.successful[0].source_id, healthy);
+        assert_eq!(result.failed_sources[0].0, invalid);
+    }
+
+    #[test]
+    fn slow_polls_keep_distinct_deadlines_and_do_not_repeat_missed_polls() {
+        use chrono::Duration;
+        use std::cell::Cell;
+        let db = Database::new(":memory:").unwrap();
+        db.initialize_schema().unwrap();
+        let conn = db.connection();
+        let first = create_source(conn, "first", 10, true);
+        let second = create_source(conn, "second", 60, true);
+        let mut scheduler = CalendarSyncScheduler::with_startup_delay(Duration::zero());
+        let start = Local::now();
+        let clock = Cell::new(start);
+        let result = scheduler
+            .tick_with_clock(
+                conn,
+                || clock.get(),
+                |id| {
+                    if id == first {
+                        clock.set(start + Duration::minutes(3));
+                        return Err(GoogleCalendarApiError::RetryAfter {
+                            status_code: 503,
+                            retry_after_minutes: 45,
+                        }
+                        .into());
+                    }
+                    assert_eq!(id, second);
+                    clock.set(start + Duration::minutes(10));
+                    Ok(SyncRunResult {
+                        source_id: id,
+                        ..Default::default()
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(result.next_due_at, Some(start + Duration::minutes(48)));
+        assert_eq!(
+            result.next_due_in,
+            Some(std::time::Duration::from_secs(38 * 60))
+        );
+        let resume = start + Duration::hours(12);
+        let catch_up = scheduler
+            .tick_with_runner_at(conn, resume, |source_id| {
+                Ok(SyncRunResult {
+                    source_id,
+                    ..Default::default()
+                })
+            })
+            .unwrap();
+        assert_eq!(catch_up.attempted_source_ids, [first, second]);
+        assert_eq!(catch_up.next_due_at, Some(resume + Duration::minutes(10)));
+        let next = scheduler
+            .tick_with_runner_at(conn, resume, |_| panic!("duplicate retry"))
+            .unwrap();
+        assert_eq!(next.attempted_count(), 0);
     }
 }

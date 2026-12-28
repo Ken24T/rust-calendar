@@ -83,7 +83,7 @@ pub struct CalendarApp {
     /// Next scheduled sync delay from the latest scheduler tick
     calendar_sync_next_due_in: Option<std::time::Duration>,
     /// Wall-clock due time for next scheduler run
-    calendar_sync_poll_due_at: Option<std::time::Instant>,
+    calendar_sync_poll_due_at: Option<chrono::DateTime<chrono::Local>>,
     /// Receiver for in-flight background scheduler result
     calendar_sync_result_rx: Option<
         std::sync::mpsc::Receiver<

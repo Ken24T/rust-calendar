@@ -100,7 +100,7 @@ impl CalendarApp {
         let current_view = Self::parse_view_type(&settings.current_view);
         ctx.set_embed_viewports(false);
 
-        Self::hydrate_countdown_titles_from_events(&mut countdown_service, database);
+        Self::load_linked_events(&mut countdown_service, database);
 
         let pending_root_geometry = countdown_service.app_window_geometry();
         let countdown_ui = CountdownUiState::new(&countdown_service, window_backend);
@@ -111,6 +111,7 @@ impl CalendarApp {
         let backup_manager_state = BackupManagerState::new(PathBuf::from(database.path()));
         let show_ribbon = settings.show_ribbon;
         let sync_startup_delay = Duration::try_minutes(settings.sync_startup_delay_minutes.max(0))
+            .filter(|delay| Local::now().checked_add_signed(*delay).is_some())
             .ok_or_else(|| anyhow::anyhow!("Invalid calendar sync delay"))?;
 
         let mut app = Self {
@@ -298,10 +299,13 @@ impl CalendarApp {
             self.render_date_picker_popup(ctx);
         }
 
-        self.refresh_countdowns(ctx);
+        // A completed sync may have moved or cancelled a linked event while
+        // the desktop was asleep. Collect it before evaluating old deadlines.
+        self.poll_manual_sync(ctx);
         if !self.exit_requested {
             self.run_calendar_sync_scheduler(ctx);
         }
+        self.refresh_countdowns(ctx);
         self.check_and_show_countdown_notifications(ctx);
         self.persist_countdowns_if_needed();
         self.handle_confirm_dialog(ctx);

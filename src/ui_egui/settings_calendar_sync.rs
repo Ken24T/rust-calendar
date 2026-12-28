@@ -87,8 +87,9 @@ impl CalendarSyncState {
 
 /// Poll for completed sync results from background threads.
 ///
-/// Should be called once per frame, before rendering.
-pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) {
+/// Returns true when an applied sync changed events linked to open cards.
+pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) -> bool {
+    let mut changed = false;
     if let Some(rx) = &state.source_sync_result_rx {
         match rx.try_recv() {
             Ok(Ok((source_name, kind, summary))) => {
@@ -96,6 +97,7 @@ pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) {
                 state.source_sync_in_progress_id = None;
                 state.source_error_message = None;
 
+                changed = matches!(kind, SyncJobKind::Apply) && summary.affects_linked_events();
                 let action = match kind {
                     SyncJobKind::Preview => "Preview",
                     SyncJobKind::Apply => "Sync",
@@ -137,6 +139,7 @@ pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) {
     }
 
     state.account.poll(ctx);
+    changed
 }
 
 /// Render the Google Calendar Sync section of the settings dialog.
@@ -815,5 +818,38 @@ fn describe_conflict_resolution(resolution: &str) -> &'static str {
         SYNC_CONFLICT_RESOLUTION_REMOTE_WINS => "remote version applied",
         SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL => "local retry requested",
         _ => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_applied_event_changes_request_a_card_refresh() {
+        let ctx = egui::Context::default();
+        let mut state = CalendarSyncState::default();
+        for (job, updated, deleted, refresh) in [
+            (SyncJobKind::Preview, 2, 1, false),
+            (SyncJobKind::Apply, 0, 0, false),
+            (SyncJobKind::Apply, 1, 0, true),
+            (SyncJobKind::Apply, 0, 1, true),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            state.source_sync_result_rx = Some(rx);
+            tx.send(Ok((
+                "Fixture".into(),
+                job,
+                SyncRunResult {
+                    updated,
+                    deleted,
+                    ..Default::default()
+                },
+            )))
+            .unwrap();
+            assert_eq!(poll_sync_result(&ctx, &mut state), refresh);
+            assert!(!state.has_active_worker());
+            assert!(!poll_sync_result(&ctx, &mut state));
+        }
     }
 }

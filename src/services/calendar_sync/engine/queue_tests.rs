@@ -160,6 +160,7 @@ struct Provider<'a> {
     remote: Option<GoogleRemoteEvent>,
     reads: Cell<usize>,
     writes: Cell<usize>,
+    throttled: bool,
 }
 
 impl<'a> Provider<'a> {
@@ -169,6 +170,7 @@ impl<'a> Provider<'a> {
             remote,
             reads: Cell::new(0),
             writes: Cell::new(0),
+            throttled: false,
         }
     }
 }
@@ -191,6 +193,13 @@ impl GoogleOutboundWriter for Provider<'_> {
         assert_eq!(id, "one");
         assert_eq!(etag, Some("initial"));
         self.writes.set(self.writes.get() + 1);
+        if self.throttled {
+            return Err(anyhow::Error::new(GoogleCalendarApiError::RetryAfter {
+                status_code: 429,
+                retry_after_minutes: 45,
+            })
+            .context("private request context"));
+        }
         let mut result = payload().items.remove(0);
         result.etag = Some("changed".into());
         result.event = Some(EventService::new(self.conn).list_all()?.remove(0));
@@ -202,6 +211,46 @@ impl GoogleOutboundWriter for Provider<'_> {
     fn detached_instance(&self, _: &CalendarSource, _: &str, _: &str) -> Result<GoogleRemoteEvent> {
         unreachable!()
     }
+}
+
+#[test]
+fn throttled_write_stops_the_batch_and_keeps_both_edits_for_retry() {
+    let db = queued_db();
+    let conn = db.connection();
+    let queue = OutboundSyncService::new(conn);
+    queue
+        .enqueue_delete_for_identity(1, "another", None)
+        .unwrap();
+    let engine = CalendarSyncEngine::new(conn).unwrap();
+    let mut writer = Provider::new(conn, None);
+    writer.throttled = true;
+    let before = Local::now();
+    let result = engine.process_pending_outbound_operations(&source(conn), &writer);
+    let stats = queue.queue_stats_for_source(1).unwrap();
+    assert_eq!((stats.failed, stats.pending, stats.processing), (1, 1, 0));
+    let error = result.unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<GoogleCalendarApiError>()
+            .unwrap()
+            .retry_after_minutes(),
+        Some(45)
+    );
+    let op = queue.list_failed_for_source(1, 1).unwrap().remove(0);
+    let retry = chrono::DateTime::parse_from_rfc3339(op.next_retry_at.as_deref().unwrap()).unwrap();
+    let delay = chrono::Duration::minutes(45);
+    assert!(retry >= before + delay && retry <= Local::now() + delay);
+    assert!(!op.last_error.unwrap().contains("private request context"));
+    assert!(source(conn).last_push_at.is_none());
+
+    // On the next due run, check the remote version before writing again.
+    conn.execute_batch("UPDATE outbound_sync_operations SET next_retry_at='2001-01-01T00:00:00Z' WHERE status='failed'").unwrap();
+    let writer = Provider::new(conn, Some(payload().items.remove(0)));
+    engine
+        .process_pending_outbound_operations(&source(conn), &writer)
+        .unwrap();
+    assert_eq!((writer.reads.get(), writer.writes.get()), (1, 1));
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().completed, 2);
 }
 
 #[test]

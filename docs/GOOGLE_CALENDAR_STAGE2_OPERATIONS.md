@@ -31,17 +31,32 @@ pressure from durable sync-identity problems.
 
 ## Backoff And Quota Behaviour
 
-When Google requests throttling through `Retry-After`, the source status is
-recorded as `backoff` instead of generic `failed`.
+If Google returns HTTP 429 or 503, the source status shows `backoff`.
+Scheduled sync rounds a numeric `Retry-After` delay up to whole minutes and starts
+the wait when that source finishes. Other calendars keep their own schedules.
+After sleep, each overdue source gets one catch-up check. A source still in
+backoff waits until its deadline.
 
-Expected operator behaviour:
+If this happens during an upload, the calendar stops the batch. The affected
+edit keeps its retry time and the remaining edits stay queued. On retry the
+calendar checks the remote event before repeating the write.
+
+### Checking recovery
 
 1. Leave the source enabled.
 2. Wait for the next scheduled retry window.
 3. Check recent sync runs to confirm the source returns to `success`.
 
-Do not use manual recovery for a normal `backoff` condition. It is a transient
-quota or availability state, not a broken sync identity.
+Normal `backoff` indicates temporary quota or availability pressure. Let the
+scheduled retry run before attempting manual recovery.
+
+## Linked countdowns
+
+Closing Settings leaves a manual sync running. When a manual or scheduled
+sync finishes, the calendar refreshes linked cards before checking for
+automatic dismissal. For a moved single event, a countdown to its start
+or end follows that time. A custom target date and card notes are preserved.
+Preview leaves the cards untouched.
 
 ## Sign-in and private subscriptions
 

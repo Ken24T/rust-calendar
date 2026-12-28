@@ -430,11 +430,19 @@ impl<'a> OutboundSyncService<'a> {
         base_backoff_minutes: i64,
         error: &str,
     ) -> Result<()> {
-        let retry_at = Local::now()
-            + chrono::Duration::minutes(Self::calculate_backoff_minutes(
-                base_backoff_minutes,
-                attempt_count,
-            ));
+        let delay = Self::calculate_backoff_minutes(base_backoff_minutes, attempt_count);
+        self.mark_operation_retry_after(operation_id, delay, error)
+    }
+
+    pub(crate) fn mark_operation_retry_after(
+        &self,
+        operation_id: i64,
+        delay_minutes: i64,
+        error: &str,
+    ) -> Result<()> {
+        let retry_at = chrono::Duration::try_minutes(delay_minutes.max(1))
+            .and_then(|duration| Local::now().checked_add_signed(duration))
+            .context("Invalid outbound retry interval")?;
 
         let rows_affected = self
             .conn
@@ -1001,6 +1009,9 @@ mod tests {
         let operation_id = conn.last_insert_rowid();
 
         let service = OutboundSyncService::new(conn);
+        assert!(service
+            .mark_operation_failed_with_retry(operation_id, 2, i64::MAX, "invalid interval")
+            .is_err());
         service
             .mark_operation_failed_with_retry(operation_id, 2, 5, "temporary outage")
             .unwrap();

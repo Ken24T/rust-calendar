@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Scheduled sync catches up once after sleep and honours Google's retry
+  delay even when other calendars take longer to finish syncing. A rate
+  limit during upload leaves the remaining edits queued.
+- Linked countdowns pick up completed sync changes before checking whether
+  to dismiss a card. A moved event keeps its start or end countdown, and
+  a custom countdown date stays where you set it.
 - Moving a window leaves unrelated countdown records alone. Legacy countdown
   imports keep the original file on failure, and separate calendars no
   longer claim the installed calendar's countdown file.

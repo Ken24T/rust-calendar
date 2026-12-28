@@ -6,9 +6,15 @@ use crate::services::event::EventService;
 use std::collections::HashSet;
 
 impl CalendarApp {
-    /// Synchronize countdown card titles with their associated events from the database.
-    /// Also removes orphaned cards whose events no longer exist.
-    pub(crate) fn hydrate_countdown_titles_from_events(
+    pub(in super::super) fn refresh_linked_countdowns(&mut self, ctx: &egui::Context) {
+        let database = self.context.database();
+        Self::load_linked_events(self.context.countdown_service_mut(), database);
+        ctx.request_repaint();
+    }
+
+    /// Refresh saved links on startup and after sync, without replacing notes,
+    /// manual labels, appearance or an individual occurrence with its master.
+    pub(crate) fn load_linked_events(
         countdown_service: &mut CountdownService,
         database: &'static Database,
     ) {
@@ -40,6 +46,9 @@ impl CalendarApp {
                         .filter(|loc| !loc.is_empty())
                         .map(|loc| loc.to_string());
 
+                    if !event.is_recurring() {
+                        countdown_service.sync_event_window(event_id, event.start, event.end);
+                    }
                     countdown_service.sync_title_for_event(event_id, event.title.clone());
                     countdown_service.sync_title_override_for_event(event_id, location_label);
                 }
@@ -52,7 +61,7 @@ impl CalendarApp {
                 }
                 Err(err) => {
                     log::error!(
-                        "Failed to load event {} while syncing countdown titles: {}",
+                        "Failed to load event {} while refreshing countdowns: {}",
                         event_id,
                         err
                     );
@@ -125,7 +134,9 @@ impl CalendarApp {
             countdown_service.sync_title_override_for_event(event_id, location_label);
             countdown_service.sync_comment_for_event(event_id, event.description.clone());
             countdown_service.sync_event_color_for_event(event_id, event_color);
-            countdown_service.sync_start_at_for_event(event_id, event.start);
+            if !event.is_recurring() {
+                countdown_service.sync_event_window(event_id, event.start, event.end);
+            }
         }
     }
 }

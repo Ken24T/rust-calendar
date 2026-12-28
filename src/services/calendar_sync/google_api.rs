@@ -18,7 +18,7 @@ use crate::models::event::Event;
 const GOOGLE_CALENDAR_EVENTS_ENDPOINT: &str = "https://www.googleapis.com/calendar/v3/calendars";
 const DEFAULT_GOOGLE_API_BACKOFF_MINUTES: i64 = 15;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Copy, Error)]
 pub enum GoogleCalendarApiError {
     #[error("Google API sync token expired")]
     SyncTokenExpired,
@@ -32,6 +32,15 @@ pub enum GoogleCalendarApiError {
 }
 
 impl GoogleCalendarApiError {
+    /// Keep only the numeric retry advice. Context attached to the original
+    /// error can include private request details.
+    pub(super) fn backoff(error: &anyhow::Error) -> Option<Self> {
+        error
+            .downcast_ref::<Self>()
+            .copied()
+            .filter(|e| matches!(e, Self::RetryAfter { .. }))
+    }
+
     pub fn is_sync_token_expired(&self) -> bool {
         matches!(self, Self::SyncTokenExpired)
     }
@@ -192,22 +201,7 @@ impl GoogleCalendarApiClient {
                 return Err(GoogleCalendarApiError::SyncTokenExpired.into());
             }
 
-            if matches!(response.status().as_u16(), 429 | 503) {
-                let status_code = response.status().as_u16();
-                let retry_after_minutes = parse_retry_after_minutes(
-                    response
-                        .headers()
-                        .get(RETRY_AFTER)
-                        .and_then(|value| value.to_str().ok()),
-                )
-                .unwrap_or(DEFAULT_GOOGLE_API_BACKOFF_MINUTES);
-                return Err(GoogleCalendarApiError::RetryAfter {
-                    status_code,
-                    retry_after_minutes,
-                }
-                .into());
-            }
-
+            check_backoff(response.status().as_u16(), response.headers())?;
             anyhow::ensure!(
                 response.status().is_success(),
                 "Google Calendar events API failed ({})",
@@ -286,6 +280,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
             .bearer_auth(self.access_token.as_str())
             .send()
             .context("Unable to check the Google event before retry")?;
+        check_backoff(response.status().as_u16(), response.headers())?;
         if matches!(response.status().as_u16(), 404 | 410) {
             return Ok(None);
         }
@@ -325,6 +320,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         let response = request
             .send()
             .context("Failed to call Google Calendar event update API")?;
+        check_backoff(response.status().as_u16(), response.headers())?;
         anyhow::ensure!(
             response.status().is_success(),
             "Google Calendar event update failed ({})",
@@ -349,6 +345,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         let response = request
             .send()
             .context("Failed to call Google Calendar event delete API")?;
+        check_backoff(response.status().as_u16(), response.headers())?;
         anyhow::ensure!(
             response.status().is_success() || matches!(response.status().as_u16(), 404 | 410),
             "Google Calendar event delete failed ({})",
@@ -387,6 +384,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
             ])
             .send()
             .context("Failed to call Google Calendar instances API")?;
+        check_backoff(response.status().as_u16(), response.headers())?;
 
         anyhow::ensure!(
             response.status().is_success(),
@@ -515,6 +513,21 @@ fn build_google_event_request_body(payload_json: &str) -> Result<Value> {
     Ok(Value::Object(body))
 }
 
+fn check_backoff(status_code: u16, headers: &reqwest::header::HeaderMap) -> Result<()> {
+    if matches!(status_code, 429 | 503) {
+        let value = headers
+            .get(RETRY_AFTER)
+            .and_then(|value| value.to_str().ok());
+        return Err(GoogleCalendarApiError::RetryAfter {
+            status_code,
+            retry_after_minutes: parse_retry_after_minutes(value)
+                .unwrap_or(DEFAULT_GOOGLE_API_BACKOFF_MINUTES),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 fn parse_retry_after_minutes(value: Option<&str>) -> Option<i64> {
     let raw = value?.trim();
     if raw.is_empty() {
@@ -526,7 +539,10 @@ fn parse_retry_after_minutes(value: Option<&str>) -> Option<i64> {
         return Some(1);
     }
 
-    Some(((seconds + 59) / 60).max(1))
+    let minutes = seconds.checked_add(59)? / 60;
+    // An out-of-range header takes the usual missing-header fallback.
+    Local::now().checked_add_signed(Duration::try_minutes(minutes)?)?;
+    Some(minutes)
 }
 
 fn detached_instance_window(recurrence_token: &str) -> Result<(String, String)> {
@@ -1083,7 +1099,30 @@ mod tests {
     }
 
     #[test]
+    fn api_backoff_preserves_the_delay_only_for_throttled_responses() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(super::RETRY_AFTER, "2700".parse().unwrap());
+        for code in [200, 404, 410, 412] {
+            super::check_backoff(code, &headers).unwrap();
+        }
+        for code in [429, 503] {
+            let error = super::check_backoff(code, &headers).unwrap_err();
+            let backoff = GoogleCalendarApiError::backoff(&error).unwrap();
+            assert_eq!(backoff.retry_after_minutes(), Some(45));
+        }
+        headers.clear();
+        let error = super::check_backoff(503, &headers).unwrap_err();
+        assert_eq!(
+            GoogleCalendarApiError::backoff(&error)
+                .unwrap()
+                .retry_after_minutes(),
+            Some(super::DEFAULT_GOOGLE_API_BACKOFF_MINUTES)
+        );
+    }
+
+    #[test]
     fn parse_retry_after_minutes_rounds_seconds_up_to_minutes() {
+        assert_eq!(parse_retry_after_minutes(Some("9223372036854775807")), None);
         assert_eq!(parse_retry_after_minutes(Some("1")), Some(1));
         assert_eq!(parse_retry_after_minutes(Some("61")), Some(2));
         assert_eq!(parse_retry_after_minutes(Some("120")), Some(2));
