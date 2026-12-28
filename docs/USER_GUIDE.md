@@ -338,21 +338,48 @@ assigned per-category in **Edit → Manage Countdown Categories…**.
 
 ### Calendar Sync
 
-- Google Calendar sync configuration (ICS feed URL, sync interval, startup
-  delay)
-- Linked writable Google sources can push local changes and pull remote changes
-- For writable sync, enter your Google Desktop client ID and the client
-  secret if issued. Select **Connect / Reconnect** and finish signing in
-  through your browser. Confirm the email and enable **Read/write** for
-  the source. Check **Preview Sync** before applying changes.
-- The desktop credential store protects Google tokens, the client secret
-  and private subscription addresses. Unlock it before adding a private
-  feed. When editing a source, leave the URL blank to keep the saved link.
-- Writable Google sync shows source health, recent sync runs, outbound queue
-  counts, and the latest outbound error in settings
-- `Retry Failed Pushes` is for transient failures only
-- `Disconnect Broken Mapping` clears a broken remote link and keeps the event
-  locally when a synced event is stuck with `missing remote_event_id`
+Open **Settings → Google Calendar Sync**. A private ICS subscription can
+download events without Google sign-in. Unlock your desktop credential
+store before adding a private link.
+
+1. Under **Add Source**, enter a **Name** and the **Private ICS URL**.
+   Choose the **Poll interval** and **Sync window**.
+2. Leave **Read/write (send edits to Google)** clear for a read-only feed.
+   To send edits, [connect your Google account](GOOGLE_OAUTH_SETUP.md#sign-in-and-check-the-connection)
+   first, check the email and tick the box.
+3. Select **Add Source**. The new subscription is enabled and can sync
+   automatically. **Startup delay** sets how long to wait after launching
+   the app. Choose **Save** to keep that preference.
+
+#### Change or check a subscription
+
+On an existing source, leave **ICS URL** blank to keep its link. Select
+**Update** to apply changes to that source immediately. If the controls
+are unavailable, wait for sync or sign-in to finish.
+
+- **Preview Sync** shows incoming changes without applying them or sending
+  your edits. Automatic sync can run without a preview.
+- **Sync Now** runs a sync using the saved settings. A writable source
+  can send queued edits to Google. Check recent runs and the outbound
+  queue for errors.
+- If a private link is missing, enter the original calendar's address and
+  select **Update**. Choose **Reconnect same calendar** only if you can
+  verify the address. Unsent edits could go to that calendar. For a
+  different calendar, use **Add Source**.
+
+#### Pause or remove a subscription
+
+- To **pause**, clear **Enabled** and select **Update**. Keep **Read/write**
+  unchanged. Your unsent edits stay queued. Linked events are read-only
+  while paused. To resume, tick **Enabled** and select **Update**.
+- To switch to **read-only**, finish pending pushes and resolve conflicts
+  first. Then clear **Read/write** and select **Update**.
+- To **remove**, select **Remove…** and check the calendar name. **Cancel**
+  keeps the source. **Remove source** keeps local events and leaves Google
+  events unchanged, but discards this source's links, unsent edits and
+  conflicts.
+
+#### Feed checks
 
 An ICS subscription must supply a complete iCalendar 2.0 feed of at most
 5 MiB. Each event needs a title, a start and a unique identifier. Exceptions
@@ -365,10 +392,10 @@ be absent from a successful download after three polling intervals or 30
 minutes, whichever is longer, before the app removes it. An event outside the
 selected date range still counts as present when it remains in the feed.
 
-For OAuth setup, see [GOOGLE_OAUTH_SETUP.md](GOOGLE_OAUTH_SETUP.md).
-
-For operational guidance, see
-[GOOGLE_CALENDAR_STAGE2_OPERATIONS.md](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md).
+For recovery steps, see [Restore a missing private link](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md#restore-a-missing-private-link)
+and [Retry Failed Pushes](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md#retry-failed-pushes).
+Use **Disconnect Broken Mapping** only for a missing remote event ID when
+you want to keep the local event without its Google link.
 
 ## Keyboard Shortcuts
 

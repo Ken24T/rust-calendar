@@ -37,10 +37,15 @@ the ones you configure here. See [Google's Calendar permissions](https://develop
 4. Return to Rust Calendar and check the email shown under **Google account**.
    Use **Cancel sign-in** to abandon an attempt. Closing Settings also cancels
    a pending browser sign-in.
-5. Under **Google Calendar Sync**, add the calendar's ICS address and select
-   **Enable read/write sync preview**. For an existing source, tick
-   **Read/write** and select **Update**. Leave the address blank to keep the
-   saved link. Select **Preview Sync** to check access before **Sync Now**.
+5. Under **Google Calendar Sync**, choose the calendar you want to edit.
+   - For a new source, enter **Name** and **Private ICS URL**, tick
+     **Read/write (send edits to Google)** and select **Add Source**.
+   - For an existing source, leave **ICS URL** blank to keep its saved link.
+     Tick **Read/write** and select **Update**. A paused source stays paused
+     until you tick **Enabled** and select **Update**.
+6. On an enabled source, use **Preview Sync** to check incoming changes
+   without sending edits. **Sync Now** can send queued edits to Google.
+   Enabled sources also sync automatically, even if you skip the preview.
 
 The browser returns to a temporary address on `127.0.0.1` with a random port.
 Rust Calendar checks the request against this sign-in attempt and uses PKCE
@@ -69,7 +74,7 @@ store is unavailable.
 | The browser does not open or sign-in times out | Check the default browser, allow local loopback connections and select **Connect / Reconnect** again. |
 | Google refuses access | Check the desktop client ID and secret, test user, Calendar API and event permissions. |
 | The access token has expired | The app normally refreshes it automatically. Use **Refresh Token** to check it manually. Reconnect if Google has revoked access or the saved credential is missing. |
-| A restored source cannot sync | Reconnect the account if needed. Paste the original private ICS address into the existing source and select **Update**. Use **Preview Sync** to check it. |
+| A restored source is missing its private link | Unlock the credential store and [restore the original link](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md#restore-a-missing-private-link) on the existing source. Check the calendar identity before allowing queued edits to resume. |
 
 New backups exclude saved tokens, the client secret and private subscription
 addresses, including the first backup before migration. Restoring a backup at

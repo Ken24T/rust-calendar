@@ -29,6 +29,28 @@ The calendar sync settings section now shows:
 Use these signals before taking recovery actions. They distinguish temporary API
 pressure from durable sync-identity problems.
 
+## Pause, resume or remove a subscription
+
+In **Settings → Google Calendar Sync**, wait for any active sync or sign-in
+to finish. Select **Update** on the source to apply your changes. The
+**Save** button at the bottom of Settings applies preferences such as
+**Startup delay**. Closing Settings does not undo a completed source update.
+
+| Goal | Action | Result |
+| --- | --- | --- |
+| Stop syncing temporarily | Clear **Enabled**, leave **Read/write** unchanged and select **Update**. | The app keeps the links, queued edits and conflicts. Linked events become read-only. Manual sync and previews are disabled. |
+| Resume | Tick **Enabled** and select **Update**. | Scheduled sync resumes and may send pending edits. |
+| Stop sending edits | Resolve open conflicts and finish pending or failed pushes. Clear **Read/write** and select **Update**. | The source can still download events. The app blocks this change while edits or conflicts remain outstanding. |
+| Detach this calendar | Select **Remove…** and check the name. Choose **Cancel** to keep it or **Remove source** to confirm. | Confirmation discards this source's links, unsent edits and conflicts. Local events remain and Google events are unchanged. |
+
+**Preview Sync** and **Sync Now** use the saved settings of an enabled
+source. Preview checks incoming changes without applying them or sending
+edits. A writable sync processes queued edits before downloading changes.
+Adding or enabling a source can start scheduled sync without a preview.
+
+Changing the date range or **Read/write** setting starts a fresh download
+on the next API sync. Renaming or pausing a source preserves its sync token.
+
 ## Backoff And Quota Behaviour
 
 If Google returns HTTP 429 or 503, the source status shows `backoff`.
@@ -66,10 +88,22 @@ desktop credential store and select **Refresh Token**. If the grant has
 expired or been revoked, select **Connect / Reconnect**. Keep the source and
 its event mappings intact.
 
-After restoring or moving a calendar, check the account email and select
-**Preview Sync**. A missing private feed needs its ICS address entered again
-on the existing source. Select **Update** to save it. See the
-[credential recovery steps](GOOGLE_OAUTH_SETUP.md#recover-a-connection).
+### Restore a missing private link
+
+1. Unlock the desktop credential store. For a writable calendar, check the
+   account email and [reconnect if necessary](GOOGLE_OAUTH_SETUP.md#recover-a-connection).
+2. Find the existing source. If you need to review unsent edits first,
+   clear **Enabled** and select **Update** to keep the source paused.
+3. Paste the private address from the original calendar into **ICS URL**
+   and select **Update**. Leaving the field blank keeps the saved link.
+4. If the old link is unavailable, the app may ask you to confirm the
+   identity. Select **Reconnect same calendar** only after verifying the
+   address. Queued edits can go to that calendar when syncing resumes.
+   If in doubt, close Settings to discard the unconfirmed change.
+5. When ready, enable the source, select **Update** and check **Preview Sync**.
+
+Use **Add Source** for a different calendar. An existing source with linked
+data cannot transfer those links or edits to a different calendar ID.
 
 ## Sync Token Recovery
 

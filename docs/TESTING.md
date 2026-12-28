@@ -600,13 +600,51 @@ tests/linux_monitors.sh target/release/rust-calendar
 tests/linux_monitors.sh target/release/rust-calendar 1.25
 ```
 
-To check tray and monitor behaviour, run the release binary on a test
-desktop with a fresh profile and a working tray. Use a disposable local
-subscription for scheduled sync. Record **Help → About**, including the
-display backend. Test one and several cards, then grouped cards. Close and
-restore three times, verify that scheduled sync continues and use **File →
-Exit**. Repeat with a second monitor and different scale factors if available.
-Check that the saved layout returns when reconnecting the display.
+### Desktop field checks
+
+Use a fresh test profile and a release build. Record the build, calendar
+file and display backend in **Help → About**. Check that the file belongs
+to the test profile before changing settings. Use a disposable subscription
+and record the time of the last sync run.
+
+- **Cinnamon Wayland** — Sign in to a Wayland session with the panel and
+  tray enabled. Turn on **Minimise to system tray on close**. Close and
+  restore three times using **Show Calendar**. Record whether the window
+  returns or the desktop requests attention. Check that a scheduled run
+  occurs while minimised. Use **Exit** in the tray to quit.
+- **Mixed scaling** — Place the calendar and countdowns on displays with
+  different scale factors. Disconnect the second display with Settings
+  open. Check that the dialog and its buttons remain reachable. Reconnect
+  and check the saved layout on backends that allow window placement.
+  Repeat with individual and grouped cards.
+- **Suspend and resume** — Suspend a test machine past two poll intervals.
+  After waking, check for one catch-up run per overdue source. A source
+  with a future retry deadline should keep waiting. Check that a linked
+  countdown reflects any change to its event.
+- **NVIDIA** — On a desktop driven by NVIDIA, record the active renderer,
+  open the calendar and repeat the window and tray checks. Record GPU
+  offload on a hybrid laptop separately.
+- **Windows** — Check the executable version in **Help → About**. Close
+  to the tray with cards open, restore, launch again and check that only
+  one instance owns the file. Use **File → Exit** and reopen the calendar.
+
+### Subscription checks
+
+Run the interaction tests at 125% scale with a temporary database, fake
+credentials and no Google sign-in.
+
+```bash
+cargo test --locked --lib ui_egui::app::dialogs::tests::subscriptions
+```
+
+For a live write test, use a separate test account and disposable Google
+calendar. Follow [Google sign-in](GOOGLE_OAUTH_SETUP.md#sign-in-and-check-the-connection)
+and verify the account and calendar before enabling writes. Sync a single
+test event from Google. Between scheduled runs, edit it locally, then
+pause the source. Check that the edit remains queued and further edits
+are blocked. Resume and verify that the change appears once in Google.
+Change it in Google and verify the next download. Remove only the test
+source and check that both copies of the event remain.
 
 ### Profile calendar views
 

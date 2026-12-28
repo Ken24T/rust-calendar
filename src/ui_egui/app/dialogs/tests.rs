@@ -72,7 +72,8 @@ impl Editor {
             .find_map(|s| {
                 if let egui::Shape::Text(text) = &s.shape {
                     let rect = text.visual_bounding_rect();
-                    if text.galley.text().ends_with(label)
+                    // The source's Cancel and the Settings footer's ✖ Cancel are distinct.
+                    if text.galley.text() == label
                         && s.clip_rect.intersect(screen).contains_rect(rect)
                     {
                         return Some(rect.center());
@@ -151,8 +152,8 @@ fn quick_shortcuts_use_the_modifier_at_keydown() {
 fn short_screen_keeps_settings_and_event_actions_reachable() {
     let mut editor = Editor::new(vec2(890., 480.));
     editor.app.show_settings_dialog = true;
-    editor.button("Save");
-    editor.click("Cancel");
+    editor.button("💾 Save");
+    editor.click("✖ Cancel");
     assert!(!editor.app.show_settings_dialog);
     editor.edit();
     editor.button("Delete");
@@ -235,3 +236,4 @@ fn editing_the_title_keeps_card_targets_and_custom_labels() {
 }
 
 mod history;
+mod subscriptions;

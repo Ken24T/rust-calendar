@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Calendar subscriptions can be paused and resumed without losing queued
+  edits. Removing a source now asks for confirmation, keeps local events
+  and discards that source's unsent edits and conflicts.
+- Preview and manual sync use saved settings. Select **Update** after
+  editing a source. Adding or enabling a source wakes the scheduler.
 - On Wayland desktops, a calendar can use XWayland for window placement
   and tray hiding after restart. Native Wayland remains the default.
 - The Linux installer stages and checks each build, keeps the previous
@@ -32,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pending edits and open conflicts block switching a calendar to read-only.
+  A different calendar cannot inherit linked events or queued writes.
+  Restoring a missing private link may require confirmation of the original
+  calendar before sync resumes.
+- Scheduled sync waits for a manual sync, preview or sign-in to finish.
+  Changing a source's date range refreshes the full range on the next API sync.
 - Undo and Redo preserve local event links and countdowns across deletion,
   restoration and single-occurrence edits. Failed changes can be retried.
 - Renaming a series keeps its recurrence rule and excluded dates. An older
