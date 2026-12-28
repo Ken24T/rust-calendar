@@ -3,7 +3,7 @@ use egui::{Color32, Margin, Stroke, Vec2};
 use std::collections::HashSet;
 
 use super::palette::DayStripPalette;
-use super::utils::get_full_day_names;
+use super::utils::{get_full_day_names, get_short_day_names};
 use super::week_shared::{
     self, format_short_date, get_week_start, render_ribbon_event, render_ribbon_event_with_handles,
     render_time_grid, EventInteractionResult, TimeCellConfig, COLUMN_SPACING, TIME_LABEL_WIDTH,
@@ -69,7 +69,6 @@ impl WeekView {
             events.into_iter().partition(super::is_ribbon_event);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
 
-        let day_names = get_full_day_names(settings.first_day_of_week);
         let total_spacing = COLUMN_SPACING * 6.0; // 6 gaps between 7 columns
         let show_week_numbers = settings.show_week_numbers;
 
@@ -79,6 +78,29 @@ impl WeekView {
         let available_for_cols =
             available_width - TIME_LABEL_WIDTH - total_spacing - scrollbar_width;
         let col_width = available_for_cols / 7.0;
+
+        // Pick one format for the whole row so a long weekday never moves
+        // its date below the others. Wednesday is the widest English name.
+        let padding = Margin::symmetric(6.0, 4.0);
+        let day_font = egui::FontId::proportional(12.0);
+        let widest = ui.painter().layout_no_wrap(
+            "Wednesday".into(),
+            day_font.clone(),
+            day_strip_palette.header_text,
+        );
+        let compact = widest.size().x + padding.sum().x > col_width;
+        let day_names = if compact {
+            get_short_day_names(settings.first_day_of_week)
+        } else {
+            get_full_day_names(settings.first_day_of_week)
+        };
+
+        // Only the year-first setting includes a year in these column labels.
+        let date_format = if compact && settings.date_format.starts_with(['Y', 'y']) {
+            "MM/DD"
+        } else {
+            &settings.date_format
+        };
 
         // Week header with day names
         let header_frame = egui::Frame::none()
@@ -153,23 +175,24 @@ impl WeekView {
                                 .fill(cell_bg)
                                 .rounding(egui::Rounding::same(6.0))
                                 .stroke(Stroke::new(1.0_f32, border_color))
-                                .inner_margin(Margin::symmetric(6.0, 4.0))
+                                .inner_margin(padding)
                                 .show(cell_ui, |content_ui| {
                                     content_ui.vertical_centered(|ui| {
                                         ui.label(
                                             egui::RichText::new(*day_name)
-                                                .size(12.0)
+                                                .font(day_font.clone())
                                                 .color(name_color)
                                                 .strong(),
                                         );
 
+                                        let label = format_short_date(date, date_format);
                                         ui.label(
-                                            egui::RichText::new(format_short_date(
-                                                date,
-                                                &settings.date_format,
-                                            ))
-                                            .size(11.0)
-                                            .color(date_color),
+                                            egui::RichText::new(label).size(11.0).color(date_color),
+                                        )
+                                        .on_hover_ui(
+                                            |ui| {
+                                                ui.label(date.format("%A, %d %B %Y").to_string());
+                                            },
                                         );
                                     });
                                 });

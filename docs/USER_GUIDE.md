@@ -26,6 +26,11 @@ shortcuts (when no dialog is open):
 Navigate between periods with `←` and `→` arrow keys, or press `Ctrl+T` to
 jump back to today.
 
+In a narrow window, the calendar filters move below the navigation buttons.
+Week view shortens weekday names to keep the dates in one row. Hover over
+a date to see the full day and year, or over a shortened calendar name or
+sync message to read it in full.
+
 Month view fits the weeks to the available height. If a day has more
 events than fit, the count beside its date shows how many are hidden.
 Hover over the count to see those events or click it to open Day view.
@@ -112,6 +117,8 @@ The sidebar has three sections:
 
 The sidebar is resizable by dragging its edge (150–300 px). You can move it to
 the right side in **Edit → Settings → View → Position on right side**.
+If the window is too narrow for all seven days, the sidebar temporarily
+shrinks. Widen the window to restore your preferred sidebar width.
 
 ## All-Day Event Ribbon
 
@@ -271,7 +278,9 @@ the option off, closing the main window exits Rust Calendar.
   window switcher to return. **Show Calendar** in the tray asks the desktop
   to bring the calendar forward. Some desktops highlight its taskbar button
   instead. The desktop places windows, so previously saved positions are
-  kept for use on desktops that support them.
+  kept for use on desktops that support them. If the tray menu won’t open,
+  launch Rust Calendar again to bring back the existing window. You can
+  then use **File → Exit** to quit.
 - On **X11**, **XWayland** and **Windows**, **×** hides the main window.
   Use the tray menu’s **Show Calendar** to restore it. On Linux, if the tray
   is unavailable or disappears, the calendar stays accessible and displays
@@ -391,6 +400,10 @@ A valid empty feed starts the usual removal grace period. An event must still
 be absent from a successful download after three polling intervals or 30
 minutes, whichever is longer, before the app removes it. An event outside the
 selected date range still counts as present when it remains in the feed.
+
+On a writable calendar, **Keep Remote** discards the conflicting local
+change. **Retry Local** queues it for the next sync. If the local change
+was a deletion, retrying can delete the event from Google.
 
 For recovery steps, see [Restore a missing private link](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md#restore-a-missing-private-link)
 and [Retry Failed Pushes](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md#retry-failed-pushes).

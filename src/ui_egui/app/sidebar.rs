@@ -17,11 +17,14 @@ impl CalendarApp {
         const SIDEBAR_MIN_WIDTH: f32 = 150.0;
         const SIDEBAR_MAX_WIDTH: f32 = 300.0;
 
-        // Use persisted width from settings, clamped to valid range
+        // Leave space for all seven days even when a large saved sidebar
+        // moves to a smaller screen. The preference stays intact on resize.
+        let max_width = (ctx.available_rect().width() - super::views::MIN_CALENDAR_WIDTH)
+            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
         let width = self
             .settings
             .sidebar_width
-            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+            .clamp(SIDEBAR_MIN_WIDTH, max_width);
 
         // Use unique IDs for left and right panels
         let panel_id = if self.settings.my_day_position_right {
@@ -111,7 +114,7 @@ impl CalendarApp {
                     pos.x - screen.left()
                 };
 
-                let clamped_width = new_width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+                let clamped_width = new_width.clamp(SIDEBAR_MIN_WIDTH, max_width);
                 if (clamped_width - self.settings.sidebar_width).abs() > 0.5 {
                     self.settings.sidebar_width = clamped_width;
                 }

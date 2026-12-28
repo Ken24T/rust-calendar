@@ -236,3 +236,56 @@ fn scheduled_sync_cannot_overlap_a_preview_or_sign_in() {
         }
     }
 }
+
+#[test]
+fn conflict_buttons_commit_only_the_requested_queue_change() {
+    use crate::models::sync_conflict::{
+        SyncConflict, SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING, SYNC_CONFLICT_STATUS_OPEN,
+    };
+    use crate::services::sync_conflict::SyncConflictService;
+
+    for (button, pending) in [("Keep Remote", 0), ("Retry Local", 1)] {
+        let (mut editor, source_id) = subscription(true);
+        let conn = editor.app.context.database().connection();
+        let queue = OutboundSyncService::new(conn);
+        let conflicts = SyncConflictService::new(conn);
+        let op = queue
+            .active_operation_for_identity(source_id, "fixture")
+            .unwrap()
+            .unwrap();
+        queue
+            .mark_operation_failed(op.id.unwrap(), "Conflict")
+            .unwrap();
+        conflicts
+            .upsert_open(&SyncConflict {
+                id: None,
+                source_id,
+                local_event_id: op.local_event_id,
+                external_uid: "fixture".into(),
+                outbound_operation_id: op.id,
+                local_operation_type: Some(op.operation_type),
+                remote_change_type: "update".into(),
+                reason: SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING.into(),
+                resolution: None,
+                status: SYNC_CONFLICT_STATUS_OPEN.into(),
+                created_at: None,
+                resolved_at: None,
+                updated_at: None,
+            })
+            .unwrap();
+        show_sources(&mut editor);
+        editor.click(button);
+        assert_eq!(
+            conflicts.count_open_for_source(source_id).unwrap(),
+            0,
+            "{button}"
+        );
+        assert_eq!(queue.reset_failed_for_source(source_id).unwrap(), 0);
+        assert_eq!(
+            queue.list_runnable_for_source(source_id, 10).unwrap().len(),
+            pending,
+            "{button}"
+        );
+        assert!(!manual_worker_active(&editor));
+    }
+}

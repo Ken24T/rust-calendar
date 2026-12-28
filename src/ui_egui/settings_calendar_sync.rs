@@ -9,9 +9,9 @@ mod account;
 mod source;
 use crate::models::settings::Settings;
 use crate::models::sync_conflict::{
-    SYNC_CONFLICT_REASON_LOCAL_CREATE_PENDING, SYNC_CONFLICT_REASON_LOCAL_DELETE_PENDING,
-    SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING, SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
-    SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
+    SyncConflict, SYNC_CONFLICT_REASON_LOCAL_CREATE_PENDING,
+    SYNC_CONFLICT_REASON_LOCAL_DELETE_PENDING, SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING,
+    SYNC_CONFLICT_RESOLUTION_REMOTE_WINS, SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
 };
 use crate::services::calendar_sync::engine::SyncRunResult;
 use crate::services::calendar_sync::CalendarSourceService;
@@ -489,84 +489,7 @@ fn render_sources(
                                                 ));
                                             }
 
-                                            ui.horizontal(|ui| {
-                                                if ui.button("Keep Remote").clicked() {
-                                                    match conflict.id {
-                                                        Some(conflict_id) => {
-                                                            match conflict_service.mark_resolved(
-                                                                conflict_id,
-                                                                SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
-                                                            ) {
-                                                                Ok(()) => {
-                                                                    state.source_status_message = Some(
-                                                                        format!(
-                                                                            "Resolved conflict for '{}' by keeping the remote version",
-                                                                            conflict.external_uid
-                                                                        ),
-                                                                    );
-                                                                    state.source_error_message = None;
-                                                                }
-                                                                Err(err) => {
-                                                                    state.source_error_message = Some(format!(
-                                                                        "Failed to resolve conflict: {}",
-                                                                        err
-                                                                    ));
-                                                                }
-                                                            }
-                                                        }
-                                                        None => {
-                                                            state.source_error_message = Some(
-                                                                "Conflict is missing an ID".to_string(),
-                                                            );
-                                                        }
-                                                    }
-                                                }
-
-                                                if ui.button("Retry Local").clicked() {
-                                                    match (conflict.id, conflict.outbound_operation_id) {
-                                                        (Some(conflict_id), Some(operation_id)) => {
-                                                            match outbound_service.reset_operation_to_pending(operation_id) {
-                                                                Ok(()) => match conflict_service.mark_resolved(
-                                                                    conflict_id,
-                                                                    SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
-                                                                ) {
-                                                                    Ok(()) => {
-                                                                        state.source_status_message = Some(
-                                                                            format!(
-                                                                                "Conflict for '{}' marked for local retry",
-                                                                                conflict.external_uid
-                                                                            ),
-                                                                        );
-                                                                        state.source_error_message = None;
-                                                                    }
-                                                                    Err(err) => {
-                                                                        state.source_error_message = Some(format!(
-                                                                            "Failed to resolve conflict after resetting queue entry: {}",
-                                                                            err
-                                                                        ));
-                                                                    }
-                                                                },
-                                                                Err(err) => {
-                                                                    state.source_error_message = Some(format!(
-                                                                        "Failed to requeue local change: {}",
-                                                                        err
-                                                                    ));
-                                                                }
-                                                            }
-                                                        }
-                                                        (_, None) => {
-                                                            state.source_error_message = Some(
-                                                                "Conflict has no outbound operation to retry".to_string(),
-                                                            );
-                                                        }
-                                                        (None, _) => {
-                                                            state.source_error_message = Some(
-                                                                "Conflict is missing an ID".to_string(),
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                            });
+                                            render_conflict_actions(ui, state, &conflict_service, &conflict);
                                         });
                                     }
                                 }
@@ -612,6 +535,47 @@ fn render_sources(
         });
 
         ui.add_space(6.0);
+    }
+}
+
+fn render_conflict_actions(
+    ui: &mut egui::Ui,
+    state: &mut CalendarSyncState,
+    service: &SyncConflictService<'_>,
+    conflict: &SyncConflict,
+) {
+    let choice = ui
+        .horizontal(|ui| {
+            let keep = ui.button("Keep Remote").clicked();
+            let retry = ui.button("Retry Local").clicked();
+            if keep {
+                Some((
+                    SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
+                    "Kept the remote version",
+                ))
+            } else if retry {
+                Some((
+                    SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
+                    "Queued the local change for retry",
+                ))
+            } else {
+                None
+            }
+        })
+        .inner;
+    let Some((resolution, message)) = choice else {
+        return;
+    };
+    match service.resolve_reviewed(conflict, resolution) {
+        Ok(()) => {
+            state.source_status_message =
+                Some(format!("{message} for '{}'", conflict.external_uid));
+            state.source_error_message = None;
+        }
+        Err(error) => {
+            state.source_status_message = None;
+            state.source_error_message = Some(format!("Failed to resolve conflict: {error}"));
+        }
     }
 }
 

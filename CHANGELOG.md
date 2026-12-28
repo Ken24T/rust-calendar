@@ -37,6 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Keep Remote** discards the conflicting change so a bulk retry cannot
+  resend it. **Retry Local** now saves the decision and the queue change
+  together. An outdated conflict cannot discard a newer edit.
+- Narrow calendar windows keep all seven days and the calendar selector
+  visible. Week view shortens weekday names to keep the dates aligned.
+  Long calendar names and sync messages no longer push the grid off screen
+  or overlap other status text.
 - Pending edits and open conflicts block switching a calendar to read-only.
   A different calendar cannot inherit linked events or queued writes.
   Restoring a missing private link may require confirmation of the original

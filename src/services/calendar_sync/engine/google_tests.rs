@@ -127,8 +127,7 @@ fn recurring_changes_suppress_only_the_original_occurrence_across_refreshes() {
         .is_none());
 }
 
-#[test]
-fn remote_edit_after_failed_local_delete_needs_explicit_review() {
+fn remote_edit_after_failed_delete() -> crate::services::database::Database {
     let db = database();
     let conn = db.connection();
     conn.execute_batch("UPDATE calendar_sources SET sync_capability='read_write'")
@@ -177,6 +176,14 @@ fn remote_edit_after_failed_local_delete_needs_explicit_review() {
         1
     );
     assert_eq!(events.list_all().unwrap()[0].title, "Changed");
+    db
+}
+
+#[test]
+fn remote_edit_after_failed_local_delete_needs_explicit_review() {
+    let db = remote_edit_after_failed_delete();
+    let conn = db.connection();
+    let queue = OutboundSyncService::new(conn);
     assert_eq!(queue.reset_failed_for_source(1).unwrap(), 0);
     assert_eq!(
         SyncConflictService::new(conn)
@@ -184,6 +191,90 @@ fn remote_edit_after_failed_local_delete_needs_explicit_review() {
             .unwrap(),
         1
     );
+}
+
+#[test]
+fn conflict_keep_remote_prevents_bulk_retry_of_the_discarded_deletion() {
+    let db = remote_edit_after_failed_delete();
+    let conn = db.connection();
+    let conflicts = SyncConflictService::new(conn);
+    let conflict = conflicts.list_open_for_source(1, 1).unwrap().pop().unwrap();
+    conflicts
+        .mark_resolved(conflict.id.unwrap(), SYNC_CONFLICT_RESOLUTION_REMOTE_WINS)
+        .unwrap();
+
+    let queue = OutboundSyncService::new(conn);
+    assert_eq!(conflicts.count_open_for_source(1).unwrap(), 0);
+    assert_eq!(queue.reset_failed_for_source(1).unwrap(), 0);
+    assert!(queue.list_runnable_for_source(1, 10).unwrap().is_empty());
+    assert!(queue
+        .active_operation_for_identity(1, "item")
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        EventService::new(conn).list_all().unwrap()[0].title,
+        "Changed"
+    );
+}
+
+#[test]
+fn conflict_retry_local_and_resolution_commit_together() {
+    use crate::models::sync_conflict::SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL;
+    let db = remote_edit_after_failed_delete();
+    let conn = db.connection();
+    let queue = OutboundSyncService::new(conn);
+    let conflicts = SyncConflictService::new(conn);
+    let conflict = conflicts.list_open_for_source(1, 1).unwrap().pop().unwrap();
+    let id = conflict.id.unwrap();
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER reject_resolution BEFORE UPDATE ON sync_conflicts
+        BEGIN SELECT RAISE(ABORT, 'reject resolution'); END;",
+    )
+    .unwrap();
+    assert!(conflicts
+        .mark_resolved(id, SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL)
+        .is_err());
+    assert_eq!(conflicts.count_open_for_source(1).unwrap(), 1);
+    assert!(queue.list_runnable_for_source(1, 10).unwrap().is_empty());
+    assert_eq!(queue.queue_stats_for_source(1).unwrap().failed, 1);
+
+    conn.execute_batch("DROP TRIGGER reject_resolution")
+        .unwrap();
+    conflicts
+        .mark_resolved(id, SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL)
+        .unwrap();
+    assert_eq!(conflicts.count_open_for_source(1).unwrap(), 0);
+    let ready = queue.list_runnable_for_source(1, 10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].id, conflict.outbound_operation_id);
+    assert!(conflicts
+        .mark_resolved(id, SYNC_CONFLICT_RESOLUTION_REMOTE_WINS)
+        .is_err());
+}
+
+#[test]
+fn conflict_cannot_discard_a_newer_edit_with_the_same_queue_id() {
+    let db = remote_edit_after_failed_delete();
+    let conn = db.connection();
+    let conflicts = SyncConflictService::new(conn);
+    let conflict = conflicts.list_open_for_source(1, 1).unwrap().pop().unwrap();
+    let queue = OutboundSyncService::new(conn);
+    queue
+        .enqueue_delete_for_identity(1, "item", Some("newer"))
+        .unwrap();
+    let before = queue
+        .active_operation_for_identity(1, "item")
+        .unwrap()
+        .unwrap();
+    assert_eq!(before.id, conflict.outbound_operation_id);
+    assert!(conflicts
+        .mark_resolved(conflict.id.unwrap(), SYNC_CONFLICT_RESOLUTION_REMOTE_WINS)
+        .is_err());
+    assert_eq!(
+        queue.active_operation_for_identity(1, "item").unwrap(),
+        Some(before)
+    );
+    assert_eq!(conflicts.count_open_for_source(1).unwrap(), 1);
 }
 
 #[test]
@@ -357,4 +448,34 @@ fn scheduled_backoff_survives_error_redaction_and_is_recorded_without_secrets() 
         })
         .unwrap();
     assert_eq!(before.attempted_count(), 0);
+}
+
+#[test]
+fn conflict_rejects_an_outdated_dialog_and_later_failed_edit() {
+    let db = remote_edit_after_failed_delete();
+    let conn = db.connection();
+    let conflicts = SyncConflictService::new(conn);
+    let old = conflicts.list_open_for_source(1, 1).unwrap().pop().unwrap();
+    let mut revised = old.clone();
+    revised.remote_change_type = "delete".into();
+    let current = conflicts.upsert_open(&revised).unwrap();
+    assert_eq!(old.id, current.id);
+    assert!(conflicts
+        .resolve_reviewed(&old, SYNC_CONFLICT_RESOLUTION_REMOTE_WINS)
+        .is_err());
+
+    // An unrelated failure on a more recent edit may reuse both the ID and the operation type.
+    conn.execute_batch("UPDATE outbound_sync_operations SET updated_at='2099-01-01T00:00:00Z'")
+        .unwrap();
+    assert!(conflicts
+        .resolve_reviewed(&current, SYNC_CONFLICT_RESOLUTION_REMOTE_WINS)
+        .is_err());
+    assert_eq!(conflicts.count_open_for_source(1).unwrap(), 1);
+    assert_eq!(
+        OutboundSyncService::new(conn)
+            .queue_stats_for_source(1)
+            .unwrap()
+            .failed,
+        1
+    );
 }

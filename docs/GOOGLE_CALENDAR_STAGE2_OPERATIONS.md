@@ -146,6 +146,13 @@ stays out of the calendar while the retry is pending. If Google sends a
 newer version, Rust Calendar shows it and records a conflict. Bulk retry
 leaves that deletion on hold for review.
 
+Choose **Keep Remote** to keep the version from Google and discard the held
+local change. **Retry Failed Pushes** will then skip that discarded change.
+Choose **Retry Local** only if you want to send that change again, including
+a deletion. Rust Calendar saves the decision and the queue change together.
+If another edit or sync has changed the conflict, review the latest entry
+before trying again.
+
 ## Broken Mapping Symptoms
 
 A broken mapping usually appears as an outbound failure mentioning
