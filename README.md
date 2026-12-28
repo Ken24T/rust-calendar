@@ -14,7 +14,6 @@ with local-first data storage and no cloud dependencies.
 - **Work Week** — Monday through Friday
 - **Week** — full 7-day view
 - **Month** — traditional calendar grid
-- **Quarter** — 3-month overview
 
 ### Event Management
 
@@ -43,8 +42,9 @@ with local-first data storage and no cloud dependencies.
 
 - Tear events from the calendar to create desktop countdown widgets
 - Individual floating windows, combined container, or category containers mode
-- Always-on-top, persistent countdown display
-- View-menu show/hide toggle that preserves each card's saved position when restored
+- Floating countdowns with saved sizes. On native Wayland the compositor
+  controls window placement and stacking. X11 and Windows can restore
+  saved positions.
 - Category containers with collapsible headers, sort modes, and quick-add
 - Four-tier visual inheritance: Global → Template → Category → Card
 - Reusable card templates (colours, fonts, default dimensions)
@@ -65,7 +65,7 @@ with local-first data storage and no cloud dependencies.
 ### System Tray
 
 - Optional [minimise on close](docs/USER_GUIDE.md#system-tray) keeps countdowns and sync running. Wayland uses the taskbar.
-- Tray context menu (Show Calendar, Exit) and left-click restore
+- Use **Show Calendar** or **Exit** from the tray menu where supported.
 - Countdown cards remain visible while the main window is hidden
 - Cross-platform support (Windows and Linux)
 
@@ -91,51 +91,65 @@ with local-first data storage and no cloud dependencies.
 - `Up` / `Down` — navigate vertically (contextual)
 - `Escape` — close dialogs
 
+### Google Calendar
+
+Read-only subscriptions use an ICS address. For writable calendars, see
+[Google sign-in](docs/GOOGLE_OAUTH_SETUP.md). On Mint, unlock your login
+keyring for private subscriptions and Google credentials.
+
 ## Getting Started
 
 ### Prerequisites
 
-1. Install Rust (1.89+) from [rustup.rs](https://rustup.rs/)
-2. Platform-specific dependencies:
+Install [Rust](https://rustup.rs/) 1.89 or later. Windows builds need Visual
+Studio Build Tools with the C++ workload and Windows SDK.
 
-   **Linux** (Debian/Ubuntu/Mint):
+On Debian, Ubuntu or Linux Mint, preview the package plan first.
 
-   ```bash
-  ./scripts/install-linux-build-deps.sh
-   ```
+```bash
+./scripts/install-linux-build-deps.sh --dry-run
+```
 
-  This installs the top-level packages needed for local builds and SHIP verification:
-  `build-essential`, `libglib2.0-dev`, `libgtk-3-dev`, `libssl-dev`,
-  `libayatana-appindicator3-dev`, and `libxdo-dev`. Apt pulls in the remaining
-  GTK, GLib, Cairo, Pango, GDK Pixbuf, and X11 development packages automatically.
-
-  To preview the package plan without changing the machine:
-
-  ```bash
-  ./scripts/install-linux-build-deps.sh --dry-run
-  ```
-
-   **Windows**: Visual Studio Build Tools with C++ development tools
+Run `./scripts/install-linux-build-deps.sh` to install the compiler tools,
+pkg-config, GTK 3, GLib, OpenSSL, Ayatana and X11 development dependencies.
+This step uses sudo. The calendar installer runs as your regular user.
 
 ### Build and Run
 
 ```bash
 git clone https://github.com/Ken24T/rust-calendar.git
 cd rust-calendar
-
-cargo build --release
-cargo run --release
+cargo build --release --locked
+cargo run --release --locked
 ```
+
+A debug build opens `calendar.db` in its working directory. A release build
+uses the user data directory. **Help → About** shows the actual file path,
+Git revision, compiler, display backend and SQLite version. On Linux, use
+`target/release/rust-calendar --version` to identify a build without opening
+a calendar.
 
 ### Local Installation
 
-After building a release binary, you can install Rust Calendar into your local user profile.
-
-**Linux**:
+**Linux**
 
 ```bash
 ./packaging/install.sh
+./packaging/install.sh --validate
 ```
+
+The installer checks the executable and shared libraries before replacing
+`~/.local/bin/rust-calendar`. In a graphical session a test window briefly
+renders an empty calendar. If you installed over SSH without a display, run
+`--validate` after signing in to the desktop. An open app continues running
+the old executable until you choose **File → Exit** and reopen it.
+
+Use `./packaging/install.sh --rollback` to restore the previous distinct
+executable. Rollback leaves the database, backups and keyring untouched.
+An older build may lack the database lock or support for protected links.
+Exit the running calendar first and check compatibility before opening a
+newer database with an older build. Use `--uninstall` to remove the app,
+its rollback copy, icon and menu entry. Calendar data stays in place.
 
 **Windows** (current user, no admin rights required):
 
@@ -154,13 +168,13 @@ The Windows installer places `rust-calendar.exe` under `%LOCALAPPDATA%\Programs\
 ### Running Tests
 
 ```bash
-cargo test          # unit + integration + doc-tests
-cargo clippy        # lint (zero warnings required)
-cargo bench         # criterion benchmarks
+cargo fmt --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo bench --locked
 ```
 
-On Linux, SHIP verification also depends on the system packages installed by
-`./scripts/install-linux-build-deps.sh`.
+See [desktop checks and profiling](docs/TESTING.md#continuous-integration) for the installer and view tests.
 
 ## Project Structure
 
@@ -186,7 +200,7 @@ rust-calendar/
 - **GUI**: [egui/eframe](https://github.com/emilk/egui) — immediate-mode, cross-platform
 - **Database**: SQLite via [rusqlite](https://github.com/rusqlite/rusqlite) (bundled)
 - **Date/Time**: [chrono](https://github.com/chronotope/chrono)
-- **Recurrence**: [rrule](https://github.com/fmeringdal/rust-rrule) — RFC 5545 compliant
+- **Recurrence** — [local expansion of recurring events](src/services/event/recurrence/mod.rs) for supported iCalendar rules
 - **Notifications**: [notify-rust](https://github.com/hoodie/notify-rust) (Linux), Windows toast API
 - **Data Paths**: [directories](https://github.com/dirs-dev/directories-rs) — XDG/AppData resolution
 

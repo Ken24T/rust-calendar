@@ -30,7 +30,19 @@ impl CalendarApp {
         if legacy.exists() {
             CountdownService::migrate_json_to_database(&legacy, db.connection())?;
         }
-        Ok(Some(Box::new(move |cc| {
+        Ok(Some(Self::creator(db)))
+    }
+
+    /// The installer exercises the normal UI without reading a profile,
+    /// opening a saved feed or migrating legacy countdowns.
+    pub fn prepare_launch_check() -> anyhow::Result<eframe::AppCreator> {
+        let db = Database::new(":memory:")?;
+        db.initialize_schema()?;
+        Ok(Self::creator(db))
+    }
+
+    fn creator(db: Database) -> eframe::AppCreator {
+        Box::new(move |cc| {
             // The app and its services share this connection for the process lifetime.
             let database = Box::leak(Box::new(db));
             Ok(Box::new(Self::load_ui(
@@ -38,7 +50,7 @@ impl CalendarApp {
                 database,
                 WindowBackend::detect(cc),
             )?))
-        })))
+        })
     }
 
     pub(super) fn load_ui(
@@ -79,6 +91,7 @@ impl CalendarApp {
         let mut app = Self {
             context,
             settings,
+            frame_events: Default::default(),
             current_view,
             current_date: Local::now().date_naive(),
             show_event_dialog: false,
@@ -256,7 +269,7 @@ impl CalendarApp {
         }
     }
 
-    fn render_calendar_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn render_calendar_window(&mut self, ctx: &egui::Context) {
         self.handle_file_drops(ctx);
 
         // Handle keyboard shortcuts
@@ -277,6 +290,7 @@ impl CalendarApp {
         self.apply_pending_root_geometry(ctx);
 
         self.render_menu_bar(ctx);
+        self.frame_events = self.load_frame_events();
 
         // Render status bar (before sidebar and CentralPanel so it takes bottom space)
         self.render_status_bar(ctx);
@@ -286,6 +300,7 @@ impl CalendarApp {
 
         let mut countdown_requests: Vec<CountdownRequest> = Vec::new();
         self.render_main_panel(ctx, &mut countdown_requests);
+        self.frame_events = Default::default();
 
         if !countdown_requests.is_empty() {
             self.consume_countdown_requests(countdown_requests);

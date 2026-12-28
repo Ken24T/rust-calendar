@@ -14,17 +14,27 @@ mod yearly;
 
 use parser::{detect_frequency, parse_count, parse_until, RecurrenceFrequency};
 
+/// Inclusive local dates with an exclusive event end. Include fractional
+/// seconds on the last day and resolve a skipped midnight consistently.
+pub(crate) fn date_bounds(
+    first: NaiveDate,
+    last: NaiveDate,
+) -> Result<(DateTime<Local>, DateTime<Local>)> {
+    let start = utils::resolve_local_datetime(first, NaiveTime::MIN)
+        .context("Invalid local start of day")?;
+    let end = last
+        .and_hms_nano_opt(23, 59, 59, 999_999_999)
+        .unwrap()
+        .and_local_timezone(Local)
+        .latest()
+        .context("Invalid local end of day")?;
+    Ok((start, end))
+}
+
 impl<'a> EventService<'a> {
     /// Load one local calendar day for the Day view, agenda and event count.
     pub(crate) fn events_for_day(&self, date: NaiveDate) -> Result<Vec<Event>> {
-        let start = utils::resolve_local_datetime(date, NaiveTime::MIN)
-            .context("Invalid local start of day")?;
-        let end = date
-            .and_hms_opt(23, 59, 59)
-            .unwrap()
-            .and_local_timezone(Local)
-            .latest()
-            .context("Invalid local end of day")?;
+        let (start, end) = date_bounds(date, date)?;
         self.expand_recurring_events(start, end)
     }
 

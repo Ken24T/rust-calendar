@@ -1,4 +1,5 @@
 use super::CalendarApp;
+use crate::build_info;
 use egui::Context;
 
 /// Help menu and About dialog.
@@ -37,7 +38,7 @@ impl CalendarApp {
                             ui.add_space(5.0);
 
                             // Version
-                            ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                            ui.label(build_info::version());
                             ui.add_space(10.0);
 
                             ui.separator();
@@ -68,8 +69,16 @@ impl CalendarApp {
                             .num_columns(2)
                             .spacing([20.0, 4.0])
                             .show(ui, |ui| {
-                                ui.label("Rust Version:");
-                                ui.label(env!("CARGO_PKG_RUST_VERSION", "stable"));
+                                ui.label("Compiler");
+                                ui.label(build_info::COMPILER);
+                                ui.end_row();
+
+                                ui.label("Display");
+                                ui.label(format!("{:?}", self.window_backend));
+                                ui.end_row();
+
+                                ui.label("SQLite");
+                                ui.label(rusqlite::version());
                                 ui.end_row();
 
                                 ui.label("Target:");
@@ -85,6 +94,13 @@ impl CalendarApp {
                                 ui.end_row();
                             });
 
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new("Active calendar").strong());
+                        ui.add(
+                            egui::Label::new(self.context.database().path())
+                                .wrap()
+                                .selectable(true),
+                        );
                         ui.add_space(15.0);
 
                         ui.vertical_centered(|ui| {

@@ -203,6 +203,76 @@ fn long_running_daily_series_keeps_the_wall_time_and_overlap_across_dst() {
 }
 
 #[test]
+fn distant_queries_match_expansion_from_the_original_calendar_date() {
+    let db = database();
+    let service = EventService::new(db.connection());
+    for (rule, start, finish) in [
+        (
+            "WEEKLY;INTERVAL=2;BYDAY=WE,SA,SU",
+            at(2012, 2, 29, 23),
+            at(2012, 3, 1, 3),
+        ),
+        (
+            "WEEKLY;INTERVAL=3;BYDAY=MO,FR;UNTIL=20240315",
+            at(2012, 1, 2, 23),
+            at(2012, 2, 1, 7),
+        ),
+        (
+            "MONTHLY;INTERVAL=3;BYDAY=2TU,-1FR",
+            at(2012, 1, 10, 9),
+            at(2012, 1, 10, 10),
+        ),
+        ("MONTHLY", at(2012, 1, 31, 9), at(2012, 3, 5, 9)),
+        ("YEARLY;INTERVAL=4", at(2012, 2, 29, 23), at(2012, 3, 1, 4)),
+        ("YEARLY", at(2012, 12, 31, 23), at(2013, 1, 1, 5)),
+    ] {
+        let mut series = Event::new("Long running", start, finish).unwrap();
+        series.recurrence_rule = Some(format!("FREQ={rule}"));
+        series.recurrence_exceptions = Some(vec![at(2024, 3, 31, 0)]);
+        let all = service
+            .generate_occurrences(&series, start, at(2025, 1, 31, 0))
+            .unwrap();
+        for first in [
+            at(2024, 1, 1, 0),
+            at(2024, 3, 1, 0),
+            at(2024, 4, 1, 0),
+            at(2024, 10, 1, 0),
+            at(2025, 1, 1, 0),
+        ] {
+            let last = first + Duration::days(29);
+            let expected: Vec<_> = all
+                .iter()
+                .filter(|e| e.start <= last && e.end > first)
+                .cloned()
+                .collect();
+            assert_eq!(
+                service.generate_occurrences(&series, first, last).unwrap(),
+                expected,
+                "{rule} from {first}"
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_day_series_can_start_in_a_previous_month_or_year() {
+    let db = database();
+    let service = EventService::new(db.connection());
+    let start = at(2010, 12, 30, 0);
+    let mut event = Event::new("Break", start, at(2011, 1, 4, 0)).unwrap();
+    event.all_day = true;
+    for rule in ["MONTHLY;INTERVAL=3", "YEARLY;INTERVAL=2"] {
+        event.recurrence_rule = Some(format!("FREQ={rule}"));
+        let events = service
+            .generate_occurrences(&event, at(2025, 1, 1, 0), at(2025, 1, 3, 0))
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].start, at(2024, 12, 30, 0));
+        assert_eq!(events[0].end, at(2025, 1, 4, 0));
+    }
+}
+
+#[test]
 fn large_intervals_stop_at_the_first_out_of_range_date() {
     let db = database();
     let events = EventService::new(db.connection());

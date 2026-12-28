@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Color32, Margin, Stroke, Vec2};
 use std::collections::HashSet;
 
@@ -38,6 +38,7 @@ impl WeekView {
         ui: &mut egui::Ui,
         current_date: &mut NaiveDate,
         database: &'static Database,
+        events: Vec<Event>,
         settings: &Settings,
         theme: &CalendarTheme,
         show_event_dialog: &mut bool,
@@ -47,7 +48,6 @@ impl WeekView {
         countdown_requests: &mut Vec<CountdownRequest>,
         active_countdown_events: &HashSet<i64>,
         show_ribbon: bool,
-        all_day_events: &[Event],
         focus_request: &mut Option<AutoFocusRequest>,
         category_filter: Option<&str>,
         synced_only: bool,
@@ -63,10 +63,10 @@ impl WeekView {
         let week_dates: Vec<NaiveDate> = (0..7).map(|i| week_start + Duration::days(i)).collect();
 
         // Get events for the week
-        let event_service = EventService::new(database.connection());
-        let events = Self::get_events_for_week(&event_service, week_start);
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
+        let (all_day_events, events): (Vec<_>, Vec<_>) =
+            events.into_iter().partition(super::is_ribbon_event);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
 
         let day_names = get_full_day_names(settings.first_day_of_week);
@@ -183,7 +183,7 @@ impl WeekView {
             });
 
             // Ribbon row with all-day events
-            let ribbon_lanes = super::build_ribbon_lanes(all_day_events);
+            let ribbon_lanes = super::build_ribbon_lanes(&all_day_events);
             if show_ribbon && !ribbon_lanes.is_empty() {
                 strip_ui.add_space(2.0);
 
@@ -387,24 +387,5 @@ impl WeekView {
 
     pub(crate) fn get_week_start(date: NaiveDate, first_day_of_week: u8) -> NaiveDate {
         week_shared::get_week_start(date, first_day_of_week)
-    }
-
-    fn get_events_for_week(event_service: &EventService, week_start: NaiveDate) -> Vec<Event> {
-        let start = Local
-            .from_local_datetime(&week_start.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let week_end = week_start + Duration::days(6);
-        let end = Local
-            .from_local_datetime(&week_end.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start, end)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| !super::is_ribbon_event(e))
-            .collect()
     }
 }

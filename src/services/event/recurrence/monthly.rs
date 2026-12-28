@@ -4,8 +4,8 @@ use chrono::{DateTime, Duration, Local, NaiveDate};
 
 use super::parser::{parse_bymonthday, parse_interval, parse_monthly_byday};
 use super::utils::{
-    all_weekdays_in_month, push_if_in_range, resolve_local_datetime, select_month_boundary,
-    select_positional_weekday,
+    all_weekdays_in_month, first_candidate_date, push_if_in_range, resolve_local_datetime,
+    select_month_boundary, select_positional_weekday,
 };
 
 pub(super) fn generate(
@@ -23,6 +23,14 @@ pub(super) fn generate(
     let monthly_byday = parse_monthly_byday(rrule);
 
     let mut current_date = event.start.date_naive().with_day(1).unwrap();
+    let earliest = first_candidate_date(event, range_start, max_count);
+    let months = i64::from(earliest.year() - current_date.year()) * 12
+        + i64::from(earliest.month())
+        - i64::from(current_date.month());
+    // Only advance by whole intervals from the original first of the month.
+    current_date = current_date
+        .checked_add_months(chrono::Months::new((months / interval * interval) as u32))
+        .unwrap_or(current_date);
     let event_time = event.start.time();
     let mut occurrence_count = 0usize;
 

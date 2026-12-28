@@ -8,7 +8,6 @@ A summary of the features available in Rust Calendar.
 - **Work Week** — Monday through Friday with time slots
 - **Week** — full 7-day view with time slots
 - **Month** — traditional monthly calendar grid
-- **Quarter** — 3-month overview
 
 ## Event Management
 
@@ -40,9 +39,9 @@ A summary of the features available in Rust Calendar.
 
 - Desktop countdown widgets for upcoming events
 - Individual floating windows or combined container mode
-- View-menu show/hide toggle that restores cards to their saved positions
+- Show or hide cards from the View menu. Native Wayland controls placement.
 - Customisable accent colours, font sizes, and dimensions
-- Always-on-top option
+- Always-on-top option where supported by the window manager
 - Auto-create on ICS import (optional)
 
 ## Drag and Drop
@@ -94,6 +93,8 @@ A summary of the features available in Rust Calendar.
 
 - Read-only ICS sync for configured Google Calendar feeds
 - Writable Google Calendar API sync for linked Google accounts
+- [Browser sign-in and desktop credential storage](GOOGLE_OAUTH_SETUP.md)
+  for Google tokens and private subscription links
 - Local-to-Google CRUD for writable synced events
 - Google-to-local incremental sync for remote changes
 - Recurrence, detached instance, and exception round-trip handling
@@ -104,11 +105,11 @@ A summary of the features available in Rust Calendar.
 
 ## System Tray
 
-- Minimise to system tray on close (optional setting)
-- Tray context menu: Show Calendar, Exit
-- Left-click tray icon to restore the main window
-- Countdown cards remain visible while the main window is hidden
-- Cross-platform: Windows (off-screen + Win32) and Linux (GTK/libappindicator)
+- On Windows and X11, closing the calendar can hide it to a working tray.
+- Native Wayland requests minimisation. Restore the window from the taskbar
+  or window switcher. Tray support varies by desktop.
+- Countdown cards, notifications and scheduled sync continue in the background.
+- See [tray settings and recovery](USER_GUIDE.md#system-tray).
 
 ## Notifications
 

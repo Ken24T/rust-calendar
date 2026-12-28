@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Weekday};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime, Weekday};
 use egui::{Color32, Margin, Stroke, Vec2};
 use std::collections::HashSet;
 
@@ -37,6 +37,7 @@ impl WorkWeekView {
         ui: &mut egui::Ui,
         current_date: &mut NaiveDate,
         database: &'static Database,
+        events: Vec<Event>,
         settings: &Settings,
         theme: &CalendarTheme,
         show_event_dialog: &mut bool,
@@ -46,7 +47,6 @@ impl WorkWeekView {
         countdown_requests: &mut Vec<CountdownRequest>,
         active_countdown_events: &HashSet<i64>,
         show_ribbon: bool,
-        all_day_events: &[Event],
         focus_request: &mut Option<AutoFocusRequest>,
         category_filter: Option<&str>,
         synced_only: bool,
@@ -62,10 +62,10 @@ impl WorkWeekView {
         let work_week_dates = Self::get_work_week_dates(week_start, settings);
 
         // Get events for the work week
-        let event_service = EventService::new(database.connection());
-        let events = Self::get_events_for_dates(&event_service, &work_week_dates);
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
+        let (all_day_events, events): (Vec<_>, Vec<_>) =
+            events.into_iter().partition(super::is_ribbon_event);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
 
         // Calculate column width accounting for scrollbar (16px typical)
@@ -180,7 +180,7 @@ impl WorkWeekView {
                 }
             });
 
-            let ribbon_lanes = super::build_ribbon_lanes(all_day_events);
+            let ribbon_lanes = super::build_ribbon_lanes(&all_day_events);
             if show_ribbon && !ribbon_lanes.is_empty() {
                 strip_ui.add_space(2.0);
 
@@ -408,28 +408,6 @@ impl WorkWeekView {
         }
 
         dates
-    }
-
-    fn get_events_for_dates(event_service: &EventService, dates: &[NaiveDate]) -> Vec<Event> {
-        if dates.is_empty() {
-            return Vec::new();
-        }
-
-        let start = Local
-            .from_local_datetime(&dates[0].and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let end = Local
-            .from_local_datetime(&dates[dates.len() - 1].and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start, end)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| !super::is_ribbon_event(e))
-            .collect()
     }
 
     fn weekday_from_num(n: u8) -> Weekday {

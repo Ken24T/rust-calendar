@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Linux installer stages and checks each build, keeps the previous
+  executable and supports `--validate` and `--rollback`.
+- Help → About identifies the build and active calendar file. Windows
+  executable versions follow Cargo. GitHub Actions checks Linux and Windows.
+- The status bar, sidebar, ribbons and calendar grids reuse expanded events
+  within each frame. Distant dates use separate queries. Long-running weekly,
+  monthly and yearly series without an occurrence count skip earlier periods
+  while keeping events in progress at the start of the view.
+
 ### Security
 
 - Google sign-in opens the system browser and uses the desktop OAuth flow
@@ -19,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Long event titles containing multibyte characters display safely in the
+  status bar. Events in the last fraction of a second of a day are included.
 - Incomplete or invalid ICS subscriptions leave existing events intact. The
   5 MiB limit also applies to downloads with no advertised size.
 - Sync saves related changes together. Retrying an interrupted Google push
@@ -45,6 +58,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Empty days no longer shift all-day events into earlier columns in Week or Work Week.
 - All-day events dim consistently after their final local day. Recurring multi-day
   events remain visible when the displayed period starts partway through an occurrence.
+
+## [2.4.42] - 2026-08-10
+
+### Changed
+
+- Release scripts handle package and workspace versions and update matching
+  Cargo lockfile entries. The scripts directory declares CommonJS explicitly.
+
+## [2.4.41] - 2026-08-10
+
+### Fixed
+
+- The release workflow updates and stages Cargo.lock alongside Cargo.toml
+  when changing the package version.
+
+## [2.4.40] - 2026-08-10
+
+### Changed
+
+- Updated the package version and workflow source metadata. The release tag
+  still contained the preceding package version in Cargo.lock.
+
+## [2.4.39] - 2026-08-10
+
+### Changed
+
+- Added shared workflow scripts, branch and release checks, and the adviser
+  inspection schema. The calendar code was unchanged from 2.4.38.
 
 ## [2.4.38] - 2026-06-23
 

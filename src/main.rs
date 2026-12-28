@@ -37,6 +37,15 @@ fn load_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    let arg = std::env::args_os().nth(1);
+    if arg
+        .as_deref()
+        .is_some_and(|s| s == "--version" || s == "-V")
+    {
+        println!("{}", rust_calendar::build_info::version());
+        return Ok(());
+    }
+    let check = arg.as_deref().is_some_and(|s| s == "--check-launch");
     // Suppress request and desktop diagnostics that may contain sign-in data.
     env_logger::Builder::from_default_env()
         .filter_module("oauth2", log::LevelFilter::Off)
@@ -49,7 +58,10 @@ fn main() -> eframe::Result<()> {
         .filter_module("hyper", log::LevelFilter::Warn)
         .init();
 
-    let result = run_calendar();
+    let result = run_calendar(check);
+    if check {
+        return result;
+    }
     if let Err(eframe::Error::AppCreation(err)) = &result {
         log::error!("Cannot open calendar: {err:#}");
         rfd::MessageDialog::new()
@@ -61,10 +73,15 @@ fn main() -> eframe::Result<()> {
     result
 }
 
-fn run_calendar() -> eframe::Result<()> {
+fn run_calendar(check: bool) -> eframe::Result<()> {
     log::info!("Starting Rust Calendar Application (egui version)");
 
-    let creator = match CalendarApp::prepare() {
+    let prepared = if check {
+        CalendarApp::prepare_launch_check().map(Some)
+    } else {
+        CalendarApp::prepare()
+    };
+    let creator = match prepared {
         Ok(Some(creator)) => creator,
         Ok(None) => {
             log::info!("This calendar is already open");
@@ -76,8 +93,12 @@ fn run_calendar() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1200.0, 800.0])
         .with_min_inner_size([800.0, 600.0])
-        .with_title("Rust Calendar")
-        .with_active(true)
+        .with_title(if check {
+            "Rust Calendar launch check"
+        } else {
+            "Rust Calendar"
+        })
+        .with_active(!check)
         .with_drag_and_drop(true);
 
     if let Some(icon) = load_icon() {
@@ -97,5 +118,40 @@ fn run_calendar() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    if check {
+        return eframe::run_native(
+            "Rust Calendar launch check",
+            options,
+            Box::new(move |cc| {
+                Ok(Box::new(LaunchCheck {
+                    app: creator(cc)?,
+                    frames: 0,
+                }))
+            }),
+        );
+    }
     eframe::run_native("Rust Calendar", options, creator)
+}
+
+// Only acknowledge startup after the native event loop has run a whole frame.
+struct LaunchCheck {
+    app: Box<dyn eframe::App>,
+    frames: u8,
+}
+
+impl eframe::App for LaunchCheck {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        match self.frames {
+            0 => {
+                self.app.update(ctx, frame);
+                ctx.request_repaint();
+            }
+            1 => {
+                println!("Rust Calendar launch OK");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => return,
+        }
+        self.frames += 1;
+    }
 }

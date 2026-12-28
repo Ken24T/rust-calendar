@@ -4,6 +4,7 @@ mod confirm;
 mod context;
 mod countdown;
 mod dialogs;
+mod frame_events;
 mod geometry;
 mod imports;
 mod lifecycle;
@@ -12,6 +13,8 @@ mod menu_export;
 mod menu_help;
 mod navigation;
 mod notifications;
+#[cfg(test)]
+mod render_profile;
 mod shortcuts;
 mod sidebar;
 mod state;
@@ -42,6 +45,7 @@ pub struct CalendarApp {
     context: AppContext,
     /// Core application settings/stateful data
     settings: Settings,
+    frame_events: frame_events::FrameEvents,
     current_view: ViewType,
     current_date: NaiveDate,
     show_event_dialog: bool,

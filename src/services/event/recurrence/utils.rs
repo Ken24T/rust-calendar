@@ -6,6 +6,33 @@ use chrono::{
 
 const MAX_DST_FORWARD_ADJUSTMENT_MINUTES: i64 = 180;
 
+/// Earliest local date worth visiting for a calendar-based rule. A counted
+/// rule must still visit earlier candidates, including exclusions, because
+/// a month can have zero, one or several matching dates.
+pub(super) fn first_candidate_date(
+    event: &Event,
+    range_start: DateTime<Local>,
+    max_count: Option<usize>,
+) -> NaiveDate {
+    let first = event.start.date_naive();
+    if max_count.is_some() {
+        return first;
+    }
+    let earliest = if event.all_day {
+        // All-day spans count calendar dates, even across daylight saving.
+        range_start
+            .date_naive()
+            .checked_sub_signed(event.end.date_naive() - first)
+    } else {
+        // Timed spans count elapsed time. Allow an extra date for a local
+        // offset transition or a start shifted out of a gap.
+        range_start
+            .checked_sub_signed(event.end - event.start)
+            .and_then(|time| time.date_naive().pred_opt())
+    };
+    earliest.unwrap_or(first).max(first)
+}
+
 fn is_valid_occurrence(event: &Event, occurrence_start: DateTime<Local>) -> bool {
     if occurrence_start < event.start {
         return false;

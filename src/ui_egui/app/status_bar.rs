@@ -9,8 +9,7 @@
 
 use super::state::ViewType;
 use super::CalendarApp;
-use crate::ui_egui::views::workweek_view::WorkWeekView;
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use chrono::{Datelike, Duration};
 use egui::{Color32, RichText, Sense};
 
 /// Status bar section separator
@@ -111,7 +110,8 @@ impl CalendarApp {
         ui.add_space(SEPARATOR_WIDTH);
 
         // Event counts - clickable to open search
-        let (today_count, visible_count) = self.get_event_counts();
+        let today_count = self.frame_events.today_count;
+        let visible_count = self.frame_events.visible.len();
 
         // Today's events (always shown)
         let today_text = if today_count == 1 {
@@ -278,13 +278,9 @@ impl CalendarApp {
         };
         let muted_color = secondary_text_color(is_dark);
 
-        if let Some((title, countdown)) = self.get_next_upcoming_event() {
-            let truncated_title = if title.len() > 25 {
-                format!("{}…", &title[..24])
-            } else {
-                title.clone()
-            };
-
+        if let Some((title, duration)) = &self.frame_events.next {
+            let countdown = format_duration_short(*duration);
+            let truncated_title = short_title(title);
             let next_text = format!("Next: {} in {}", truncated_title, countdown);
             let response = ui.label(RichText::new(&next_text).small().color(accent_color));
             response.on_hover_text(format!("Upcoming: {}", title));
@@ -296,103 +292,13 @@ impl CalendarApp {
             );
         }
     }
+}
 
-    /// Get event counts: (today's events, visible period events)
-    fn get_event_counts(&self) -> (usize, usize) {
-        let event_service = self.context.event_service();
-        let today = Local::now().date_naive();
-
-        let today_count = event_service
-            .events_for_day(today)
-            .map(|events| events.len())
-            .unwrap_or(0);
-
-        // Visible period events
-        let visible_count = self.get_visible_event_count();
-
-        (today_count, visible_count)
-    }
-
-    /// Get the count of events visible in the current view period
-    fn get_visible_event_count(&self) -> usize {
-        let event_service = self.context.event_service();
-
-        let (start_date, end_date) = match self.current_view {
-            ViewType::Day => (self.current_date, self.current_date),
-            ViewType::Week => {
-                let weekday = self.current_date.weekday().num_days_from_sunday() as i64;
-                let offset = (weekday - self.settings.first_day_of_week as i64 + 7) % 7;
-                let week_start = self.current_date - Duration::days(offset);
-                let week_end = week_start + Duration::days(6);
-                (week_start, week_end)
-            }
-            ViewType::WorkWeek => {
-                let week_start = WorkWeekView::get_week_start(
-                    self.current_date,
-                    self.settings.first_day_of_week,
-                );
-                let days = WorkWeekView::get_work_week_dates(week_start, &self.settings);
-                match (days.first(), days.last()) {
-                    (Some(first), Some(last)) => (*first, *last),
-                    _ => return 0,
-                }
-            }
-            ViewType::Month => {
-                let first_of_month = self.current_date.with_day(1).unwrap();
-                let last_of_month = if self.current_date.month() == 12 {
-                    NaiveDate::from_ymd_opt(self.current_date.year() + 1, 1, 1)
-                        .unwrap()
-                        .pred_opt()
-                        .unwrap()
-                } else {
-                    NaiveDate::from_ymd_opt(
-                        self.current_date.year(),
-                        self.current_date.month() + 1,
-                        1,
-                    )
-                    .unwrap()
-                    .pred_opt()
-                    .unwrap()
-                };
-                (first_of_month, last_of_month)
-            }
-        };
-
-        let start_datetime = Local
-            .from_local_datetime(&start_date.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let end_datetime = Local
-            .from_local_datetime(&end_date.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start_datetime, end_datetime)
-            .map(|events| events.len())
-            .unwrap_or(0)
-    }
-
-    /// Get the next upcoming event title and countdown string
-    fn get_next_upcoming_event(&self) -> Option<(String, String)> {
-        let event_service = self.context.event_service();
-        let now = Local::now();
-
-        // Look ahead up to 7 days for the next event
-        let end = now + Duration::days(7);
-
-        let events = event_service.expand_recurring_events(now, end).ok()?;
-
-        // Find the next event that starts after now
-        let next_event = events
-            .into_iter()
-            .filter(|e| e.start > now)
-            .min_by_key(|e| e.start)?;
-
-        let duration = next_event.start.signed_duration_since(now);
-        let countdown = format_duration_short(duration);
-
-        Some((next_event.title.clone(), countdown))
+fn short_title(title: &str) -> String {
+    if title.chars().nth(25).is_some() {
+        format!("{}…", title.chars().take(24).collect::<String>())
+    } else {
+        title.to_owned()
     }
 }
 
@@ -431,5 +337,21 @@ fn format_duration_short(duration: Duration) -> String {
         format!("{}m", minutes)
     } else {
         "< 1m".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_title;
+
+    #[test]
+    fn upcoming_titles_never_split_utf8() {
+        let prefix = "a".repeat(23);
+        assert_eq!(
+            short_title(&format!("{prefix}🎂 party")),
+            format!("{prefix}🎂…")
+        );
+        assert_eq!(short_title("Déjeuner à Sydney"), "Déjeuner à Sydney");
+        assert_eq!(short_title(&"é".repeat(25)), "é".repeat(25));
     }
 }

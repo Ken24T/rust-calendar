@@ -80,10 +80,14 @@ fn day_labels(
     };
     let output = egui::Context::default().run(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
+            let events = EventService::new(db.connection())
+                .events_for_day(date)
+                .unwrap();
             DayView::show(
                 ui,
                 &mut date,
                 db,
+                events,
                 &settings,
                 &CalendarTheme::light(),
                 &mut false,
@@ -191,6 +195,7 @@ fn empty_days_keep_week_ribbons_under_the_correct_date() {
                         ui,
                         &mut midnight(4).date_naive(),
                         db,
+                        events.to_vec(),
                         &settings,
                         &CalendarTheme::light(),
                         &mut false,
@@ -200,7 +205,6 @@ fn empty_days_keep_week_ribbons_under_the_correct_date() {
                         &mut Vec::new(),
                         &Default::default(),
                         true,
-                        &events,
                         &mut None,
                         None,
                         false,

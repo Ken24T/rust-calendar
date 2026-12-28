@@ -14,7 +14,6 @@ use super::{
 use crate::models::event::Event;
 use crate::models::settings::Settings;
 use crate::services::database::Database;
-use crate::services::event::EventService;
 use crate::ui_egui::theme::CalendarTheme;
 
 pub struct DayView;
@@ -25,6 +24,7 @@ impl DayView {
         ui: &mut egui::Ui,
         current_date: &mut NaiveDate,
         database: &'static Database,
+        events: Vec<Event>,
         settings: &Settings,
         theme: &CalendarTheme,
         show_event_dialog: &mut bool,
@@ -45,10 +45,6 @@ impl DayView {
         let time_palette = TimeGridPalette::from_theme(theme);
 
         // Get events for this day
-        let event_service = EventService::new(database.connection());
-        let events = event_service
-            .events_for_day(*current_date)
-            .unwrap_or_default();
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
         let (all_day, timed): (Vec<_>, Vec<_>) = events.into_iter().partition(is_ribbon_event);

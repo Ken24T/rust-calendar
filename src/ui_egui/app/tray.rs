@@ -362,6 +362,7 @@ impl CalendarApp {
             {
                 let (x, y) = self.tray_saved_pixel_pos.unwrap_or((100, 100));
                 show_window_onscreen(self.tray_hwnd, self.tray_original_exstyle, x, y);
+                ctx.request_repaint();
             }
 
             #[cfg(not(target_os = "windows"))]

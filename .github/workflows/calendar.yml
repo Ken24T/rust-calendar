@@ -1,0 +1,70 @@
+name: Calendar checks
+
+on:
+  push:
+    branches: [development, review, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calendar-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.os }} / Rust ${{ matrix.rust }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        rust: [stable, '1.89.0']
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          ./scripts/install-linux-build-deps.sh
+          sudo apt-get install -y xvfb xauth dbus-daemon libgl1-mesa-dri libglib2.0-bin desktop-file-utils shellcheck
+      - name: Install Rust
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update --component rustfmt,clippy
+      - name: Check formatting
+        if: runner.os == 'Linux' && matrix.rust == 'stable'
+        run: cargo fmt --check
+      - name: Build from the lockfile
+        run: cargo build --locked
+      - name: Run unit, integration and documentation tests
+        run: cargo test --locked
+      - name: Check recurrence benchmark cases
+        run: cargo test --locked --bench recurrence_bench
+      - name: Lint all targets
+        if: matrix.rust == 'stable'
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Check Linux packaging and the desktop launcher
+        if: runner.os == 'Linux' && matrix.rust == 'stable'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          shellcheck -x packaging/install.sh scripts/install-linux-build-deps.sh tests/linux_install.sh tests/wayland_launch.sh
+          cargo build --locked --release
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1400x950x24 -nolisten tcp' \
+            tests/linux_install.sh "$PWD/target/release/rust-calendar"
+      - name: Check Windows executable version
+        if: runner.os == 'Windows' && matrix.rust == 'stable'
+        shell: pwsh
+        run: |
+          $version = (Get-Item target/debug/rust-calendar.exe).VersionInfo.FileVersion
+          $package = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          if ($version -ne "$($package.version).0") { throw "Unexpected Windows version $version" }

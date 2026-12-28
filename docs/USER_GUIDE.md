@@ -113,8 +113,8 @@ card** in the event dialog.
 Countdown cards appear as small floating windows showing the time remaining
 until an event starts. You can:
 
-- Display them as **individual windows** (each card is a separate, always-on-top
-  window) or in a **combined container** (all cards in one resizable window) —
+- Display them as **individual windows** or in a **combined container**.
+  The desktop controls stacking on native Wayland. To change the layout,
   switch via **View → Countdown Cards → Display mode**
 - Hide or show all countdown cards via **View → Show Countdown Cards** without
   losing their saved window positions
@@ -340,14 +340,23 @@ For operational guidance, see
 Single-key shortcuts (`D`, `W`, `K`, `M`, arrows) are only active when no
 dialog is open and you are not typing in a text field.
 
+## Check the running build
+
+Choose **Help → About** to see the package version, Git revision, compiler,
+SQLite version, display backend and active calendar file. A revision ending
+in `-modified` indicates local changes when the app was built. XWayland
+windows appear as X11. A debug build normally opens `calendar.db` in its
+working folder. Check the path before entering data or restoring a backup.
+
 ## Data Storage
 
-All data is stored locally:
+The installed app stores your calendar locally.
 
-- **Database**: SQLite file in your system's app data directory
-- **Themes**: TOML files in `assets/themes/` (built-in) or in the database
-  (custom themes)
-- **Backups**: timestamped database copies in the backups subdirectory
+- **Database** — SQLite file in your system's app data directory
+- **Themes** — built-in themes in `assets/themes/`, custom themes in SQLite
+- **Backups** — timestamped snapshots in the [backup folder](#backup)
+- **Credentials** — Google tokens, the client secret and private feed
+  addresses in your desktop keyring
 
 Backups include events and account details. New backups omit the Google
 tokens, client secret and private subscription addresses. Keep older backups

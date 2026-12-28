@@ -159,58 +159,22 @@ proptest! {
 
 ### 4. Benchmark Tests
 
-**Location**: `benches/`
+[The recurrence benchmark](../benches/recurrence_bench.rs) uses the same
+SQLite lookup and recurrence expansion as the calendar. It compares daily,
+fortnightly and quarterly events that start in the test month with series
+that started ten years earlier. Each case checks the number of occurrences
+in a four-week window before timing the query. The in-memory database setup
+is outside the timed loop.
 
-**Purpose**: Measure and track performance
+Run the six checks once or measure them in an optimized build.
 
-**Characteristics**:
-
-- Uses `criterion` crate
-- Run separately from unit tests
-- Track performance over time
-- Prevent performance regressions
-
-**Example**:
-
-```rust
-// benches/recurrence_bench.rs
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use rust_calendar::models::recurrence::*;
-use chrono::NaiveDate;
-
-fn bench_fortnightly_calculation(c: &mut Criterion) {
-    let start = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
-    let rule = RecurrenceRule::new(Frequency::Fortnightly);
-    
-    c.bench_function("calculate 1000 fortnightly occurrences", |b| {
-        b.iter(|| {
-            calculate_occurrences(
-                black_box(&rule),
-                black_box(start),
-                black_box(1000)
-            )
-        })
-    });
-}
-
-fn bench_quarterly_calculation(c: &mut Criterion) {
-    let start = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
-    let rule = RecurrenceRule::new(Frequency::Quarterly);
-    
-    c.bench_function("calculate 100 quarterly occurrences", |b| {
-        b.iter(|| {
-            calculate_occurrences(
-                black_box(&rule),
-                black_box(start),
-                black_box(100)
-            )
-        })
-    });
-}
-
-criterion_group!(benches, bench_fortnightly_calculation, bench_quarterly_calculation);
-criterion_main!(benches);
+```bash
+cargo test --locked --bench recurrence_bench
+cargo bench --locked --bench recurrence_bench
 ```
+
+For rendering costs including the status bar, sidebar and active grid, see
+[Profile calendar views](#profile-calendar-views).
 
 ## Test Organisation
 
@@ -543,32 +507,75 @@ fn test_database_operation_2() {
 
 ## Continuous Integration
 
-> **Note**: CI is not yet configured. The workflow below is a template for
-> future setup.
+[Calendar checks](../.github/workflows/calendar.yml) covers Linux and Windows
+on stable Rust and the minimum version in `Cargo.toml`. The workflow uses the
+lockfile for builds and tests. Stable jobs run Clippy. Linux also checks
+formatting, exercises the installer and opens the release build on Xvfb.
+Windows checks the executable's version resource against the manifest.
 
-```yaml
-# .github/workflows/test.yml
-name: Tests
+### Reproduce the checks
 
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-      - name: Run tests
-        run: cargo test --all --verbose
-      - name: Check coverage
-        run: |
-          cargo install cargo-tarpaulin
-          cargo tarpaulin --out Xml
-      - name: Upload coverage
-        uses: codecov/codecov-action@v1
+```bash
+cargo fmt --check
+cargo build --locked
+cargo test --locked
+cargo test --locked --bench recurrence_bench
+cargo clippy --locked --all-targets -- -D warnings
+cargo +1.89.0 test --locked
 ```
+
+The final command requires the Rust 1.89.0 toolchain. Install Linux build
+dependencies as described in [Getting Started](../README.md#getting-started).
+The database, OAuth and sync tests use disposable calendars and simulated
+provider responses. The manual profile below runs separately.
+
+### Linux installer and desktop
+
+```bash
+tests/linux_install.sh
+cargo build --release --locked
+LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a \
+  -s '-screen 0 1400x950x24 -nolisten tcp' \
+  tests/linux_install.sh "$PWD/target/release/rust-calendar"
+```
+
+The first command uses a temporary home and a small test executable built with
+`cc`. It exercises first installation, repeat installation, failed startup,
+a failed final rename, a damaged rollback copy, concurrent installation,
+rollback and removal. When GIO and D-Bus are available it also launches
+the menu entry from a path containing spaces and a percent sign.
+The final command also checks the real release executable
+and needs `xvfb`, `xauth`, `dbus-daemon` and a software OpenGL driver. The
+`--check-launch` flag renders a frame against an empty in-memory calendar.
+
+On Mint with Muffin and the same test dependencies, run a separate native
+Wayland check. It starts a nested compositor on an isolated X server and
+removes the X display from the app's environment. It uses a temporary home
+and private D-Bus session and checks that no database file was created.
+
+```bash
+tests/wayland_launch.sh target/release/rust-calendar
+```
+
+To check tray and monitor behaviour, run the release binary on a test
+desktop with a fresh profile and a working tray. Use a disposable local
+subscription for scheduled sync. Record **Help → About**, including the
+display backend. Test one and several cards, then grouped cards. Close and
+restore three times, verify that scheduled sync continues and use **File →
+Exit**. Repeat with a second monitor and different scale factors if available.
+Check that the saved layout returns when reconnecting the display.
+
+### Profile calendar views
+
+```bash
+cargo test --locked --lib profile_populated_calendar -- --ignored --nocapture
+```
+
+This local benchmark creates 2,000 events and 12 long-running daily series.
+It measures 20 egui frames per view after warm-up. Compare runs on the same
+machine and build profile. The regression tests in `frame_events/tests.rs`
+check the number of expansions and the returned events without imposing
+machine-dependent timing thresholds.
 
 ## Test Documentation
 

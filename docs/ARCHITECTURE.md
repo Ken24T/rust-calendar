@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the architecture of Rust Calendar as of v2.4.1.
+This guide describes the desktop app on the development branch. Use **Help → About** to identify the running build and its database.
 
 ## High-Level Overview
 
@@ -41,7 +41,7 @@ strict separation between domain models, business logic, and presentation.
 1. **Models are UI-agnostic** — no egui types in `src/models/`.
 2. **Services are UI-agnostic** — no egui types in `src/services/`.
 3. **UI calls services, never the reverse.**
-4. **All database access** goes through `src/services/database/`.
+4. **Database connections** are owned by the database service. Domain services run queries on those connections.
 5. **Utils** (`src/utils/`) are shared helpers available to every layer.
 
 ## Module Layout
@@ -61,7 +61,7 @@ appropriate. No side effects, no I/O.
 - `category` — event category with colour
 - `template` — reusable event template
 - `reminder` — reminder model
-- `calendar_source` — external calendar feed descriptor
+- `calendar_source` — subscription settings and a public URL or protected reference
 - `event_sync_map` — external-to-local event ID mapping
 
 ### Services (`src/services/`)
@@ -78,7 +78,10 @@ Business logic that operates on models and the database. Each service borrows a
 - `backup/` — database backup and restore
 - `countdown/` — countdown timer state, persistence, layout, visuals,
   notifications, sync, category management, layout export/import (JSON)
-- `calendar_sync/` — external ICS feed sync engine, fetcher, mapping, scheduler
+- `calendar_sync/` — ICS and Google API requests, reconciliation and scheduling
+- `google_account/` — browser OAuth, loopback callback and token renewal
+- `credentials/` — profile-specific items in the desktop credential store
+- `outbound_sync/` — outbound queue, retry claims and completion
 - `icalendar/` — iCalendar import/export (`.ics` files)
 - `pdf/` — PDF calendar export
 - `notification/` — cross-platform desktop notifications
@@ -92,12 +95,13 @@ The presentation layer. Everything here is egui-specific.
 
 - `app.rs` — `CalendarApp` struct implementing `eframe::App`
 - `app/` — app shell, split by concern:
-  - `lifecycle.rs` — `new()`, `on_exit()`
+  - `lifecycle.rs` — startup, UI setup, frame updates and exit
   - `context.rs` — `AppContext` (shared DB reference + services)
   - `state.rs` — `AppState` (current date, view, selected events)
   - `menu.rs`, `menu_export.rs`, `menu_help.rs` — menu bar
   - `navigation.rs` — date/view navigation
-  - `sidebar.rs` — left sidebar
+  - `sidebar.rs` — optional left or right sidebar
+  - `frame_events.rs` — one frame of shared event occurrences
   - `shortcuts.rs` — keyboard shortcuts
   - `geometry.rs` — window geometry persistence
   - `status_bar.rs`, `toast.rs`, `confirm.rs`
@@ -105,8 +109,8 @@ The presentation layer. Everything here is egui-specific.
   - `dialogs/` — app-level dialog triggers
   - `views/` — view dispatch and date picker
 - `views/` — calendar view implementations:
-  - `day_view.rs`, `week_view.rs`, `workweek_view.rs`, `month_view.rs`,
-    `quarter_view.rs`
+  - `day_view.rs`, `week_view.rs`, `workweek_view.rs`, `month_view.rs`
+  - `quarter_view.rs` is outside the desktop view selector
   - `time_grid.rs`, `time_grid_cell.rs` — shared time axis rendering
   - `event_helpers.rs`, `event_rendering.rs` — event layout calculations
   - `palette.rs` — event colour scheme
@@ -129,13 +133,14 @@ The presentation layer. Everything here is egui-specific.
 ```text
 main.rs
   │  #![windows_subsystem = "windows"]   ← hides console on Windows release
-  │  env_logger::init()
+  │  Configure logging with sensitive HTTP and keyring diagnostics suppressed
   │  CalendarApp::prepare()              [ui_egui/app/lifecycle.rs]
   │  ├─ Database::open_calendar(path)    ← lock or request existing window
   │  ├─ Back up existing data, then initialise the schema in a transaction
+  │  ├─ Move legacy credentials into the desktop store when available
   │  └─ Return an app creator to eframe::run_native
   ▼
-CalendarApp::load_ui(ctx, database)      [ui_egui/app/lifecycle.rs]
+CalendarApp::load_ui(ctx, database, backend)      [ui_egui/app/lifecycle.rs]
   ├─ Load Settings, CalendarTheme
   ├─ Create AppContext (&'static Database + services)
   ├─ Initialise state: AppState, EventDialogState, CountdownUiState
@@ -145,17 +150,31 @@ CalendarApp::load_ui(ctx, database)      [ui_egui/app/lifecycle.rs]
 CalendarApp::update(ctx, frame)          [ui_egui/app.rs]
   ├─ Process keyboard shortcuts
   ├─ Render menu bar
-  ├─ Render sidebar
-  ├─ Render current view (Day/Week/Month/Quarter)
+  ├─ Share occurrences between the status bar, sidebar and current view
+  ├─ Render Day, Week, Work Week or Month
   ├─ Render open dialogs (event editor, settings, etc.)
   ├─ Render countdown windows/container
   └─ Process toast notifications
 
 CalendarApp::on_exit(gl)                 [ui_egui/app/lifecycle.rs]
-  ├─ Save settings to database
-  ├─ Save window geometry
-  └─ Clean up GL resources
+  └─ Flush pending countdown changes unless recovery failed
 ```
+
+### Frame data
+
+Each visible frame queries the selected period and upcoming events together
+when they overlap. A distant selection uses two bounded queries. The agenda
+can include the selected weekend even if Work Week excludes that day. The
+calendar applies category and sync filters after sharing the raw results.
+Week and Work Week split the same filtered events into ribbon and timed
+entries. The app discards the frame data after rendering. This keeps edits
+and worker commits visible on the next frame without persistent cache keys.
+
+For weekly, monthly and yearly rules without a count, the recurrence service
+skips whole intervals from the original date. It looks back far enough to
+include events already in progress. Timed durations use elapsed time and
+all-day events use calendar dates. Counted rules still visit prior candidates
+so skipped dates and exclusions preserve the end of the series.
 
 ## Database
 
@@ -169,7 +188,10 @@ forward as needed.
 - `categories` — event categories (seeded with defaults)
 - `event_templates` — reusable event templates
 - `custom_themes` — user-created theme definitions
-- `calendar_sources` — external calendar feed URLs
+- `calendar_sources` — source settings, public addresses or private references
+- `google_account` — client ID, email, expiry and a desktop credential reference
+- `calendar_sync_runs`, `event_remote_metadata`, `outbound_sync_operations`
+  and `sync_conflicts` — sync history, remote versions, pending edits and conflicts
 - `event_sync_map` — external-to-local event ID mapping for sync
 - `countdown_cards` — countdown timer cards (linked to events or standalone)
 - `countdown_settings` — countdown global settings (visual defaults, display mode)
@@ -197,14 +219,18 @@ private copy is migrated and checked before the live database is replaced.
 A separate safety snapshot supports rollback if verification or reloading
 the UI fails. The same window and calendar lock survive the restore.
 
+New backups exclude private feed addresses and Google credentials. A
+restored database can reuse a matching local credential at the same path.
+See [credential migration and recovery](GOOGLE_OAUTH_SETUP.md#recover-a-connection).
+
 ## Cross-Platform Support
 
-- **Linux**: primary development platform. Notifications via `notify-rust`.
-  Desktop integration via `.desktop` file in `packaging/`.
-- **Windows**: full support. Console hidden via `windows_subsystem`. Toast
-  notifications via the `windows` crate. Build requires Visual Studio Build
-  Tools.
-- **macOS**: untested but should compile — no macOS-specific code exists.
+- **Linux** uses Secret Service for credentials. X11 and XWayland support
+  placement and tray hiding with a working panel. Native Wayland uses
+  minimisation and leaves card placement and stacking to the compositor.
+- **Windows** uses the Windows SDK for desktop resources, Win32 window
+  helpers and Credential Manager for secrets.
+- **macOS** has a Keychain backend. Desktop builds and packaging are unverified.
 
 Platform-specific code uses `#[cfg(target_os = "...")]` guards. File paths use
 `std::path::Path` and the `directories` crate for XDG/AppData resolution.
@@ -222,14 +248,10 @@ controls all colours used by the UI layer.
 - Library-level error types use `thiserror`
 - Runtime diagnostics via `log` macros (`log::info!`, `log::warn!`,
   `log::error!`)
-- Database initialisation failures fall back to in-memory SQLite
+- A database open failure stops normal startup and reports the error.
+  The isolated launch check explicitly uses an empty in-memory database.
 
-## Codebase Metrics
+## Verification
 
-As of v2.4.1:
-
-- 151 source files, ~35,800 lines of Rust
-- All files under 550 lines (target: 300; see
-  [MODULARITY.md](MODULARITY.md) for guidelines)
-- 317 unit tests + 3 integration tests + 1 doc-test
-- Zero clippy warnings
+See [testing](TESTING.md#continuous-integration) for native builds and
+[modularity](MODULARITY.md) for the advisory design review policy.

@@ -266,11 +266,7 @@ impl CalendarApp {
         let selected_date = self.current_date;
         let is_today = selected_date == today;
 
-        let events = self
-            .context
-            .event_service()
-            .events_for_day(selected_date)
-            .unwrap_or_default();
+        let events = self.agenda_events();
 
         // Show different header based on whether viewing today or another date
         let header = if is_today {
@@ -310,7 +306,7 @@ impl CalendarApp {
 
     /// Render upcoming events in the sidebar
     fn render_sidebar_upcoming_events(&mut self, ui: &mut egui::Ui) {
-        let upcoming = self.get_upcoming_events(10);
+        let upcoming = std::mem::take(&mut self.frame_events.upcoming);
 
         ui.label(RichText::new("📆 Upcoming Events").strong());
         ui.add_space(4.0);
@@ -382,26 +378,6 @@ impl CalendarApp {
             });
         });
         ui.add_space(2.0);
-    }
-
-    /// Get upcoming events (starting from now)
-    fn get_upcoming_events(&self, limit: usize) -> Vec<Event> {
-        let event_service = self.context.event_service();
-        let now = Local::now();
-
-        // Look ahead 30 days
-        let end = now + Duration::days(30);
-
-        let mut events = event_service
-            .expand_recurring_events(now, end)
-            .unwrap_or_default();
-
-        // Filter to only future events and sort by start time
-        events.retain(|e| e.start > now);
-        events.sort_by(|a, b| a.start.cmp(&b.start));
-        events.truncate(limit);
-
-        events
     }
 
     /// Toggle sidebar visibility

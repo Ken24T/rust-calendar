@@ -9,7 +9,6 @@ use super::{filter_events_by_category, filter_events_by_sync_scope, CountdownReq
 use crate::models::event::Event;
 use crate::models::settings::Settings;
 use crate::services::database::Database;
-use crate::services::event::EventService;
 use crate::ui_egui::theme::CalendarTheme;
 
 /// Width of the week number column
@@ -65,6 +64,7 @@ impl MonthView {
         ui: &mut egui::Ui,
         current_date: &mut NaiveDate,
         database: &'static Database,
+        events: Vec<Event>,
         settings: &Settings,
         theme: &CalendarTheme,
         show_event_dialog: &mut bool,
@@ -81,8 +81,6 @@ impl MonthView {
         let mut result = MonthViewResult::default();
 
         // Get events for the month
-        let event_service = EventService::new(database.connection());
-        let events = Self::get_events_for_month(&event_service, *current_date);
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
         let synced_event_ids = super::load_read_only_synced_event_ids(database, synced_source_id);
@@ -304,27 +302,5 @@ impl MonthView {
             });
 
         result
-    }
-
-    fn get_events_for_month(event_service: &EventService, date: NaiveDate) -> Vec<Event> {
-        use chrono::{Local, TimeZone};
-
-        let start_of_month = date.with_day(1).unwrap();
-        let start = Local
-            .from_local_datetime(&start_of_month.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-
-        // Get last day of month
-        let month_days = days_in_month(date.year(), date.month());
-        let end_of_month = date.with_day(month_days).unwrap();
-        let end = Local
-            .from_local_datetime(&end_of_month.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start, end)
-            .unwrap_or_default()
     }
 }

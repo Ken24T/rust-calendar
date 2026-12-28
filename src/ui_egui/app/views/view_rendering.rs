@@ -13,11 +13,7 @@ use crate::ui_egui::views::month_view::{MonthView, MonthViewAction};
 use crate::ui_egui::views::week_shared::{DeleteConfirmRequest, EventInteractionResult};
 use crate::ui_egui::views::week_view::WeekView;
 use crate::ui_egui::views::workweek_view::WorkWeekView;
-use crate::ui_egui::views::{
-    filter_events_by_category, is_ribbon_event, is_synced_event, load_synced_event_ids,
-    AutoFocusRequest, CountdownRequest,
-};
-use chrono::Datelike;
+use crate::ui_egui::views::{AutoFocusRequest, CountdownRequest};
 use std::collections::HashSet;
 
 impl CalendarApp {
@@ -116,10 +112,12 @@ impl CalendarApp {
         focus_request: &mut Option<AutoFocusRequest>,
         synced_source_id: Option<i64>,
     ) {
+        let events = self.visible_events();
         let view_result = DayView::show(
             ui,
             &mut self.current_date,
             self.context.database(),
+            events,
             &self.settings,
             &self.active_theme,
             &mut self.show_event_dialog,
@@ -146,51 +144,12 @@ impl CalendarApp {
         focus_request: &mut Option<AutoFocusRequest>,
         synced_source_id: Option<i64>,
     ) {
-        let all_day_events = if show_ribbon {
-            use chrono::TimeZone;
-            let event_service = self.context.event_service();
-
-            let weekday = self.current_date.weekday().num_days_from_sunday() as i64;
-            let offset = (weekday - self.settings.first_day_of_week as i64 + 7) % 7;
-            let week_start = self.current_date - chrono::Duration::days(offset);
-            let week_end = week_start + chrono::Duration::days(6);
-
-            let start_datetime = chrono::Local
-                .from_local_datetime(&week_start.and_hms_opt(0, 0, 0).unwrap())
-                .single()
-                .unwrap();
-            let end_datetime = chrono::Local
-                .from_local_datetime(&week_end.and_hms_opt(23, 59, 59).unwrap())
-                .single()
-                .unwrap();
-
-            let all_events = event_service
-                .expand_recurring_events(start_datetime, end_datetime)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(is_ribbon_event)
-                .collect::<Vec<_>>();
-
-            let all_events =
-                filter_events_by_category(all_events, self.active_category_filter.as_deref());
-            if self.show_synced_events_only {
-                let synced_event_ids =
-                    load_synced_event_ids(self.context.database(), synced_source_id);
-                all_events
-                    .into_iter()
-                    .filter(|event| is_synced_event(event.id, &synced_event_ids))
-                    .collect::<Vec<_>>()
-            } else {
-                all_events
-            }
-        } else {
-            Vec::new()
-        };
-
+        let events = self.visible_events();
         let view_result = WeekView::show(
             ui,
             &mut self.current_date,
             self.context.database(),
+            events,
             &self.settings,
             &self.active_theme,
             &mut self.show_event_dialog,
@@ -200,7 +159,6 @@ impl CalendarApp {
             countdown_requests,
             active_countdown_events,
             show_ribbon,
-            &all_day_events,
             focus_request,
             self.active_category_filter.as_deref(),
             self.show_synced_events_only,
@@ -218,56 +176,12 @@ impl CalendarApp {
         focus_request: &mut Option<AutoFocusRequest>,
         synced_source_id: Option<i64>,
     ) {
-        let all_day_events = if self.show_ribbon {
-            use chrono::TimeZone;
-
-            let week_start =
-                WorkWeekView::get_week_start(self.current_date, self.settings.first_day_of_week);
-            let work_week_dates = WorkWeekView::get_work_week_dates(week_start, &self.settings);
-
-            if let (Some(first_day), Some(last_day)) =
-                (work_week_dates.first(), work_week_dates.last())
-            {
-                let event_service = self.context.event_service();
-                let start_datetime = chrono::Local
-                    .from_local_datetime(&first_day.and_hms_opt(0, 0, 0).unwrap())
-                    .single()
-                    .unwrap();
-                let end_datetime = chrono::Local
-                    .from_local_datetime(&last_day.and_hms_opt(23, 59, 59).unwrap())
-                    .single()
-                    .unwrap();
-
-                let all_events = event_service
-                    .expand_recurring_events(start_datetime, end_datetime)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(is_ribbon_event)
-                    .collect::<Vec<_>>();
-
-                let all_events =
-                    filter_events_by_category(all_events, self.active_category_filter.as_deref());
-                if self.show_synced_events_only {
-                    let synced_event_ids =
-                        load_synced_event_ids(self.context.database(), synced_source_id);
-                    all_events
-                        .into_iter()
-                        .filter(|event| is_synced_event(event.id, &synced_event_ids))
-                        .collect::<Vec<_>>()
-                } else {
-                    all_events
-                }
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
-
+        let events = self.visible_events();
         let view_result = WorkWeekView::show(
             ui,
             &mut self.current_date,
             self.context.database(),
+            events,
             &self.settings,
             &self.active_theme,
             &mut self.show_event_dialog,
@@ -277,7 +191,6 @@ impl CalendarApp {
             countdown_requests,
             active_countdown_events,
             self.show_ribbon,
-            &all_day_events,
             focus_request,
             self.active_category_filter.as_deref(),
             self.show_synced_events_only,
@@ -294,10 +207,12 @@ impl CalendarApp {
         active_countdown_events: &HashSet<i64>,
         synced_source_id: Option<i64>,
     ) {
+        let events = self.visible_events();
         let result = MonthView::show(
             ui,
             &mut self.current_date,
             self.context.database(),
+            events,
             &self.settings,
             &self.active_theme,
             &mut self.show_event_dialog,

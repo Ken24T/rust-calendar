@@ -2,7 +2,7 @@ use crate::models::event::Event;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
 use super::parser::{parse_interval, parse_weekly_byday};
-use super::utils::{push_if_in_range, resolve_local_datetime};
+use super::utils::{first_candidate_date, push_if_in_range, resolve_local_datetime};
 
 pub(super) fn generate(
     event: &Event,
@@ -25,6 +25,9 @@ pub(super) fn generate(
 
     let mut current_week_start = event.start.date_naive()
         - Duration::days(event.start.weekday().num_days_from_monday() as i64);
+    let earliest = first_candidate_date(event, range_start, max_count);
+    let weeks = (earliest - current_week_start).num_weeks();
+    current_week_start += Duration::weeks(weeks / interval * interval);
     let week_start_time = event.start.time();
     let mut occurrence_count = 0usize;
 
