@@ -74,6 +74,10 @@ pub struct CalendarSyncState {
 }
 
 impl CalendarSyncState {
+    pub(crate) fn has_active_worker(&self) -> bool {
+        self.source_sync_result_rx.is_some() || self.oauth_result_rx.is_some()
+    }
+
     pub fn new() -> Self {
         Self {
             new_source_poll_interval: 15,

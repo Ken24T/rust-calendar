@@ -55,9 +55,7 @@ impl CalendarApp {
             }
 
             if i.modifiers.ctrl && i.key_pressed(egui::Key::B) {
-                if let Err(e) = self.state.backup_manager_state.create_backup() {
-                    log::error!("Failed to create backup: {}", e);
-                }
+                self.create_calendar_backup();
             }
 
             // Ctrl+Z to undo

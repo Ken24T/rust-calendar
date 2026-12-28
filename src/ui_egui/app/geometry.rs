@@ -1,3 +1,4 @@
+use super::windowing::WindowBackend;
 use super::CalendarApp;
 use crate::services::countdown::CountdownCardGeometry;
 use crate::utils::monitors::{self, MonitorRect};
@@ -17,6 +18,14 @@ impl CalendarApp {
                     "Ignoring persisted root geometry due to implausible size: {:?}",
                     geometry
                 );
+                return;
+            }
+
+            if self.window_backend == WindowBackend::Wayland {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                    geometry.width,
+                    geometry.height,
+                )));
                 return;
             }
 
@@ -73,25 +82,14 @@ impl CalendarApp {
     }
 
     pub(super) fn capture_root_geometry(&mut self, ctx: &egui::Context) {
-        if let Some(info) = viewport_info(ctx, egui::ViewportId::ROOT) {
-            if let Some(geometry) = geometry_from_viewport_info(&info) {
-                if !Self::is_plausible_root_geometry(&geometry) {
-                    log::debug!(
-                        "Skipping root geometry capture due to implausible size: {:?}",
-                        geometry
-                    );
-                    return;
-                }
-                let needs_update = match self.context.countdown_service().app_window_geometry() {
-                    Some(current) => geometry_changed(current, geometry),
-                    None => true,
-                };
-                if needs_update {
-                    log::debug!("Captured new root geometry: {:?}", geometry);
-                    self.context
-                        .countdown_service_mut()
-                        .update_app_window_geometry(geometry);
-                }
+        let previous = self.context.countdown_service().app_window_geometry();
+        if let Some(geometry) = self.window_backend.measure(ctx, previous) {
+            if Self::is_plausible_root_geometry(&geometry)
+                && previous.is_none_or(|current| geometry_changed(current, geometry))
+            {
+                self.context
+                    .countdown_service_mut()
+                    .update_app_window_geometry(geometry);
             }
         }
     }
@@ -103,6 +101,10 @@ impl CalendarApp {
     /// Sanitize all countdown card and container geometries to ensure they're visible
     /// on available monitors. Called on first frame when monitor info is available.
     pub(super) fn sanitize_countdown_geometries(&mut self, ctx: &egui::Context) {
+        if self.window_backend == WindowBackend::Wayland {
+            // A compositor's primary monitor cannot validate saved global coordinates.
+            return;
+        }
         let monitors = get_real_monitors(ctx);
         let monitor_tuples: Vec<(f32, f32, f32, f32)> = monitors
             .iter()

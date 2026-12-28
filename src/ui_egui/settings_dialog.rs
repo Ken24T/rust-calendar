@@ -366,8 +366,8 @@ pub fn render_settings_dialog(
                     ui.add_space(label_width);
                     ui.checkbox(&mut settings.minimize_to_tray, "Minimise to system tray on close")
                         .on_hover_text(
-                            "When enabled, closing the main window hides it to the system tray \
-                             instead of exiting. Countdown cards remain visible and responsive.",
+                            "Keep countdown cards and sync running when you close the calendar. \
+                             On Wayland, the calendar minimises to the taskbar. Use File → Exit to quit.",
                         );
                 });
 

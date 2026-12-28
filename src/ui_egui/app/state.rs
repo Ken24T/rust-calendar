@@ -41,6 +41,8 @@ impl DatePickerState {
 
 pub struct AppState {
     pub backup_manager_state: BackupManagerState,
+    pub recovery_error: Option<String>,
+    pub countdown_save_failed: bool,
     pub category_manager_state: CategoryManagerState,
     pub countdown_category_manager_state: CountdownCategoryManagerState,
     pub countdown_template_manager_state: CountdownTemplateManagerState,
@@ -68,6 +70,8 @@ impl AppState {
     ) -> Self {
         Self {
             backup_manager_state,
+            recovery_error: None,
+            countdown_save_failed: false,
             category_manager_state: CategoryManagerState::new(),
             countdown_category_manager_state: CountdownCategoryManagerState::new(),
             countdown_template_manager_state: CountdownTemplateManagerState::new(),

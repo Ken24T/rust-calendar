@@ -3,6 +3,11 @@ use anyhow::Result;
 use egui::{Color32, RichText};
 use std::path::PathBuf;
 
+pub enum BackupAction {
+    Create,
+    Restore(PathBuf),
+}
+
 pub struct BackupManagerState {
     pub show_dialog: bool,
     backups: Vec<BackupInfo>,
@@ -15,10 +20,9 @@ pub struct BackupManagerState {
 
 impl BackupManagerState {
     pub fn new(db_path: PathBuf) -> Self {
-        let backups = BackupService::list_backups(None).unwrap_or_default();
         Self {
             show_dialog: false,
-            backups,
+            backups: Vec::new(),
             error_message: None,
             success_message: None,
             confirm_restore_index: None,
@@ -29,8 +33,8 @@ impl BackupManagerState {
 
     pub fn open(&mut self) {
         self.show_dialog = true;
-        self.refresh_backups();
         self.clear_messages();
+        self.refresh_backups();
     }
 
     pub fn close(&mut self) {
@@ -41,13 +45,18 @@ impl BackupManagerState {
     }
 
     pub fn refresh_backups(&mut self) {
-        match BackupService::list_backups(None) {
+        self.confirm_delete_index = None;
+        self.confirm_restore_index = None;
+        match BackupService::directory_for(&self.db_path)
+            .and_then(|dir| BackupService::list_backups(Some(&dir)))
+        {
             Ok(backups) => {
                 self.backups = backups;
                 self.error_message = None;
             }
             Err(e) => {
-                self.error_message = Some(format!("Failed to list backups: {}", e));
+                self.backups.clear();
+                self.report_error(format!("Failed to list backups: {e:#}"));
             }
         }
     }
@@ -67,20 +76,9 @@ impl BackupManagerState {
         Ok(())
     }
 
-    pub fn restore_backup(&mut self, index: usize) -> Result<()> {
-        if index >= self.backups.len() {
-            anyhow::bail!("Invalid backup index");
-        }
-
-        let backup_info = &self.backups[index];
-        BackupService::restore_backup(&backup_info.path, &self.db_path)?;
-
-        self.success_message = Some(format!(
-            "Database restored from backup: {}",
-            backup_info.filename
-        ));
-        self.confirm_restore_index = None;
-        Ok(())
+    pub fn report_error(&mut self, message: String) {
+        self.success_message = None;
+        self.error_message = Some(message);
     }
 
     pub fn delete_backup(&mut self, index: usize) -> Result<()> {
@@ -99,12 +97,15 @@ impl BackupManagerState {
 }
 
 /// Render the backup manager dialog
-/// Returns true if the application should reload the database (after restore)
-pub fn render_backup_manager_dialog(ctx: &egui::Context, state: &mut BackupManagerState) -> bool {
-    let mut should_reload_db = false;
+/// Return the requested action for the owner of the live calendar to perform.
+pub fn render_backup_manager_dialog(
+    ctx: &egui::Context,
+    state: &mut BackupManagerState,
+) -> Option<BackupAction> {
+    let mut action = None;
 
     if !state.show_dialog {
-        return false;
+        return None;
     }
 
     let mut dialog_open = state.show_dialog;
@@ -123,15 +124,12 @@ pub fn render_backup_manager_dialog(ctx: &egui::Context, state: &mut BackupManag
                     ui.heading("Database Backups");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("🔄 Refresh").clicked() {
-                            state.refresh_backups();
                             state.clear_messages();
+                            state.refresh_backups();
                         }
                         if ui.button("➕ Create Backup").clicked() {
                             state.clear_messages();
-                            if let Err(e) = state.create_backup() {
-                                state.error_message =
-                                    Some(format!("Failed to create backup: {}", e));
-                            }
+                            action = Some(BackupAction::Create);
                         }
                     });
                 });
@@ -153,11 +151,17 @@ pub fn render_backup_manager_dialog(ctx: &egui::Context, state: &mut BackupManag
                 ui.add_space(4.0);
 
                 // Backup location info
-                if let Ok(backup_dir) = BackupService::default_backup_dir() {
+                if let Ok(backup_dir) = BackupService::directory_for(&state.db_path) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Backup Location:").strong());
                         ui.label(backup_dir.to_string_lossy().to_string());
                     });
+                    ui.add_space(8.0);
+                }
+
+                if state.confirm_restore_index.is_some() {
+                    ui.colored_label(ui.visuals().warn_fg_color,
+                        "Restore replaces this calendar and discards unsaved edits. A safety backup of the current calendar will be kept.");
                     ui.add_space(8.0);
                 }
 
@@ -189,7 +193,7 @@ pub fn render_backup_manager_dialog(ctx: &egui::Context, state: &mut BackupManag
                                     confirm_restore,
                                     confirm_delete,
                                     state,
-                                    &mut should_reload_db,
+                                    &mut action,
                                 );
                                 ui.add_space(4.0);
                             }
@@ -217,7 +221,7 @@ pub fn render_backup_manager_dialog(ctx: &egui::Context, state: &mut BackupManag
         state.close();
     }
 
-    should_reload_db
+    action
 }
 
 fn render_backup_item(
@@ -227,7 +231,7 @@ fn render_backup_item(
     confirm_restore_index: Option<usize>,
     confirm_delete_index: Option<usize>,
     state: &mut BackupManagerState,
-    should_reload_db: &mut bool,
+    action: &mut Option<BackupAction>,
 ) {
     let is_restore_confirm = confirm_restore_index == Some(index);
     let is_delete_confirm = confirm_delete_index == Some(index);
@@ -271,23 +275,9 @@ fn render_backup_item(
                             .clicked()
                         {
                             state.clear_messages();
-                            match state.restore_backup(index) {
-                                Ok(()) => {
-                                    state.success_message = Some(
-                                        "Restore successful! Application will reload..."
-                                            .to_string(),
-                                    );
-                                    *should_reload_db = true;
-                                }
-                                Err(e) => {
-                                    state.error_message = Some(format!("Restore failed: {}", e));
-                                }
-                            }
+                            state.confirm_restore_index = None;
+                            *action = Some(BackupAction::Restore(backup.path.clone()));
                         }
-                        ui.label(
-                            RichText::new("⚠ This will overwrite the current database!")
-                                .color(Color32::from_rgb(255, 165, 0)),
-                        );
                     } else if is_delete_confirm {
                         // Confirmation buttons for delete
                         if ui.button("❌ Cancel").clicked() {
@@ -306,10 +296,12 @@ fn render_backup_item(
                     } else {
                         // Normal action buttons
                         if ui.button("🗑 Delete").clicked() {
+                            state.confirm_restore_index = None;
                             state.confirm_delete_index = Some(index);
                             state.clear_messages();
                         }
                         if ui.button("↩ Restore").clicked() {
+                            state.confirm_delete_index = None;
                             state.confirm_restore_index = Some(index);
                             state.clear_messages();
                         }

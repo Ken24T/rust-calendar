@@ -77,9 +77,7 @@ impl CalendarApp {
 
             // --- Backups ---
             if ui.button("💾 Backup Database...    Ctrl+B").clicked() {
-                if let Err(e) = self.state.backup_manager_state.create_backup() {
-                    log::error!("Failed to create backup: {}", e);
-                }
+                self.create_calendar_backup();
                 ui.close_menu();
             }
             if ui.button("📂 Manage Backups...").clicked() {

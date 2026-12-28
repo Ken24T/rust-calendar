@@ -25,7 +25,9 @@ pub struct CardSettingsSnapshot {
 }
 
 /// Manages active countdown cards while the calendar app is running.
+#[derive(Clone)]
 pub struct CountdownService {
+    pub(super) revision: i64,
     pub(super) cards: Vec<CountdownCardState>,
     pub(super) next_id: u64,
     pub(super) dirty: bool,
@@ -87,6 +89,7 @@ impl CountdownService {
         }
 
         Self {
+            revision: 0,
             cards: snapshot.cards,
             next_id: snapshot.next_id.max(1),
             dirty: false,

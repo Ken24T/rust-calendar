@@ -52,7 +52,13 @@ impl CountdownService {
     /// Load countdown cards and settings from the database.
     /// This is the preferred method for loading data.
     pub fn load_from_database(conn: &Connection) -> Result<Self> {
-        let repo = CountdownRepository::new(conn);
+        let transaction = conn.unchecked_transaction()?;
+        let revision = transaction.query_row(
+            "SELECT revision FROM countdown_settings WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let repo = CountdownRepository::new(&transaction);
 
         // Load global settings
         let settings = repo.get_global_settings()?;
@@ -83,8 +89,10 @@ impl CountdownService {
 
         // Load templates
         let templates = repo.get_all_templates()?;
+        transaction.commit()?;
 
         Ok(Self {
+            revision,
             cards,
             next_id: settings.next_card_id.max(1),
             dirty: false,
@@ -105,6 +113,27 @@ impl CountdownService {
     /// Save all countdown cards and settings to the database.
     /// This method syncs the in-memory state with the database.
     pub fn save_to_database(&mut self, conn: &Connection) -> Result<()> {
+        let transaction = conn.unchecked_transaction()?;
+        let changed = transaction.execute(
+            "UPDATE countdown_settings SET revision = revision + 1 WHERE id = 1 AND revision = ?",
+            [self.revision],
+        )?;
+        anyhow::ensure!(
+            changed == 1,
+            "Countdowns changed since they were loaded. Reopen the calendar before saving."
+        );
+
+        // Inserts may remap IDs. Apply them to the UI only after all writes commit.
+        let mut pending = self.clone();
+        pending.write_snapshot(&transaction)?;
+        transaction.commit()?;
+        pending.revision += 1;
+        pending.dirty = false;
+        *self = pending;
+        Ok(())
+    }
+
+    fn write_snapshot(&mut self, conn: &Connection) -> Result<()> {
         let repo = CountdownRepository::new(conn);
 
         // Sync templates first (categories reference templates via FK)
@@ -117,9 +146,7 @@ impl CountdownService {
         // Delete removed templates (clears category references)
         for id in existing_tmpl_ids.difference(&current_tmpl_ids) {
             use super::models::CountdownCardTemplateId;
-            if let Err(e) = repo.delete_template(CountdownCardTemplateId(*id)) {
-                log::warn!("Failed to delete template {}: {}", id, e);
-            }
+            repo.delete_template(CountdownCardTemplateId(*id))?;
         }
 
         // Insert or update current templates
@@ -150,9 +177,7 @@ impl CountdownService {
         // Delete removed categories (reassigns cards to General)
         for id in existing_cat_ids.difference(&current_cat_ids) {
             use super::models::CountdownCategoryId;
-            if let Err(e) = repo.delete_category(CountdownCategoryId(*id)) {
-                log::warn!("Failed to delete category {}: {}", id, e);
-            }
+            repo.delete_category(CountdownCategoryId(*id))?;
         }
 
         // Insert or update current categories, collecting ID remaps
@@ -210,31 +235,28 @@ impl CountdownService {
             repo.delete_card(CountdownCardId(*id))?;
         }
 
-        // Insert or update current cards
-        let mut failed_inserts = Vec::new();
+        // Only discard a linked card when its event has actually been deleted.
+        // A failed insert (e.g. a full disk) must roll back the entire save.
+        let mut orphaned = Vec::new();
         for card in &self.cards {
             if existing_ids.contains(&card.id.0) {
                 repo.update_card(card)?;
-            } else {
-                // Try to insert - may fail if event was deleted (FK constraint)
-                if let Err(e) = repo.insert_card(card) {
-                    log::warn!(
-                        "Failed to insert card {:?} (event_id={:?}): {}. Card will be removed.",
-                        card.id,
-                        card.event_id,
-                        e
-                    );
-                    failed_inserts.push(card.id);
+                continue;
+            }
+            if let Some(event_id) = card.event_id {
+                if !conn
+                    .prepare("SELECT 1 FROM events WHERE id = ?")?
+                    .exists([event_id])?
+                {
+                    orphaned.push(card.id);
+                    continue;
                 }
             }
+            repo.insert_card(card)?;
         }
-
-        // Remove cards that failed to insert (likely due to deleted events)
-        for id in failed_inserts {
-            self.cards.retain(|c| c.id != id);
+        for id in orphaned {
+            self.remove_card(id);
         }
-
-        self.dirty = false;
         Ok(())
     }
 

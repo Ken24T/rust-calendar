@@ -1,9 +1,17 @@
 mod connection;
+mod instance;
 mod migrations;
 mod schema;
 mod schema_countdown;
 
 pub use connection::Database;
+
+/// Append to the full filename so calendar.db and calendar.sqlite stay distinct.
+pub(crate) fn sidecar(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    name.into()
+}
 
 #[cfg(test)]
 mod tests {

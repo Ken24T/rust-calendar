@@ -1,6 +1,6 @@
+use super::windowing::WindowBackend;
 use super::CalendarApp;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
 use tray_icon::{TrayIconBuilder, TrayIconEvent};
 
@@ -14,13 +14,24 @@ const TRAY_ACTION_EXIT: u8 = 2;
 #[cfg(target_os = "windows")]
 const TRAY_KEEPALIVE_TIMER_ID: usize = 0xCA1E;
 
-/// Result of creating a tray icon, including the shared action flag.
-pub(super) struct TrayIconResult {
-    pub tray: tray_icon::TrayIcon,
-    pub show_id: MenuId,
-    pub exit_id: MenuId,
-    pub action_flag: Arc<AtomicU8>,
+pub(super) struct CalendarTray {
+    _icon: tray_icon::TrayIcon,
+    #[cfg(target_os = "linux")]
+    host: linux::TrayHost,
 }
+
+impl CalendarTray {
+    fn host_available(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if !self.host.available() {
+            return false;
+        }
+        true
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 // ── Platform helpers ──────────────────────────────────────────────────────
 
@@ -121,7 +132,7 @@ fn show_window_onscreen(hwnd_value: isize, orig_exstyle: i32, x: i32, y: i32) {
 
 impl CalendarApp {
     /// Attempt to create a system tray icon with a context menu.
-    pub(super) fn create_tray_icon(ctx: &egui::Context) -> Option<TrayIconResult> {
+    fn create_tray_icon(&self, ctx: &egui::Context) -> Option<CalendarTray> {
         #[cfg(target_os = "linux")]
         {
             if gtk::init().is_err() {
@@ -167,19 +178,18 @@ impl CalendarApp {
             }
         };
 
-        // Shared atomic flag — event handlers write, poll_tray_events reads.
-        let action_flag = Arc::new(AtomicU8::new(TRAY_ACTION_NONE));
+        // Both event handlers are process-wide singletons. Keep the same
+        // flag across settings toggles, icon creation failures and restores.
+        let action_flag = &self.tray_action_flag;
 
         // ── Menu event handler ────────────────────────────────────────────
-        let show_id_h = show_id.clone();
-        let exit_id_h = exit_id.clone();
         let af = action_flag.clone();
         let ctx_m = ctx.clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             log::info!("[event handler] Menu event: {:?}", event.id);
-            if event.id == show_id_h {
+            if event.id == show_id {
                 af.store(TRAY_ACTION_SHOW, Ordering::SeqCst);
-            } else if event.id == exit_id_h {
+            } else if event.id == exit_id {
                 af.store(TRAY_ACTION_EXIT, Ordering::SeqCst);
             }
             ctx_m.request_repaint();
@@ -208,11 +218,10 @@ impl CalendarApp {
         {
             Ok(tray) => {
                 log::info!("System tray icon created successfully");
-                Some(TrayIconResult {
-                    tray,
-                    show_id,
-                    exit_id,
-                    action_flag,
+                Some(CalendarTray {
+                    _icon: tray,
+                    #[cfg(target_os = "linux")]
+                    host: linux::TrayHost::watch(),
                 })
             }
             Err(e) => {
@@ -223,10 +232,6 @@ impl CalendarApp {
     }
 
     /// Poll tray events via the shared action flag.
-    ///
-    /// The window is moved off-screen (not hidden), so the winit event loop
-    /// stays active and `update()` keeps being called.  Event handlers just
-    /// set the atomic flag and `request_repaint`; no `ShowWindow` hacks needed.
     pub(super) fn poll_tray_events(&mut self, ctx: &egui::Context) {
         if self.tray_icon.is_none() {
             return;
@@ -239,26 +244,59 @@ impl CalendarApp {
             }
         }
 
-        if let Some(flag) = &self.tray_action_flag {
-            let action = flag.swap(TRAY_ACTION_NONE, Ordering::SeqCst);
-            match action {
-                TRAY_ACTION_SHOW => {
-                    log::info!("Tray action: Show Calendar");
-                    self.restore_from_tray(ctx);
-                }
-                TRAY_ACTION_EXIT => {
-                    log::info!("Tray action: Exit");
-                    self.exit_requested = true;
-                    self.restore_from_tray(ctx);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                _ => {}
+        // If the panel disappears, restore a usable window. eframe stops
+        // dispatching redraws to a minimised X11 window, including tray events.
+        if self.hidden_to_tray && !self.can_hide_to_tray() {
+            self.restore_from_tray(ctx);
+            self.tray_unavailable();
+        }
+        match self
+            .tray_action_flag
+            .swap(TRAY_ACTION_NONE, Ordering::SeqCst)
+        {
+            TRAY_ACTION_SHOW => {
+                log::info!("Tray action: Show Calendar");
+                self.request_main_window(ctx);
             }
+            TRAY_ACTION_EXIT => {
+                log::info!("Tray action: Exit");
+                self.exit_requested = true;
+                self.restore_from_tray(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => {}
         }
     }
 
-    /// Intercept the main window close request.  If `minimize_to_tray` is
-    /// enabled and the user didn't explicitly request exit, hide to tray.
+    fn can_hide_to_tray(&self) -> bool {
+        self.tray_icon
+            .as_ref()
+            .is_some_and(CalendarTray::host_available)
+    }
+
+    fn tray_unavailable(&mut self) {
+        log::warn!("System tray unavailable, keeping the calendar accessible");
+        self.toast_manager
+            .warning("The system tray is unavailable. Use File → Exit to quit.");
+    }
+
+    /// A tray action and a second launch both request the existing window.
+    pub(super) fn request_main_window(&mut self, ctx: &egui::Context) {
+        if self.window_backend == WindowBackend::Wayland {
+            // winit maps attention to xdg_activation on Wayland. The compositor
+            // decides whether to raise the window or highlight the task button.
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        } else {
+            self.restore_from_tray(ctx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Intercept the main window's close button only when the user opted in.
     pub(super) fn handle_close_to_tray(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
 
@@ -270,41 +308,45 @@ impl CalendarApp {
                     log::info!("Cached main window HWND: {}", self.tray_hwnd);
                 }
 
-                if let Some(result) = Self::create_tray_icon(ctx) {
-                    self.tray_icon = Some(result.tray);
-                    self.tray_show_menu_id = Some(result.show_id);
-                    self.tray_exit_menu_id = Some(result.exit_id);
-                    self.tray_action_flag = Some(result.action_flag);
-                    log::info!("Tray icon created (first hide)");
-                } else {
-                    log::warn!("System tray unavailable; cannot minimise to tray");
-                    return;
-                }
-            } else {
-                log::info!("Reusing existing tray icon for hide");
+                self.tray_icon = self.create_tray_icon(ctx);
             }
-
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-
-            // Save pixel position for restore, then move off-screen
-            #[cfg(target_os = "windows")]
-            {
-                self.tray_saved_pixel_pos = get_window_pixel_pos(self.tray_hwnd);
-                self.tray_original_exstyle = hide_window_offscreen(self.tray_hwnd);
-                log::info!(
-                    "Window moved off-screen (saved pos: {:?}, exstyle: {})",
-                    self.tray_saved_pixel_pos,
-                    self.tray_original_exstyle
-                );
-            }
-
-            // On non-Windows, fall back to eframe's visibility
-            #[cfg(not(target_os = "windows"))]
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-
-            self.hidden_to_tray = true;
-            log::info!("Main window hidden to system tray");
+            self.minimise_or_hide(ctx);
         }
+    }
+
+    fn minimise_or_hide(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+
+        // Wayland ignores Visible(false) and cannot report minimisation.
+        // Keep drawing even if the compositor declines the request.
+        if self.window_backend == WindowBackend::Wayland {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            log::info!("Requested Wayland minimisation on close");
+            return;
+        }
+        if !self.can_hide_to_tray() {
+            self.tray_unavailable();
+            return;
+        }
+
+        // Save pixel position for restore, then move off-screen
+        #[cfg(target_os = "windows")]
+        {
+            self.tray_saved_pixel_pos = get_window_pixel_pos(self.tray_hwnd);
+            self.tray_original_exstyle = hide_window_offscreen(self.tray_hwnd);
+            log::info!(
+                "Window moved off-screen (saved pos: {:?}, exstyle: {})",
+                self.tray_saved_pixel_pos,
+                self.tray_original_exstyle
+            );
+        }
+
+        // On non-Windows, fall back to eframe's visibility
+        #[cfg(not(target_os = "windows"))]
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+
+        self.hidden_to_tray = true;
+        log::info!("Main window hidden to system tray");
     }
 
     /// Show the main window, keeping the tray icon alive for reuse.
@@ -325,39 +367,23 @@ impl CalendarApp {
             #[cfg(not(target_os = "windows"))]
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
 
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.hidden_to_tray = false;
-
-            // NOTE: tray icon is intentionally kept alive.  Destroying and
-            // re-creating it between cycles causes the replacement event
-            // handlers' ctx.request_repaint() to fail to wake winit on the
-            // second cycle.
 
             log::info!("Main window restored from system tray (tray icon kept alive)");
         }
     }
 
     /// Handle a settings change for `minimize_to_tray`.
-    #[allow(unused_variables)]
     pub(super) fn sync_tray_to_settings(&mut self, ctx: &egui::Context) {
         if !self.settings.minimize_to_tray && self.tray_icon.is_some() {
+            self.restore_from_tray(ctx);
             self.tray_icon = None;
-            self.tray_show_menu_id = None;
-            self.tray_exit_menu_id = None;
-            self.tray_action_flag = None;
-            MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
-            TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
-            if self.hidden_to_tray {
-                self.hidden_to_tray = false;
-                #[cfg(target_os = "windows")]
-                {
-                    let (x, y) = self.tray_saved_pixel_pos.unwrap_or((100, 100));
-                    show_window_onscreen(self.tray_hwnd, self.tray_original_exstyle, x, y);
-                }
-                #[cfg(not(target_os = "windows"))]
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            }
+            self.tray_action_flag
+                .store(TRAY_ACTION_NONE, Ordering::SeqCst);
             log::info!("System tray icon removed (setting disabled)");
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

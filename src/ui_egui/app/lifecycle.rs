@@ -3,9 +3,9 @@ use super::context::AppContext;
 use super::countdown::CountdownUiState;
 use super::state::{AppState, ViewType};
 use super::toast::ToastManager;
+use super::windowing::WindowBackend;
 use super::CalendarApp;
 use crate::models::settings::Settings;
-use crate::services::backup::BackupService;
 use crate::services::countdown::CountdownService;
 use crate::services::database::Database;
 use crate::services::notification::NotificationService;
@@ -17,17 +17,37 @@ use crate::ui_egui::views::CountdownRequest;
 use chrono::{Duration, Local};
 #[cfg(not(debug_assertions))]
 use directories::ProjectDirs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 impl CalendarApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Initialize database and leak it for 'static lifetime required by eframe
-        let database = initialize_database();
+    /// Claim the calendar before eframe creates any windows.
+    pub fn prepare() -> anyhow::Result<Option<eframe::AppCreator>> {
+        let Some(db) = Database::open_calendar(&calendar_path())? else {
+            return Ok(None);
+        };
+        let legacy = Self::resolve_countdown_storage_path();
+        if legacy.exists() {
+            CountdownService::migrate_json_to_database(&legacy, db.connection())?;
+        }
+        Ok(Some(Box::new(move |cc| {
+            // The app and its services share this connection for the process lifetime.
+            let database = Box::leak(Box::new(db));
+            Ok(Box::new(Self::load_ui(
+                &cc.egui_ctx,
+                database,
+                WindowBackend::detect(cc),
+            )?))
+        })))
+    }
 
-        // Create temporary settings service to load persisted settings
-        let settings_service = SettingsService::new(database);
-        let settings = load_settings_or_default(&settings_service);
+    pub(super) fn load_ui(
+        ctx: &egui::Context,
+        database: &'static Database,
+        window_backend: WindowBackend,
+    ) -> anyhow::Result<Self> {
+        let settings = SettingsService::new(database).get()?;
+        let mut countdown_service = CountdownService::load_from_database(database.connection())?;
         log::info!(
             "Loaded settings: default_card_width={}, default_card_height={}",
             settings.default_card_width,
@@ -36,13 +56,12 @@ impl CalendarApp {
 
         let current_view = Self::parse_view_type(&settings.current_view);
         let countdown_storage_path = Self::resolve_countdown_storage_path();
-        cc.egui_ctx.set_embed_viewports(false);
+        ctx.set_embed_viewports(false);
 
-        let mut countdown_service = load_countdown_service(&countdown_storage_path, database);
         Self::hydrate_countdown_titles_from_events(&mut countdown_service, database);
 
         let pending_root_geometry = countdown_service.app_window_geometry();
-        let countdown_ui = CountdownUiState::new(&countdown_service);
+        let countdown_ui = CountdownUiState::new(&countdown_service, window_backend);
         let notification_service = NotificationService::new();
 
         let context = AppContext::new(
@@ -52,9 +71,10 @@ impl CalendarApp {
             notification_service,
         );
 
-        let backup_manager_state = BackupManagerState::new(resolve_backup_db_path());
+        let backup_manager_state = BackupManagerState::new(PathBuf::from(database.path()));
         let show_ribbon = settings.show_ribbon;
-        let sync_startup_delay = Duration::minutes(settings.sync_startup_delay_minutes.max(0));
+        let sync_startup_delay = Duration::try_minutes(settings.sync_startup_delay_minutes.max(0))
+            .ok_or_else(|| anyhow::anyhow!("Invalid calendar sync delay"))?;
 
         let mut app = Self {
             context,
@@ -91,11 +111,10 @@ impl CalendarApp {
                 ),
             )),
             tray_icon: None,
-            tray_show_menu_id: None,
-            tray_exit_menu_id: None,
+            window_backend,
             hidden_to_tray: false,
             exit_requested: false,
-            tray_action_flag: None,
+            tray_action_flag: Default::default(),
             tray_hwnd: 0,
             #[cfg(target_os = "windows")]
             tray_saved_pixel_pos: None,
@@ -103,14 +122,14 @@ impl CalendarApp {
             tray_original_exstyle: 0,
         };
 
-        app.apply_theme_from_db(&cc.egui_ctx);
-        Self::configure_fonts(&cc.egui_ctx);
+        app.apply_theme_from_db(ctx);
+        Self::configure_fonts(ctx);
         app.focus_on_current_time_if_visible();
 
         // Tray icon is created lazily when the window is first hidden
         // to the tray, so nothing to do here at startup.
 
-        app
+        Ok(app)
     }
 
     /// Configure fonts to ensure UI glyphs (arrows, triangles) render correctly.
@@ -183,76 +202,61 @@ impl CalendarApp {
         }
     }
 
-    pub(super) fn handle_update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub(super) fn handle_update(&mut self, ctx: &egui::Context) {
+        // Never resume workers or persist a stale UI after a failed rollback.
+        if let Some(error) = &self.state.recovery_error {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.heading("Calendar recovery needs attention");
+                ui.label(error);
+                ui.label("Saving and sync have stopped to protect the calendar.");
+                if ui.button("Exit").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            return;
+        }
+        if self.context.database().activation_requested() {
+            self.request_main_window(ctx);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+
         // System tray: poll events and intercept close-to-tray
         self.poll_tray_events(ctx);
         self.handle_close_to_tray(ctx);
 
-        // When hidden to tray, the window is off-screen but nominally
-        // visible to winit.  Schedule periodic repaints so the event loop
-        // stays alive and poll_tray_events can process actions.
-        if self.hidden_to_tray {
+        // Linux tray callbacks are delivered by GTK during frame updates.
+        if self.tray_icon.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
-
-            // Continue rendering countdown cards as independent desktop widgets
-            let render_result = if self.settings.show_countdown_cards {
-                self.countdown_ui.render_cards(
-                    ctx,
-                    self.context.countdown_service_mut(),
-                    self.settings.default_card_width,
-                    self.settings.default_card_height,
-                )
-            } else {
-                super::countdown::CountdownRenderResult::default()
-            };
-
-            // Handle requests that need the main window restored
-            for request in render_result.event_dialog_requests {
-                self.restore_from_tray(ctx);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                self.open_event_dialog_for_card(request);
-            }
-            for request in render_result.go_to_date_requests {
-                self.restore_from_tray(ctx);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                self.current_date = request.date;
-            }
-            for request in render_result.delete_card_requests {
-                self.restore_from_tray(ctx);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                self.confirm_dialog
-                    .request(super::confirm::ConfirmAction::DeleteCountdownCard {
-                        card_id: request.card_id,
-                        card_title: request.card_title,
-                    });
-            }
-
-            if self.settings.show_countdown_cards {
-                self.countdown_ui
-                    .render_settings_dialogs(ctx, self.context.countdown_service_mut());
-
-                for request in self.countdown_ui.drain_delete_requests() {
-                    self.restore_from_tray(ctx);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    self.confirm_dialog.request(
-                        super::confirm::ConfirmAction::DeleteCountdownCard {
-                            card_id: request.card_id,
-                            card_title: request.card_title,
-                        },
-                    );
-                }
-            }
-
-            self.refresh_countdowns(ctx);
-            self.check_and_show_countdown_notifications(ctx);
-            self.persist_countdowns_if_needed();
-
-            // Handle confirmation dialogs (may be open from card delete)
-            self.handle_confirm_dialog(ctx);
-
-            return; // Skip main window UI rendering while hidden
         }
 
+        // Keep one path for cards, sync and notifications whether the root
+        // window is visible, minimised by Wayland or hidden on another desktop.
+        if !self.hidden_to_tray {
+            self.render_calendar_window(ctx);
+        }
+        self.render_countdown_windows(ctx);
+        self.flush_pending_event_bodies();
+        if !self.hidden_to_tray {
+            self.handle_dialogs(ctx);
+            if self.state.recovery_error.is_some() {
+                return;
+            }
+            self.render_date_picker_popup(ctx);
+        }
+
+        self.refresh_countdowns(ctx);
+        if !self.exit_requested {
+            self.run_calendar_sync_scheduler(ctx);
+        }
+        self.check_and_show_countdown_notifications(ctx);
+        self.persist_countdowns_if_needed();
+        self.handle_confirm_dialog(ctx);
+        if !self.hidden_to_tray {
+            self.toast_manager.render(ctx, self.active_theme.is_dark);
+        }
+    }
+
+    fn render_calendar_window(&mut self, ctx: &egui::Context) {
         self.handle_file_drops(ctx);
 
         // Handle keyboard shortcuts
@@ -286,45 +290,34 @@ impl CalendarApp {
         if !countdown_requests.is_empty() {
             self.consume_countdown_requests(countdown_requests);
         }
+    }
 
-        let render_result = if self.settings.show_countdown_cards {
-            self.countdown_ui.render_cards(
-                ctx,
-                self.context.countdown_service_mut(),
-                self.settings.default_card_width,
-                self.settings.default_card_height,
-            )
-        } else {
-            super::countdown::CountdownRenderResult::default()
-        };
+    fn render_countdown_windows(&mut self, ctx: &egui::Context) {
+        if !self.settings.show_countdown_cards {
+            return;
+        }
+        let render_result = self.countdown_ui.render_cards(
+            ctx,
+            self.context.countdown_service_mut(),
+            self.settings.default_card_width,
+            self.settings.default_card_height,
+        );
 
         // Handle requests to open event dialog from countdown cards
         for request in render_result.event_dialog_requests {
-            if self.hidden_to_tray {
-                self.restore_from_tray(ctx);
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.request_main_window(ctx);
             self.open_event_dialog_for_card(request);
         }
 
         // Handle requests to navigate to a date
         for request in render_result.go_to_date_requests {
-            if self.hidden_to_tray {
-                self.restore_from_tray(ctx);
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.request_main_window(ctx);
             self.current_date = request.date;
         }
 
         // Handle delete confirmation requests for countdown cards
         for request in render_result.delete_card_requests {
-            // If the main window is hidden, restore it so the confirmation
-            // dialog is visible (it renders in the main viewport).
-            if self.hidden_to_tray {
-                self.restore_from_tray(ctx);
-            }
-            // Ensure the main window is in front of countdown card viewports
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.request_main_window(ctx);
             self.confirm_dialog
                 .request(super::confirm::ConfirmAction::DeleteCountdownCard {
                     card_id: request.card_id,
@@ -332,117 +325,27 @@ impl CalendarApp {
                 });
         }
 
-        if self.settings.show_countdown_cards {
-            self.countdown_ui
-                .render_settings_dialogs(ctx, self.context.countdown_service_mut());
+        self.countdown_ui
+            .render_settings_dialogs(ctx, self.context.countdown_service_mut());
 
-            // Handle delete requests from settings dialogs
-            for request in self.countdown_ui.drain_delete_requests() {
-                if self.hidden_to_tray {
-                    self.restore_from_tray(ctx);
-                }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                self.confirm_dialog
-                    .request(super::confirm::ConfirmAction::DeleteCountdownCard {
-                        card_id: request.card_id,
-                        card_title: request.card_title,
-                    });
-            }
+        for request in self.countdown_ui.drain_delete_requests() {
+            self.request_main_window(ctx);
+            self.confirm_dialog
+                .request(super::confirm::ConfirmAction::DeleteCountdownCard {
+                    card_id: request.card_id,
+                    card_title: request.card_title,
+                });
         }
-
-        self.flush_pending_event_bodies();
-        self.handle_dialogs(ctx);
-
-        // Render the date picker popup (if open)
-        self.render_date_picker_popup(ctx);
-
-        // Refresh countdown timers and check for notifications
-        self.refresh_countdowns(ctx);
-        self.run_calendar_sync_scheduler(ctx);
-        self.check_and_show_countdown_notifications(ctx);
-
-        self.persist_countdowns_if_needed();
-
-        // Handle confirmation dialogs
-        self.handle_confirm_dialog(ctx);
-
-        // Render toast notifications (last, so they appear on top)
-        let is_dark = self.active_theme.is_dark;
-        self.toast_manager.render(ctx, is_dark);
     }
 
     pub(super) fn handle_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.persist_countdowns_if_needed();
-    }
-}
-
-fn initialize_database() -> &'static Database {
-    #[cfg(debug_assertions)]
-    let db_path = "calendar.db".to_string();
-
-    #[cfg(not(debug_assertions))]
-    let db_path = {
-        if let Some(proj_dirs) = ProjectDirs::from("com", "KenBoyle", "RustCalendar") {
-            let data_dir = proj_dirs.data_dir();
-            std::fs::create_dir_all(data_dir).expect("Failed to create data directory");
-            data_dir.join("calendar.db").to_string_lossy().to_string()
-        } else {
-            "calendar_prod.db".to_string()
-        }
-    };
-
-    let db = Database::new(&db_path).expect("Failed to create database connection");
-    db.initialize_schema()
-        .expect("Failed to initialize database schema");
-
-    if let Err(e) = BackupService::auto_backup_on_startup(std::path::Path::new(&db_path), Some(5)) {
-        log::warn!("Failed to create automatic backup on startup: {}", e);
-    } else {
-        log::info!("Automatic backup created successfully");
-    }
-
-    Box::leak(Box::new(db))
-}
-
-fn load_settings_or_default(settings_service: &SettingsService) -> Settings {
-    match settings_service.get() {
-        Ok(settings) => settings,
-        Err(e) => {
-            log::warn!("Failed to load settings: {}, using defaults", e);
-            Settings::default()
+        if self.state.recovery_error.is_none() {
+            self.persist_countdowns_if_needed();
         }
     }
 }
 
-fn load_countdown_service(path: &Path, database: &Database) -> CountdownService {
-    // First, try to migrate from JSON to database if JSON file exists
-    if path.exists() {
-        match CountdownService::migrate_json_to_database(path, database.connection()) {
-            Ok(true) => {
-                log::info!("Successfully migrated countdown cards from JSON to database");
-            }
-            Ok(false) => {
-                // No migration needed (JSON file didn't exist)
-            }
-            Err(e) => {
-                log::error!("Failed to migrate countdown cards from JSON: {e:?}");
-                // Migration failed, but we should still try to load from database
-                // The database may have cards from previous runs
-            }
-        }
-    }
-
-    // Load from database (primary source of truth)
-    match CountdownService::load_from_database(database.connection()) {
-        Ok(service) => service,
-        Err(err) => {
-            log::warn!("Failed to load countdown cards from database: {err:?}");
-            CountdownService::new()
-        }
-    }
-}
-
-fn resolve_backup_db_path() -> PathBuf {
+fn calendar_path() -> PathBuf {
     #[cfg(debug_assertions)]
     {
         PathBuf::from("calendar.db")

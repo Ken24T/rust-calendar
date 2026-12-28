@@ -199,19 +199,30 @@ Save frequently-used event configurations as templates:
 
 ### Backup
 
-- **Automatic backup**: a backup is created automatically each time the
-  application starts. The five most recent automatic backups are kept; older ones
-  are removed automatically.
-- **Create backup**: `Ctrl+B` or **File → Backup Database…** — creates a
-  timestamped copy of your database. Manual backups are not subject to automatic
-  cleanup.
-- **Manage backups**: **File → Manage Backups…** — view, restore, or delete
-  backups
-- **Restore**: restoring a backup automatically creates a safety copy of your
-  current database before overwriting. A restart is required after restoring.
-- **Location**: backups are stored in your system's app data directory
-  (`%AppData%\rust-calendar\backups\` on Windows, `~/.local/share/rust-calendar/backups/`
-  on Linux)
+Use **File → Manage Backups…** to see the backup folder, restore a snapshot
+or delete a copy you no longer need. Each snapshot contains the whole local
+calendar, including events, settings and countdowns.
+
+- **Automatic backups** run before database updates when an existing calendar
+  opens. The five newest automatic backups are kept. If a startup backup fails,
+  the app stops before making schema changes.
+- **Manual backups** are available with `Ctrl+B` or **File → Backup Database…**.
+  Rust Calendar checks each snapshot before adding it to the list. Manual
+  backups, older unclassified copies and safety backups stay until you delete them.
+- **Restore** replaces the local calendar. Save any open edits and wait for
+  sync or sign-in to finish. Choose **Restore**, then **Confirm Restore**.
+  Rust Calendar checks a temporary copy and saves your current calendar as
+  `calendar_before_restore_…`. It reloads the restored calendar in the same
+  window, clearing open edits and undo history. To undo a restore, select
+  the safety copy in Manage Backups.
+- **Backup folders** default to `~/.local/share/rust-calendar/backups/` on
+  Linux and `%AppData%\rust-calendar\backups\` on Windows. Development calendars
+  keep separate backups in `calendar.db.backups` beside their database.
+
+Opening the same calendar again asks the existing window to return. Close
+older versions before upgrading. They do not check the new calendar lock.
+A `.lock` file beside the database is normal even after exit. The operating
+system releases the lock when the process ends.
 
 ## Themes
 
@@ -224,17 +235,20 @@ Rust Calendar includes light and dark themes.
 
 ## System Tray
 
-- **Enable**: go to **Edit → Settings → View** and tick "Minimise to system
-  tray on close"
-- **Behaviour**: when enabled, closing the main window hides it to the system
-  tray instead of exiting. Countdown cards remain visible and responsive.
-- **Restore**: click the tray icon or right-click and select "Show Calendar"
-- **Exit**: right-click the tray icon and select "Exit", or use **File → Exit**
-  (always exits regardless of the tray setting)
-- **Linux note**: requires a desktop environment with system tray support (KDE,
-  XFCE, MATE, Cinnamon, LXQt). On GNOME, install the
-  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
-  If no tray host is detected, the setting is automatically disabled.
+In **Edit → Settings → View**, tick **Minimise to system tray on close** to
+keep countdown cards and scheduled sync running when you click **×**. With
+the option off, closing the main window exits Rust Calendar.
+
+- On **Wayland**, **×** requests normal minimisation. Use the taskbar or
+  window switcher to return. **Show Calendar** in the tray asks the desktop
+  to bring the calendar forward. Some desktops highlight its taskbar button
+  instead. The desktop places windows, so previously saved positions are
+  kept for use on desktops that support them.
+- On **X11**, **XWayland** and **Windows**, **×** hides the main window.
+  Use the tray menu’s **Show Calendar** to restore it. On Linux, if the tray
+  is unavailable or disappears, the calendar stays accessible and displays
+  a warning.
+- To quit completely, choose **File → Exit** or **Exit** in the tray menu.
 
 ## Settings
 

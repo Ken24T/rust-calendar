@@ -64,10 +64,16 @@ with local-first data storage and no cloud dependencies.
 
 ### System Tray
 
-- Optional "Minimise to system tray on close" setting
+- Optional [minimise on close](docs/USER_GUIDE.md#system-tray) keeps countdowns and sync running. Wayland uses the taskbar.
 - Tray context menu (Show Calendar, Exit) and left-click restore
 - Countdown cards remain visible while the main window is hidden
 - Cross-platform support (Windows and Linux)
+
+### Calendar safety
+
+- One app instance per calendar. Opening it again asks the existing window to return.
+- Verified backups include committed edits. Restore keeps a safety copy and
+  reloads the open calendar. See [Backup](docs/USER_GUIDE.md#backup).
 
 ### Reminders and Notifications
 
@@ -89,7 +95,7 @@ with local-first data storage and no cloud dependencies.
 
 ### Prerequisites
 
-1. Install Rust (1.75+) from [rustup.rs](https://rustup.rs/)
+1. Install Rust (1.89+) from [rustup.rs](https://rustup.rs/)
 2. Platform-specific dependencies:
 
    **Linux** (Debian/Ubuntu/Mint):

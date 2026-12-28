@@ -1,0 +1,208 @@
+//! Capabilities of the display that owns the native application windows.
+use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+
+use crate::services::countdown::CountdownCardGeometry;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum WindowBackend {
+    Wayland,
+    X11,
+    #[default]
+    Other,
+}
+
+impl WindowBackend {
+    /// XWayland has an X11 handle even inside a Wayland session.
+    pub(super) fn detect(display: &impl HasDisplayHandle) -> Self {
+        match display.display_handle() {
+            Ok(handle) => Self::from_raw(handle.as_raw()),
+            // If detection fails, keep rendering and leave placement to Linux.
+            Err(_) if cfg!(target_os = "linux") => Self::Wayland,
+            Err(_) => Self::Other,
+        }
+    }
+
+    fn from_raw(display: RawDisplayHandle) -> Self {
+        match display {
+            RawDisplayHandle::Wayland(_) => Self::Wayland,
+            RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_) => Self::X11,
+            _ => Self::Other,
+        }
+    }
+
+    pub(super) fn position(
+        self,
+        builder: egui::ViewportBuilder,
+        geometry: CountdownCardGeometry,
+    ) -> egui::ViewportBuilder {
+        if self == Self::Wayland {
+            builder
+        } else {
+            builder.with_position(egui::pos2(geometry.x, geometry.y))
+        }
+    }
+
+    /// Wayland supplies a client size, but no global origin. Retain the last
+    /// coordinates from a desktop where window placement was supported.
+    pub(super) fn measure(
+        self,
+        ctx: &egui::Context,
+        previous: Option<CountdownCardGeometry>,
+    ) -> Option<CountdownCardGeometry> {
+        let current = ctx.input(|input| {
+            let info = input.viewport();
+            if info.minimized == Some(true) || info.maximized == Some(true) {
+                return None;
+            }
+            if self == Self::Wayland {
+                let size = input.screen_rect.size();
+                return Self::with_size(previous.unwrap_or_default(), size);
+            }
+            super::geometry::geometry_from_viewport_info(info)
+        })?;
+
+        if self == Self::Wayland {
+            return Self::after_initial_layout(ctx, previous, current);
+        }
+        Some(current)
+    }
+
+    fn after_initial_layout(
+        ctx: &egui::Context,
+        previous: Option<CountdownCardGeometry>,
+        current: CountdownCardGeometry,
+    ) -> Option<CountdownCardGeometry> {
+        // The first Wayland configure can include the client-side title bar
+        // in the requested inner size. Let the frame settle, then reapply
+        // the saved size once. Never send repeated resize commands.
+        const INITIAL_LAYOUT_FRAME: u64 = 3;
+        let frame = ctx.frame_nr();
+        let key = ctx.viewport_id().0.with("initial_window_size");
+        if frame == 0 {
+            ctx.data_mut(|data| data.remove::<egui::Vec2>(key));
+        }
+        if frame < INITIAL_LAYOUT_FRAME {
+            ctx.request_repaint();
+            return None;
+        }
+        let Some(saved) = previous.filter(|g| g.is_plausible()) else {
+            return Some(current);
+        };
+        if !super::geometry::geometry_changed(saved, current) {
+            return Some(current);
+        }
+
+        let size = egui::vec2(current.width, current.height);
+        if frame == INITIAL_LAYOUT_FRAME {
+            ctx.data_mut(|data| data.insert_temp(key, size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                saved.width,
+                saved.height,
+            )));
+            return None;
+        }
+        // Muffin may send the same initial size again on a focus change.
+        // Keep the saved layout until we see an actual new size.
+        if ctx.data(|data| data.get_temp::<egui::Vec2>(key)) == Some(size) {
+            return None;
+        }
+        ctx.data_mut(|data| data.remove::<egui::Vec2>(key));
+        Some(current)
+    }
+
+    fn with_size(
+        previous: CountdownCardGeometry,
+        size: egui::Vec2,
+    ) -> Option<CountdownCardGeometry> {
+        (size.is_finite() && size.x > 1.0 && size.y > 1.0).then_some(CountdownCardGeometry {
+            width: size.x,
+            height: size.y,
+            ..previous
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, vec2, Context, RawInput, Rect, ViewportBuilder, ViewportCommand, ViewportId};
+    use raw_window_handle::{WaylandDisplayHandle, XcbDisplayHandle, XlibDisplayHandle};
+
+    #[test]
+    fn placement_depends_on_the_actual_display() {
+        let saved = CountdownCardGeometry {
+            x: -1200.0,
+            y: 70.0,
+            width: 210.0,
+            height: 170.0,
+        };
+        for display in [
+            RawDisplayHandle::Xlib(XlibDisplayHandle::new(None, 0)),
+            RawDisplayHandle::Xcb(XcbDisplayHandle::new(None, 0)),
+        ] {
+            let backend = WindowBackend::from_raw(display);
+            assert_eq!(backend, WindowBackend::X11);
+            assert_eq!(
+                backend.position(ViewportBuilder::default(), saved).position,
+                Some(pos2(saved.x, saved.y))
+            );
+        }
+        let handle = WaylandDisplayHandle::new(std::ptr::NonNull::dangling());
+        let backend = WindowBackend::from_raw(RawDisplayHandle::Wayland(handle));
+        assert_eq!(backend, WindowBackend::Wayland);
+        assert!(backend
+            .position(ViewportBuilder::default(), saved)
+            .position
+            .is_none());
+    }
+
+    #[test]
+    fn wayland_corrects_initial_decoration_size_once_then_accepts_user_resize() {
+        let saved = CountdownCardGeometry {
+            x: -1200.0,
+            y: 70.0,
+            width: 210.0,
+            height: 170.0,
+        };
+        let ctx = Context::default();
+        let mut requests = Vec::new();
+        let mut measurement = None;
+        for frame in 0..9 {
+            let size = match frame {
+                4 => vec2(210.0, 170.0),
+                7.. => vec2(220.0, 190.0),
+                _ => vec2(210.0, 135.0),
+            };
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                measurement = WindowBackend::Wayland.measure(ctx, Some(saved));
+            });
+            if matches!(frame, 3 | 5 | 6) {
+                assert_eq!(measurement, None);
+            }
+            requests.extend(
+                output.viewport_output[&ViewportId::ROOT]
+                    .commands
+                    .iter()
+                    .filter_map(|command| match command {
+                        ViewportCommand::InnerSize(size) => Some(*size),
+                        ViewportCommand::OuterPosition(_) => panic!("unexpected global placement"),
+                        _ => None,
+                    }),
+            );
+        }
+        assert_eq!(requests, [vec2(210.0, 170.0)]);
+        assert_eq!(
+            measurement,
+            Some(CountdownCardGeometry {
+                width: 220.0,
+                height: 190.0,
+                ..saved
+            })
+        );
+        assert!(WindowBackend::with_size(saved, vec2(f32::NAN, 140.0)).is_none());
+    }
+}

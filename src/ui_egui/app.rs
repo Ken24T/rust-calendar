@@ -1,3 +1,4 @@
+mod backup;
 mod confirm;
 #[path = "app/context.rs"]
 mod context;
@@ -20,6 +21,7 @@ mod sync_scheduler;
 mod toast;
 mod tray;
 mod views;
+mod windowing;
 
 use self::confirm::ConfirmDialogState;
 use self::context::AppContext;
@@ -90,16 +92,15 @@ pub struct CalendarApp {
     /// Background scheduler for periodic calendar source sync
     calendar_sync_scheduler: Arc<Mutex<CalendarSyncScheduler>>,
     /// System tray icon (None when tray is disabled or unavailable)
-    tray_icon: Option<tray_icon::TrayIcon>,
-    /// Menu item IDs for tray context menu
-    tray_show_menu_id: Option<tray_icon::menu::MenuId>,
-    tray_exit_menu_id: Option<tray_icon::menu::MenuId>,
-    /// True when the main window is hidden to the tray
+    tray_icon: Option<tray::CalendarTray>,
+    /// Chosen from the window's actual display, including XWayland.
+    window_backend: windowing::WindowBackend,
+    /// True only when the native window has been hidden.
     hidden_to_tray: bool,
     /// Set to true when user explicitly requests exit (File > Exit or tray > Exit)
     exit_requested: bool,
     /// Shared action flag written by tray event handlers, read by poll_tray_events
-    tray_action_flag: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
+    tray_action_flag: Arc<std::sync::atomic::AtomicU8>,
     /// Cached native window handle for Win32 API calls
     tray_hwnd: isize,
     /// Saved pixel position before hiding (for pixel-perfect restore)
@@ -111,8 +112,8 @@ pub struct CalendarApp {
 }
 
 impl eframe::App for CalendarApp {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.handle_update(ctx, frame);
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_update(ctx);
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {

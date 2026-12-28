@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Wayland, closing to the tray requests normal minimisation and keeps
+  the calendar drawable. Countdown windows no longer wait for unsupported
+  position changes or block the main window when covered.
+- Scheduled sync continues while the calendar is hidden. If the Linux tray
+  disappears on X11, the calendar returns to the desktop.
+- Backups include committed SQLite journal changes. Automatic snapshots run
+  before schema updates and rotate separately from manual and safety copies.
+- Restore validates a working copy, keeps the previous calendar and reloads
+  the open window. A failed reload rolls back to the safety copy.
+- Launching the same calendar twice requests the existing window. Countdown
+  saves reject stale revisions and roll back partial writes.
+- Upgraded bundled SQLite to 3.55.0. Building now requires Rust 1.89 or later.
 - Day view now shows all-day events in the optional ribbon above the time grid.
 - Empty days no longer shift all-day events into earlier columns in Week or Work Week.
 - All-day events dim consistently after their final local day. Recurring multi-day

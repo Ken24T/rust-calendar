@@ -1,12 +1,10 @@
-use super::render::{
-    viewport_builder_for_settings, viewport_title_matches, COUNTDOWN_SETTINGS_HEIGHT,
-};
+use super::render::{viewport_builder_for_settings, COUNTDOWN_SETTINGS_HEIGHT};
 use super::settings::{render_countdown_settings_ui, CountdownSettingsCommand};
 use super::state::{CountdownUiState, DeleteCardRequest};
 use crate::services::countdown::{CountdownCardGeometry, CountdownCardState, CountdownService};
 use egui::Context;
 
-use super::super::geometry::{geometry_from_viewport_info, viewport_info};
+use super::super::geometry::viewport_info;
 
 impl CountdownUiState {
     pub(in crate::ui_egui) fn render_settings_dialogs(
@@ -35,7 +33,7 @@ impl CountdownUiState {
                 };
                 let viewport_id = egui::ViewportId::from_hash_of(("countdown_settings", card.id.0));
                 let apply_layout = self.settings_needs_layout.remove(&id);
-                let settings_title = format!("Settings: {}", card.effective_title());
+                let backend = self.window_backend;
                 let builder = viewport_builder_for_settings(
                     if apply_layout {
                         Some(geometry_copy)
@@ -43,13 +41,23 @@ impl CountdownUiState {
                         None
                     },
                     card,
+                    backend,
                 );
 
                 let card_clone = card.clone();
                 let defaults_clone = defaults_snapshot.clone();
-                let result =
+                let (result, measured) =
                     ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                        render_countdown_settings_ui(child_ctx, class, &card_clone, &defaults_clone)
+                        let measured = backend.measure(child_ctx, Some(geometry_copy));
+                        (
+                            render_countdown_settings_ui(
+                                child_ctx,
+                                class,
+                                &card_clone,
+                                &defaults_clone,
+                            ),
+                            measured,
+                        )
                     });
 
                 let viewport_info = viewport_info(ctx, viewport_id);
@@ -79,14 +87,8 @@ impl CountdownUiState {
                     should_apply = true;
                 }
 
-                if let Some(info) = viewport_info.as_ref() {
-                    if viewport_title_matches(info, &settings_title) {
-                        if let Some(geometry) = geometry_from_viewport_info(info) {
-                            if let Some(entry) = self.settings_geometry.get_mut(&id) {
-                                *entry = geometry;
-                            }
-                        }
-                    }
+                if let Some(geometry) = measured {
+                    self.settings_geometry.insert(id, geometry);
                 }
 
                 if should_cancel && !should_apply {

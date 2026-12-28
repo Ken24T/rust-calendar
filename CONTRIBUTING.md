@@ -15,7 +15,7 @@ This project adheres to a code of conduct that all contributors are expected to 
 
 ### Prerequisites
 
-- Rust 1.75 or later ([install from rustup.rs](https://rustup.rs/))
+- Rust 1.89 or later ([install from rustup.rs](https://rustup.rs/))
 - Git for version control
 - A code editor (VS Code with rust-analyzer recommended)
 - **Linux**: system dependencies:

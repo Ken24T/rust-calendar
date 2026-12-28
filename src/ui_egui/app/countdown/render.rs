@@ -1,4 +1,5 @@
 use super::super::geometry::{geometry_changed, geometry_from_viewport_info};
+use super::super::windowing::WindowBackend;
 use super::container::format_card_tooltip;
 use crate::services::countdown::{
     CountdownCardGeometry, CountdownCardState, CountdownCardVisuals, CountdownCategoryId,
@@ -46,6 +47,7 @@ pub(super) enum CountdownCardUiAction {
 pub(super) fn viewport_builder_for_card(
     card: &CountdownCardState,
     waiting_on_geometry: bool,
+    backend: WindowBackend,
 ) -> egui::ViewportBuilder {
     let mut builder = egui::ViewportBuilder::default()
         .with_title(card.event_title.clone())
@@ -53,14 +55,17 @@ pub(super) fn viewport_builder_for_card(
         .with_transparent(false)
         .with_decorations(true)
         .with_min_inner_size(egui::vec2(CARD_MIN_WIDTH, CARD_MIN_HEIGHT))
-        .with_position(egui::pos2(card.geometry.x, card.geometry.y))
+        .with_minimize_button(false)
+        .with_maximize_button(false)
         .with_inner_size(egui::vec2(
             card.geometry.width.max(CARD_MIN_WIDTH),
             card.geometry.height.max(CARD_MIN_HEIGHT),
-        ))
-        // Disable egui's automatic viewport state persistence
-        .with_window_level(egui::WindowLevel::Normal);
+        ));
 
+    if backend == WindowBackend::Wayland {
+        return builder;
+    }
+    builder = backend.position(builder, card.geometry);
     if waiting_on_geometry {
         builder = builder.with_visible(false);
     }
@@ -75,6 +80,7 @@ pub(super) fn viewport_builder_for_card(
 pub(super) fn viewport_builder_for_settings(
     geometry: Option<CountdownCardGeometry>,
     card: &CountdownCardState,
+    backend: WindowBackend,
 ) -> egui::ViewportBuilder {
     let mut builder = egui::ViewportBuilder::default()
         .with_title(format!("Settings: {}", card.effective_title()))
@@ -82,8 +88,8 @@ pub(super) fn viewport_builder_for_settings(
         .with_min_inner_size(egui::vec2(COUNTDOWN_SETTINGS_MIN_WIDTH, 400.0));
 
     if let Some(geometry) = geometry {
-        builder = builder
-            .with_position(egui::pos2(geometry.x, geometry.y))
+        builder = backend
+            .position(builder, geometry)
             .with_inner_size(egui::vec2(
                 geometry.width.max(COUNTDOWN_SETTINGS_MIN_WIDTH),
                 geometry.height.clamp(400.0, COUNTDOWN_SETTINGS_HEIGHT),
@@ -105,34 +111,12 @@ pub(super) fn render_countdown_card_ui(
     viewport_id: ViewportId,
     card: &CountdownCardState,
     now: DateTime<Local>,
-    waiting_on_geometry: bool,
     target_geometry: Option<CountdownCardGeometry>,
     notification_config: &CountdownNotificationConfig,
     categories: &[(CountdownCategoryId, String)],
     effective_visual_defaults: &CountdownCardVisuals,
 ) -> CountdownCardUiAction {
     ctx.request_repaint_after(StdDuration::from_secs(1));
-
-    // Enforce size while geometry is still being set up (target_geometry present)
-    // Once geometry settles (target_geometry becomes None), allow user to resize freely
-    if target_geometry.is_some() {
-        ctx.send_viewport_cmd_to(
-            viewport_id,
-            egui::ViewportCommand::InnerSize(egui::vec2(
-                card.geometry.width.max(CARD_MIN_WIDTH),
-                card.geometry.height.max(CARD_MIN_HEIGHT),
-            )),
-        );
-    }
-
-    ctx.send_viewport_cmd_to(
-        viewport_id,
-        egui::ViewportCommand::EnableButtons {
-            close: true,
-            minimized: false,
-            maximize: false,
-        },
-    );
 
     // Calculate warning state for visual feedback
     let warning_state = if notification_config.enabled && notification_config.use_visual_warnings {
@@ -210,20 +194,9 @@ pub(super) fn render_countdown_card_ui(
             }
         });
 
-        if geometry_settled {
-            log::debug!("card {:?} geometry settled at {:?}", card.id, target);
-            ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(true));
-        } else if waiting_on_geometry {
-            log::debug!(
-                "card {:?} geometry still settling; keeping viewport hidden",
-                card.id
-            );
-            ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(false));
-        } else {
-            ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(true));
+        if !geometry_settled {
+            ctx.request_repaint_after(StdDuration::from_millis(16));
         }
-    } else if !waiting_on_geometry {
-        ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(true));
     }
 
     struct RenderResult {
@@ -409,13 +382,6 @@ pub(super) fn render_countdown_card_ui(
     }
 }
 
-pub(super) fn viewport_title_matches(info: &egui::ViewportInfo, expected: &str) -> bool {
-    match info.title.as_deref() {
-        Some(title) => title == expected,
-        None => true,
-    }
-}
-
 pub(super) fn rgba_to_color32(color: RgbaColor) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
 }
@@ -446,7 +412,7 @@ fn apply_warning_colors(
                 egui::Color32::from_rgba_unmultiplied(255, 100, 100, 255 - pulse_alpha / 2);
             let days_fg = egui::Color32::from_rgb(139, 0, 0); // Dark red
             let stroke_color = egui::Color32::from_rgb(200, 0, 0);
-            ctx.request_repaint(); // Continuous animation
+            ctx.request_repaint_after(StdDuration::from_millis(33));
             (body_bg, days_fg, stroke_color, 4.0)
         }
         CountdownWarningState::Imminent => {
@@ -463,7 +429,7 @@ fn apply_warning_colors(
             let body_bg = egui::Color32::from_rgba_unmultiplied(0, 255, 100, 255 - pulse_alpha / 3);
             let days_fg = egui::Color32::from_rgb(0, 100, 0);
             let stroke_color = egui::Color32::from_rgb(0, 200, 0);
-            ctx.request_repaint(); // Continuous animation
+            ctx.request_repaint_after(StdDuration::from_millis(33));
             (body_bg, days_fg, stroke_color, 5.0)
         }
         CountdownWarningState::Approaching => {

@@ -46,14 +46,10 @@ impl CalendarApp {
         self.render_countdown_category_manager_dialog(ctx);
         self.render_countdown_template_manager_dialog(ctx);
 
-        let should_reload_db =
-            render_backup_manager_dialog(ctx, &mut self.state.backup_manager_state);
-        if should_reload_db {
-            use super::confirm::ConfirmAction;
-
-            log::info!("Database restored. Prompting user to restart application.");
-            self.confirm_dialog
-                .request(ConfirmAction::RestartApplication);
+        if let Some(action) =
+            render_backup_manager_dialog(ctx, &mut self.state.backup_manager_state)
+        {
+            self.handle_backup_action(ctx, action);
         }
     }
 

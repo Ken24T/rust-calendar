@@ -130,12 +130,12 @@ The presentation layer. Everything here is egui-specific.
 main.rs
   │  #![windows_subsystem = "windows"]   ← hides console on Windows release
   │  env_logger::init()
-  │  eframe::run_native("Rust Calendar", options,
-  │      |cc| Ok(Box::new(CalendarApp::new(cc))))
-  │
+  │  CalendarApp::prepare()              [ui_egui/app/lifecycle.rs]
+  │  ├─ Database::open_calendar(path)    ← lock or request existing window
+  │  ├─ Back up existing data, then initialise the schema in a transaction
+  │  └─ Return an app creator to eframe::run_native
   ▼
-CalendarApp::new(cc)                     [ui_egui/app/lifecycle.rs]
-  ├─ Database::new(path)                 ← opens/creates SQLite, runs schema
+CalendarApp::load_ui(ctx, database)      [ui_egui/app/lifecycle.rs]
   ├─ Load Settings, CalendarTheme
   ├─ Create AppContext (&'static Database + services)
   ├─ Initialise state: AppState, EventDialogState, CountdownUiState
@@ -180,11 +180,22 @@ forward as needed.
 
 ### Access Pattern
 
-All database access flows through `services::database::Database`. The database
-connection is created once at startup, leaked as `&'static`, and shared across
-services via `AppContext`. Services borrow the connection for individual
-operations — no connection pooling or threading is needed for this single-user
-desktop application.
+The desktop claims an OS lock beside the canonical database path before
+opening SQLite. A second launch requests activation by touching that lock file
+and exits. The file remains in place across runs. Only the OS lock determines
+ownership. The main connection lives in `AppContext` for the process lifetime.
+Sync workers open their own connections with `Database::new` under that owner.
+
+SQLite runs in WAL mode. Countdown saves check the revision loaded with the
+cards and commit the new revision, settings, categories, templates and cards
+together. A stale save or failed write leaves the previous data intact.
+
+The backup service uses SQLite's backup API in both directions. It publishes
+checked, standalone snapshots with unique names. Before restore the UI checks
+for active sync and sign-in workers and saves pending countdown changes. A
+private copy is migrated and checked before the live database is replaced.
+A separate safety snapshot supports rollback if verification or reloading
+the UI fails. The same window and calendar lock survive the restore.
 
 ## Cross-Platform Support
 

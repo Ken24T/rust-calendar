@@ -8,7 +8,7 @@ mod state;
 mod state_settings;
 mod sync;
 
-pub(super) use state::{CountdownRenderResult, CountdownUiState, OpenEventDialogRequest};
+pub(super) use state::{CountdownUiState, OpenEventDialogRequest};
 
 use super::CalendarApp;
 use crate::services::countdown::{
@@ -74,17 +74,26 @@ impl CalendarApp {
     }
 
     pub(super) fn persist_countdowns_if_needed(&mut self) {
-        if !self.context.countdown_service().is_dirty() {
-            return;
+        match self.flush_countdowns() {
+            Err(err) if !self.state.countdown_save_failed => {
+                log::error!("Failed to persist countdown cards to database: {err:?}");
+                self.toast_manager
+                    .error(format!("Countdown changes could not be saved. {err:#}"));
+                self.state.countdown_save_failed = true;
+            }
+            Ok(()) => self.state.countdown_save_failed = false,
+            Err(_) => {}
         }
+    }
 
-        // Get connection first, then save to database
-        let conn = self.context.database().connection();
-        if let Err(err) = self.context.countdown_service_mut().save_to_database(conn) {
-            log::error!("Failed to persist countdown cards to database: {err:?}");
-        } else {
-            self.context.countdown_service_mut().mark_clean();
+    pub(super) fn flush_countdowns(&mut self) -> anyhow::Result<()> {
+        if self.context.countdown_service().is_dirty() {
+            let conn = self.context.database().connection();
+            self.context
+                .countdown_service_mut()
+                .save_to_database(conn)?;
         }
+        Ok(())
     }
 
     pub(super) fn consume_countdown_requests(&mut self, requests: Vec<CountdownRequest>) {

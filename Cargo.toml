@@ -2,6 +2,7 @@
 name = "rust-calendar"
 version = "2.4.42"
 edition = "2021"
+rust-version = "1.89"
 authors = ["Ken24T"]
 description = "A modern cross-platform desktop calendar application with theming and event management"
 license = "MIT OR Apache-2.0"
@@ -21,11 +22,13 @@ path = "src/main.rs"
 # GUI Framework - Using egui for flexible immediate-mode UI
 eframe = { version = "0.28", default-features = true }
 egui = "0.28"
+raw-window-handle = "0.6"
 egui_extras = { version = "0.28", features = ["datepicker", "image"] }
 png = "0.17"
 
 # Database
-rusqlite = { version = "0.31", features = ["bundled", "chrono"] }
+rusqlite = { version = "0.44", features = ["bundled", "chrono", "backup"] }
+tempfile = "3.26"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -80,7 +83,6 @@ printpdf = "0.7"
 [dev-dependencies]
 # Testing frameworks
 mockall = "0.12"                 # Mocking framework
-tempfile = "3.10"                # Temporary files for tests
 proptest = "1.4"                 # Property-based testing
 test-case = "3.3"                # Parameterized tests
 

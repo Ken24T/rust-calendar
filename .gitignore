@@ -21,6 +21,8 @@ build.log
 *.db
 *.db-shm
 *.db-wal
+*.db.lock
+*.db.backups/
 *.sqlite
 *.sqlite3
 

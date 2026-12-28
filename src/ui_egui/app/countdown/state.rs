@@ -1,8 +1,5 @@
 use super::container::{render_container_window, ContainerAction, ContainerLayout, DragState};
-use super::render::{
-    render_countdown_card_ui, viewport_builder_for_card, viewport_title_matches,
-    CountdownCardUiAction,
-};
+use super::render::{render_countdown_card_ui, viewport_builder_for_card, CountdownCardUiAction};
 use crate::services::countdown::{
     CardSettingsSnapshot, ContainerSortMode, CountdownCardGeometry, CountdownCardId,
     CountdownCardState, CountdownCardVisuals, CountdownCategoryId, CountdownDisplayMode,
@@ -12,7 +9,8 @@ use chrono::Local;
 use egui::{self, Context};
 use std::collections::{HashMap, HashSet};
 
-use super::super::geometry::{geometry_changed, geometry_from_viewport_info, viewport_info};
+use super::super::geometry::{geometry_changed, viewport_info};
+use super::super::windowing::WindowBackend;
 use super::state_settings::default_settings_geometry_for;
 
 /// A request to open the event dialog for a countdown card
@@ -37,6 +35,7 @@ pub(super) struct CountdownRenderSnapshot {
 
 #[derive(Default)]
 pub(in super::super) struct CountdownUiState {
+    pub(super) window_backend: WindowBackend,
     pending_geometry: HashMap<CountdownCardId, PendingGeometryState>,
     pub(super) open_settings: HashSet<CountdownCardId>,
     pub(super) settings_geometry: HashMap<CountdownCardId, CountdownCardGeometry>,
@@ -76,12 +75,13 @@ pub struct CountdownRenderResult {
 }
 
 impl CountdownUiState {
-    pub(in super::super) fn new(service: &CountdownService) -> Self {
-        let mut state = Self::default();
+    pub(in super::super) fn new(service: &CountdownService, window_backend: WindowBackend) -> Self {
+        let mut state = Self {
+            window_backend,
+            ..Self::default()
+        };
         for card in service.cards() {
-            state
-                .pending_geometry
-                .insert(card.id, PendingGeometryState::new(card.geometry));
+            state.mark_card_pending(card.id, card.geometry);
         }
         state
     }
@@ -154,37 +154,31 @@ impl CountdownUiState {
         card_id: CountdownCardId,
         geometry: CountdownCardGeometry,
     ) {
-        self.pending_geometry
-            .insert(card_id, PendingGeometryState::new(geometry));
-    }
-
-    fn pending_geometry_target(&self, card_id: CountdownCardId) -> Option<CountdownCardGeometry> {
-        self.pending_geometry
-            .get(&card_id)
-            .map(|state| state.target)
-    }
-
-    fn should_hide_card_geometry(&mut self, card_id: CountdownCardId) -> bool {
-        if let Some(state) = self.pending_geometry.get_mut(&card_id) {
-            if state.force_visible {
-                return false;
-            }
-
-            state.attempts += 1;
-            if state.attempts >= MAX_PENDING_GEOMETRY_FRAMES {
-                state.force_visible = true;
-                log::warn!(
-                    "Countdown card {:?} geometry did not settle after {} frames; showing window but continuing to enforce configured size",
-                    card_id,
-                    MAX_PENDING_GEOMETRY_FRAMES
-                );
-                return false;
-            }
-
-            true
-        } else {
-            false
+        // Waiting for absolute coordinates on Wayland would never finish.
+        if self.window_backend != WindowBackend::Wayland {
+            self.pending_geometry
+                .insert(card_id, PendingGeometryState::new(geometry));
         }
+    }
+
+    fn pending_geometry_target(
+        &mut self,
+        ctx: &Context,
+        viewport_id: egui::ViewportId,
+        card_id: CountdownCardId,
+    ) -> Option<CountdownCardGeometry> {
+        let state = self.pending_geometry.get_mut(&card_id)?;
+        state.attempts += 1;
+        if state.attempts < MAX_PENDING_GEOMETRY_FRAMES {
+            return Some(state.target);
+        }
+
+        // Some window managers constrain the requested size or position.
+        // Stop sending commands so the user can move and resize the card.
+        log::warn!("Accepting desktop placement for countdown card {card_id:?}");
+        self.clear_geometry_wait_state(&card_id);
+        ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Visible(true));
+        None
     }
 
     pub(in super::super) fn render_cards(
@@ -242,6 +236,7 @@ impl CountdownUiState {
         // Render the container
         let actions = render_container_window(
             ctx,
+            self.window_backend,
             &cards,
             &card_order,
             &mut self.container_layout,
@@ -450,6 +445,7 @@ impl CountdownUiState {
 
             let actions = render_container_window(
                 ctx,
+                self.window_backend,
                 &cat_cards,
                 &cat_card_order,
                 layout,
@@ -626,8 +622,8 @@ impl CountdownUiState {
 
         for card in cards {
             let viewport_id = egui::ViewportId::from_hash_of(("countdown_card", card.id.0));
-            let waiting_on_geometry = self.should_hide_card_geometry(card.id);
-            let target_geometry = self.pending_geometry_target(card.id);
+            let target_geometry = self.pending_geometry_target(ctx, viewport_id, card.id);
+            let waiting_on_geometry = target_geometry.is_some();
             let snapshot = CountdownRenderSnapshot {
                 waiting_on_geometry,
                 geometry: card.geometry,
@@ -648,7 +644,8 @@ impl CountdownUiState {
                 self.render_log_state.insert(card.id, snapshot);
             }
 
-            let builder = viewport_builder_for_card(&card, waiting_on_geometry);
+            let backend = self.window_backend;
+            let builder = viewport_builder_for_card(&card, waiting_on_geometry, backend);
             let card_clone = card.clone();
             let notification_config = service.notification_config().clone();
             let categories_clone = categories.clone();
@@ -656,20 +653,21 @@ impl CountdownUiState {
                 .get(&card.category_id)
                 .cloned()
                 .unwrap_or_else(|| service.visual_defaults().clone());
-            let action =
+            let (action, measured) =
                 ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                    render_countdown_card_ui(
+                    let measured = backend.measure(child_ctx, Some(card_clone.geometry));
+                    let action = render_countdown_card_ui(
                         child_ctx,
                         class,
                         viewport_id,
                         &card_clone,
                         now,
-                        waiting_on_geometry,
                         target_geometry,
                         &notification_config,
                         &categories_clone,
                         &card_effective_defaults,
-                    )
+                    );
+                    (action, measured)
                 });
 
             let viewport_info = viewport_info(ctx, viewport_id);
@@ -733,28 +731,14 @@ impl CountdownUiState {
                 continue;
             }
 
-            // Skip geometry updates for several frames after reset to prevent feedback loops
-            if !skip_geometry_updates {
-                if let Some(info) = viewport_info.as_ref() {
-                    if !waiting_on_geometry && viewport_title_matches(info, &card.event_title) {
-                        if let Some(current_geometry) = geometry_from_viewport_info(info) {
-                            log::debug!(
-                                "card {:?} sampled viewport geometry {:?}",
-                                card.id,
-                                current_geometry
-                            );
-                            if self.record_geometry_sample(card.id, current_geometry)
-                                && geometry_changed(card.geometry, current_geometry)
-                                && service.queue_geometry_update(card.id, current_geometry)
-                            {
-                                log::debug!(
-                                    "queue geometry update for card {:?}: {:?} -> {:?}",
-                                    card.id,
-                                    card.geometry,
-                                    current_geometry
-                                );
-                            }
-                        }
+            // Measure the child itself. On Wayland the parent's viewport map
+            // has no global rect, even while the user is resizing the card.
+            if !skip_geometry_updates && !waiting_on_geometry {
+                if let Some(current) = measured {
+                    if self.record_geometry_sample(card.id, current)
+                        && geometry_changed(card.geometry, current)
+                    {
+                        service.queue_geometry_update(card.id, current);
                     }
                 }
             }
@@ -833,8 +817,7 @@ impl CountdownUiState {
         self.category_drag_states.clear();
 
         for card in service.cards() {
-            self.pending_geometry
-                .insert(card.id, PendingGeometryState::new(card.geometry));
+            self.mark_card_pending(card.id, card.geometry);
         }
     }
 
@@ -933,7 +916,6 @@ impl GeometrySampleState {
 struct PendingGeometryState {
     target: CountdownCardGeometry,
     attempts: u32,
-    force_visible: bool,
 }
 
 impl PendingGeometryState {
@@ -941,7 +923,45 @@ impl PendingGeometryState {
         Self {
             target,
             attempts: 0,
-            force_visible: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_is_skipped_on_wayland_and_bounded_on_x11() {
+        let mut service = CountdownService::new();
+        let id = service.create_card(
+            None,
+            "Meeting",
+            Local::now(),
+            None,
+            None,
+            None,
+            None,
+            200.0,
+            120.0,
+        );
+        let geometry = service.cards()[0].geometry;
+        let mut wayland = CountdownUiState::new(&service, WindowBackend::Wayland);
+        assert!(wayland.pending_geometry.is_empty());
+        wayland.prepare_viewports_for_show(&service);
+        wayland.mark_card_pending(id, geometry);
+        assert!(wayland.pending_geometry.is_empty());
+
+        let mut x11 = CountdownUiState::new(&service, WindowBackend::X11);
+        let ctx = Context::default();
+        let viewport = egui::ViewportId::from_hash_of(("countdown_card", id.0));
+        for _ in 1..MAX_PENDING_GEOMETRY_FRAMES {
+            assert_eq!(
+                x11.pending_geometry_target(&ctx, viewport, id),
+                Some(geometry)
+            );
+        }
+        assert_eq!(x11.pending_geometry_target(&ctx, viewport, id), None);
+        assert!(x11.pending_geometry.is_empty());
     }
 }

@@ -1,5 +1,6 @@
 //! Container mode for countdown cards - displays all cards in a single resizable window.
 
+use super::super::windowing::WindowBackend;
 pub use super::card_rendering::format_card_tooltip;
 use super::card_rendering::{render_card_content, CardUiAction};
 use super::container_layout::{
@@ -128,6 +129,7 @@ fn drop_zone_hit_test(
 #[allow(clippy::too_many_arguments)]
 pub fn render_container_window(
     ctx: &egui::Context,
+    backend: WindowBackend,
     cards: &[CountdownCardState],
     card_order: &[CountdownCardId],
     layout: &mut ContainerLayout,
@@ -254,21 +256,15 @@ pub fn render_container_window(
 
     // Only set position/size in the builder on first render or when resizing.
     // Collapse/expand resize is handled via ViewportCommand below.
-    let builder = if needs_resize {
-        egui::ViewportBuilder::default()
-            .with_title(window_title)
-            .with_resizable(true)
-            .with_visible(true)
-            .with_min_inner_size(egui::vec2(container_min_width, container_min_height))
-            .with_position(egui::pos2(initial_geometry.x, initial_geometry.y))
-            .with_inner_size(egui::vec2(initial_geometry.width, initial_geometry.height))
-    } else {
-        egui::ViewportBuilder::default()
-            .with_title(window_title)
-            .with_resizable(true)
-            .with_visible(true)
-            .with_min_inner_size(egui::vec2(container_min_width, container_min_height))
-    };
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title(window_title)
+        .with_resizable(true)
+        .with_min_inner_size(egui::vec2(container_min_width, container_min_height));
+    if needs_resize {
+        builder = backend
+            .position(builder, initial_geometry)
+            .with_inner_size(egui::vec2(initial_geometry.width, initial_geometry.height));
+    }
 
     // Compute the collapsed / expanded size for viewport commands
     let collapse_size = {
@@ -329,8 +325,8 @@ pub fn render_container_window(
 
     // Render the container viewport
     ctx.show_viewport_immediate(viewport_id, builder, |child_ctx, _class| {
-        // On first render, explicitly set position and ensure window is visible
-        if !layout.initialized {
+        // Let Wayland assign the window location.
+        if !layout.initialized && backend != WindowBackend::Wayland {
             // Force the window position using viewport commands (more reliable than builder)
             child_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
                 egui::pos2(initial_geometry.x, initial_geometry.y)
@@ -357,19 +353,7 @@ pub fn render_container_window(
         }
 
         // Track geometry changes and check for visibility issues
-        let current_geometry = child_ctx.input(|i| {
-            let info = i.viewport();
-            if let (Some(pos), Some(size)) = (info.outer_rect, info.inner_rect) {
-                Some(CountdownCardGeometry {
-                    x: pos.min.x,
-                    y: pos.min.y,
-                    width: size.width(),
-                    height: size.height(),
-                })
-            } else {
-                None
-            }
-        });
+        let current_geometry = backend.measure(child_ctx, Some(initial_geometry));
 
         // Check if window has focus (indicates it's actually visible and usable)
         let has_focus = child_ctx.input(|i| i.viewport().focused.unwrap_or(false));
@@ -390,7 +374,7 @@ pub fn render_container_window(
 
             // Visibility check: if the window position doesn't match what we requested
             // after several frames, the window might be stuck off-screen on a secondary monitor
-            if !layout.position_verified {
+            if backend != WindowBackend::Wayland && !layout.position_verified {
                 layout.visibility_check_frames += 1;
 
                 if layout.visibility_check_frames >= VISIBILITY_CHECK_FRAMES {

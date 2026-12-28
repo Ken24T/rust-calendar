@@ -243,6 +243,14 @@ pub(super) fn create_countdown_tables(conn: &Connection) -> Result<()> {
 }
 
 pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
+    // Guard whole-snapshot saves against an older in-memory countdown service.
+    migrations::ensure_column(
+        conn,
+        "countdown_settings",
+        "revision",
+        "ALTER TABLE countdown_settings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+    )?;
+
     // Add container mode columns to countdown_settings
     migrations::ensure_column(
         conn,
@@ -301,9 +309,15 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE countdown_cards ADD COLUMN event_end TEXT",
     )?;
 
-    // Reset use_default_* flags to 0 for existing cards (one-time migration)
-    // This ensures checkboxes start unchecked by default
-    migrate_use_default_flags(conn)?;
+    // This reset predates categories. Modern backups can contain deliberate
+    // selections, so a checked box is not evidence of a legacy database.
+    if !migrations::column_exists(conn, "countdown_cards", "category_id")? {
+        conn.execute(
+            "UPDATE countdown_cards SET use_default_title_bg = 0, use_default_title_fg = 0,
+             use_default_body_bg = 0, use_default_days_fg = 0",
+            [],
+        )?;
+    }
 
     // Add category_id column to countdown_cards (defaults to 1 = "General")
     // Note: SQLite forbids REFERENCES in ALTER TABLE ADD COLUMN with a non-NULL default,
@@ -331,6 +345,7 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE countdown_categories ADD COLUMN sort_mode TEXT NOT NULL DEFAULT 'Date'",
     )?;
 
+    let needs_templates = !migrations::column_exists(conn, "countdown_categories", "template_id")?;
     // Add template_id column to countdown_categories
     migrations::ensure_column(
         conn,
@@ -348,48 +363,8 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
     )?;
 
     // Migrate existing category visual defaults into templates (one-time)
-    migrate_category_visuals_to_templates(conn)?;
-
-    Ok(())
-}
-
-/// One-time migration to set use_default_* flags to 0 for all existing cards
-fn migrate_use_default_flags(conn: &Connection) -> Result<()> {
-    // Check if we've already run this migration by looking for a marker
-    let marker_exists: bool = conn
-        .query_row(
-            "SELECT COUNT(*) > 0 FROM countdown_settings WHERE id = 1",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(false);
-
-    if !marker_exists {
-        return Ok(()); // No settings row yet, nothing to migrate
-    }
-
-    // Check if migration was already done by checking if any card has use_default_* = 1
-    // If all cards have 0, we've already migrated (or there are no cards)
-    let needs_migration: bool = conn
-        .query_row(
-            "SELECT COUNT(*) > 0 FROM countdown_cards WHERE 
-             use_default_title_bg = 1 OR use_default_title_fg = 1 OR 
-             use_default_body_bg = 1 OR use_default_days_fg = 1",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(false);
-
-    if needs_migration {
-        log::info!("Migrating countdown cards: setting use_default_* flags to 0");
-        conn.execute(
-            "UPDATE countdown_cards SET 
-             use_default_title_bg = 0, 
-             use_default_title_fg = 0, 
-             use_default_body_bg = 0, 
-             use_default_days_fg = 0",
-            [],
-        )?;
+    if needs_templates {
+        migrate_category_visuals_to_templates(conn)?;
     }
 
     Ok(())

@@ -8,11 +8,12 @@ use super::schema;
 pub struct Database {
     conn: Connection,
     path: String,
+    pub(super) instance: Option<super::instance::CalendarInstance>,
 }
 
 impl Database {
-    /// Opens (or creates) a SQLite database at the provided path and
-    /// enables foreign keys immediately.
+    /// Open a worker, staging or test connection. Desktop launches must
+    /// use `open_calendar` first to obtain the per-calendar ownership lock.
     pub fn new(path: &str) -> Result<Self> {
         let conn =
             Connection::open(path).context(format!("Failed to open database at {}", path))?;
@@ -25,12 +26,19 @@ impl Database {
             .context("Failed to configure SQLite busy timeout")?;
 
         if path != ":memory:" {
-            let _ = conn.execute("PRAGMA journal_mode = WAL", []);
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+                .context("Failed to configure SQLite journalling")?;
+            anyhow::ensure!(
+                mode.eq_ignore_ascii_case("wal"),
+                "SQLite could not enable WAL"
+            );
         }
 
         Ok(Self {
             conn,
             path: path.to_string(),
+            instance: None,
         })
     }
 
@@ -46,6 +54,10 @@ impl Database {
 
     /// Creates tables, runs migrations, and seeds default data.
     pub fn initialize_schema(&self) -> Result<()> {
-        schema::initialize_schema(self.connection())
+        let transaction = self.conn.unchecked_transaction()?;
+        schema::initialize_schema(&transaction)?;
+        transaction
+            .commit()
+            .context("Failed to commit calendar schema updates")
     }
 }
