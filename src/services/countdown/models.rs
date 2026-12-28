@@ -300,7 +300,7 @@ const fn default_use_default_days_fg() -> bool {
 }
 
 /// Core persisted information for each countdown card.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountdownCardState {
     pub id: CountdownCardId,
     pub event_id: Option<i64>,
@@ -447,7 +447,7 @@ pub const DEFAULT_TEMPLATE_ID: i64 = 1;
 /// dimensions.  Categories reference templates by ID; cards inherit
 /// visuals through their category's template (falling back to the global
 /// defaults when no template is set).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountdownCardTemplate {
     pub id: CountdownCardTemplateId,
     pub name: String,
@@ -490,7 +490,7 @@ pub enum LayoutOrientation {
 }
 
 /// A user-defined category for grouping countdown cards into containers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountdownCategory {
     pub id: CountdownCategoryId,
     pub name: String,

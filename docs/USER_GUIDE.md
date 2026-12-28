@@ -388,6 +388,14 @@ The installed app stores your calendar locally.
 - **Credentials** — Google tokens, the client secret and private feed
   addresses in your desktop keyring
 
+Countdown cards, layouts, categories and templates live in the calendar
+database. If you still have a legacy `countdowns.json` file, only the
+installed calendar can import it. Rust Calendar keeps existing countdowns
+and settings. A successful import preserves the original as
+`countdowns.json.migrated` when possible. A failed import leaves the file
+available for retry. A backup with an unreadable card date cannot replace
+your calendar.
+
 Backups include events and account details. New backups omit the Google
 tokens, client secret and private subscription addresses. Keep older backups
 private as they may contain these credentials. After restoring or moving a

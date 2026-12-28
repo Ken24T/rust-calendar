@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+mod google;
+#[cfg(test)]
+mod google_tests;
 mod ics;
 mod outbound;
 #[cfg(test)]
@@ -92,7 +95,7 @@ impl<'a> CalendarSyncEngine<'a> {
             .get_by_id(source_id)?
             .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
 
-        let started_at = chrono::Local::now();
+        let started_at = Local::now();
         let timer = Instant::now();
 
         let result = if source.sync_capability
@@ -108,7 +111,7 @@ impl<'a> CalendarSyncEngine<'a> {
 
         match result {
             Ok(mut success) => {
-                let finished_at = chrono::Local::now();
+                let finished_at = Local::now();
                 success.started_at = Some(started_at.to_rfc3339());
                 success.finished_at = Some(finished_at.to_rfc3339());
                 success.duration_ms = timer.elapsed().as_millis();
@@ -141,7 +144,7 @@ impl<'a> CalendarSyncEngine<'a> {
                 Ok(success)
             }
             Err(err) => {
-                let finished_at = chrono::Local::now();
+                let finished_at = Local::now();
                 let redacted_error =
                     sanitizer::sanitize_error_message(&err.to_string(), &source.ics_url);
                 let sync_status = Self::sync_status_for_error(&err);
@@ -306,211 +309,6 @@ impl<'a> CalendarSyncEngine<'a> {
         };
 
         self.preview_source_from_google_payload(source_id, payload)
-    }
-
-    fn reconcile_google_payload(
-        &self,
-        source_id: i64,
-        payload: &GoogleEventsSyncPayload,
-        apply: bool,
-    ) -> Result<SyncRunResult> {
-        let map_service = EventSyncMapService::new(self.conn);
-        let event_service = EventService::new(self.conn);
-        let outbound_service = OutboundSyncService::new(self.conn);
-        let conflict_service = SyncConflictService::new(self.conn);
-        let mut result = SyncRunResult {
-            source_id,
-            ..SyncRunResult::default()
-        };
-
-        for remote in &payload.items {
-            let external_uid = remote.external_uid.clone();
-            let active_outbound =
-                outbound_service.active_operation_for_identity(source_id, &external_uid)?;
-            let existing_map = map_service.get_by_source_and_uid(source_id, &external_uid)?;
-
-            if remote.is_cancelled() {
-                if let Some(mapping) = existing_map {
-                    if let Some(operation) = active_outbound.as_ref() {
-                        if Self::remote_matches_local_intent(operation, None, remote) {
-                            if apply {
-                                if let Some(operation_id) = operation.id {
-                                    outbound_service.mark_operation_completed(operation_id)?;
-                                }
-                                conflict_service.resolve_open_for_identity(
-                                    source_id,
-                                    &external_uid,
-                                    SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
-                                )?;
-                            }
-                        } else {
-                            result.conflicts += 1;
-                            if apply {
-                                self.record_remote_wins_conflict(
-                                    &conflict_service,
-                                    &outbound_service,
-                                    &external_uid,
-                                    Some(mapping.local_event_id),
-                                    operation,
-                                    "delete",
-                                )?;
-                            }
-                        }
-                    }
-
-                    if apply {
-                        map_service.delete_by_source_and_uid(source_id, &external_uid)?;
-                        map_service.delete_remote_metadata(source_id, &external_uid)?;
-                        if event_service.get(mapping.local_event_id)?.is_some() {
-                            event_service.delete(mapping.local_event_id)?;
-                        }
-                    }
-                    result.deleted += 1;
-                } else if let Some(operation) = active_outbound.as_ref() {
-                    if Self::remote_matches_local_intent(operation, None, remote) {
-                        if apply {
-                            if let Some(operation_id) = operation.id {
-                                outbound_service.mark_operation_completed(operation_id)?;
-                            }
-                            conflict_service.resolve_open_for_identity(
-                                source_id,
-                                &external_uid,
-                                SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
-                            )?;
-                            map_service.delete_remote_metadata(source_id, &external_uid)?;
-                        }
-                        result.deleted += 1;
-                    }
-                }
-                continue;
-            }
-
-            let incoming_event = remote.event.clone().ok_or_else(|| {
-                anyhow!("Google event payload missing local event representation")
-            })?;
-
-            match existing_map {
-                Some(mapping) => {
-                    if let Some(existing_event) = event_service.get(mapping.local_event_id)? {
-                        if let Some(operation) = active_outbound.as_ref() {
-                            if Self::remote_matches_local_intent(
-                                operation,
-                                Some(&existing_event),
-                                remote,
-                            ) {
-                                if apply {
-                                    if let Some(operation_id) = operation.id {
-                                        outbound_service.mark_operation_completed(operation_id)?;
-                                    }
-                                    conflict_service.resolve_open_for_identity(
-                                        source_id,
-                                        &external_uid,
-                                        SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
-                                    )?;
-                                }
-                            } else {
-                                result.conflicts += 1;
-                                if apply {
-                                    self.record_remote_wins_conflict(
-                                        &conflict_service,
-                                        &outbound_service,
-                                        &external_uid,
-                                        existing_event.id.or(Some(mapping.local_event_id)),
-                                        operation,
-                                        "update",
-                                    )?;
-                                }
-                            }
-                        }
-
-                        if Self::is_effectively_unchanged(&existing_event, &incoming_event) {
-                            if apply {
-                                self.update_remote_tracking(
-                                    &map_service,
-                                    source_id,
-                                    &external_uid,
-                                    existing_event.id.unwrap_or(mapping.local_event_id),
-                                    remote,
-                                )?;
-                            }
-                            result.unchanged += 1;
-                        } else {
-                            if apply {
-                                let mut updated_event = incoming_event.clone();
-                                updated_event.id = existing_event.id;
-                                updated_event.created_at = existing_event.created_at;
-                                event_service.update(&updated_event)?;
-                                self.update_remote_tracking(
-                                    &map_service,
-                                    source_id,
-                                    &external_uid,
-                                    updated_event.id.unwrap_or(mapping.local_event_id),
-                                    remote,
-                                )?;
-                            }
-                            result.updated += 1;
-                        }
-                    } else {
-                        if let Some(operation) = active_outbound.as_ref() {
-                            result.conflicts += 1;
-                            if apply {
-                                self.record_remote_wins_conflict(
-                                    &conflict_service,
-                                    &outbound_service,
-                                    &external_uid,
-                                    Some(mapping.local_event_id),
-                                    operation,
-                                    "update",
-                                )?;
-                            }
-                        }
-
-                        if apply {
-                            let created_event = event_service.create(incoming_event.clone())?;
-                            self.update_remote_tracking(
-                                &map_service,
-                                source_id,
-                                &external_uid,
-                                created_event
-                                    .id
-                                    .ok_or_else(|| anyhow!("Created event missing ID"))?,
-                                remote,
-                            )?;
-                        }
-                        result.created += 1;
-                    }
-                }
-                None => {
-                    if apply {
-                        let created_event = event_service.create(incoming_event.clone())?;
-                        let local_event_id = created_event
-                            .id
-                            .ok_or_else(|| anyhow!("Created event missing ID for mapping"))?;
-                        map_service.create(EventSyncMap {
-                            id: None,
-                            source_id,
-                            external_uid: external_uid.clone(),
-                            local_event_id,
-                            external_last_modified: remote.updated_at.clone(),
-                            external_etag_hash: remote.etag.clone(),
-                            last_seen_at: Some(Local::now().to_rfc3339()),
-                            first_missing_at: None,
-                            purge_after_at: None,
-                        })?;
-                        self.update_remote_tracking(
-                            &map_service,
-                            source_id,
-                            &external_uid,
-                            local_event_id,
-                            remote,
-                        )?;
-                    }
-                    result.created += 1;
-                }
-            }
-        }
-
-        Ok(result)
     }
 
     fn is_effectively_unchanged(existing: &Event, incoming: &Event) -> bool {
@@ -762,7 +560,8 @@ mod tests {
         ) -> anyhow::Result<Option<GoogleRemoteEvent>> {
             Ok(Some(GoogleRemoteEvent {
                 remote_event_id: remote_event_id.into(),
-                external_uid: "uid-api-retry".into(),
+                instance: None,
+                external_uid: Some("uid-api-retry".into()),
                 etag: Some("\"etag-1\"".into()),
                 updated_at: None,
                 payload_hash: String::new(),
@@ -784,7 +583,8 @@ mod tests {
                 .push(remote_event_id.to_string());
             Ok(GoogleRemoteEvent {
                 remote_event_id: remote_event_id.to_string(),
-                external_uid: "uid-api-series".to_string(),
+                instance: None,
+                external_uid: Some("uid-api-series".to_string()),
                 etag: Some("\"etag-updated\"".to_string()),
                 updated_at: Some("2026-03-06T01:00:00Z".to_string()),
                 payload_hash: "hash-updated".to_string(),
@@ -825,7 +625,8 @@ mod tests {
             ));
             Ok(GoogleRemoteEvent {
                 remote_event_id: "remote-instance-1".to_string(),
-                external_uid: detached_external_uid.to_string(),
+                instance: None,
+                external_uid: Some(detached_external_uid.to_string()),
                 etag: Some("\"etag-instance\"".to_string()),
                 updated_at: Some("2026-03-06T02:00:00Z".to_string()),
                 payload_hash: "hash-instance".to_string(),

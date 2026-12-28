@@ -12,7 +12,7 @@ use super::models::{
 use super::repository::CountdownRepository;
 
 /// Global countdown settings stored in the database
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CountdownGlobalSettings {
     pub next_card_id: u64,
     pub app_window_geometry: Option<CountdownCardGeometry>,
@@ -210,7 +210,7 @@ impl<'a> CountdownRepository<'a> {
             .collect::<Vec<_>>()
             .join(",");
 
-        self.conn.execute(
+        let updated = self.conn.execute(
             "UPDATE countdown_settings SET
                 next_card_id = ?1,
                 app_window_x = ?2, app_window_y = ?3, app_window_width = ?4, app_window_height = ?5,
@@ -272,6 +272,7 @@ impl<'a> CountdownRepository<'a> {
             ],
         )
         .context("Failed to update countdown settings")?;
+        anyhow::ensure!(updated == 1, "Countdown settings were not saved");
 
         Ok(())
     }

@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Moving a window leaves unrelated countdown records alone. Legacy countdown
+  imports keep the original file on failure, and separate calendars no
+  longer claim the installed calendar's countdown file.
+- Google sync handles deletions identified only by their Google event ID.
+  Moved and cancelled occurrences no longer reappear at their original time.
+  A remote edit after a failed local deletion requires conflict review.
 - Cancelling Settings discards unsaved preferences. Failed saves keep the
   draft open for correction. Changes made through the View menu are preserved.
 - Switching from Wayland to X11 no longer prevents startup when a previous

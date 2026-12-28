@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use crate::services::category::CategoryService;
 use crate::services::countdown::CountdownService;
 use crate::services::database::Database;
@@ -11,9 +9,6 @@ use crate::services::theme::ThemeService;
 /// Shared access point for services and resources that multiple app modules need.
 pub struct AppContext {
     database: &'static Database,
-    /// Path for legacy JSON countdown storage. Kept for migration from JSON to database.
-    #[allow(dead_code)]
-    countdown_storage_path: PathBuf,
     countdown_service: CountdownService,
     notification_service: NotificationService,
 }
@@ -22,12 +17,10 @@ impl AppContext {
     pub fn new(
         database: &'static Database,
         countdown_service: CountdownService,
-        countdown_storage_path: PathBuf,
         notification_service: NotificationService,
     ) -> Self {
         Self {
             database,
-            countdown_storage_path,
             countdown_service,
             notification_service,
         }
@@ -43,12 +36,6 @@ impl AppContext {
 
     pub fn countdown_service_mut(&mut self) -> &mut CountdownService {
         &mut self.countdown_service
-    }
-
-    /// Path for legacy JSON countdown storage. Kept for potential future use.
-    #[allow(dead_code)]
-    pub fn countdown_storage_path(&self) -> &Path {
-        &self.countdown_storage_path
     }
 
     pub fn notification_service_mut(&mut self) -> &mut NotificationService {

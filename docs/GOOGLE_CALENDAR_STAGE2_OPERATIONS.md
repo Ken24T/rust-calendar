@@ -69,6 +69,17 @@ If repeated failures persist after token recovery:
 2. Confirm the Google account is still connected and authorised.
 3. Re-run sync after the transient failure clears.
 
+## Deletions and changes to a series
+
+**Preview Sync** shows pending changes without applying them. A cancellation
+can contain just the Google event ID. Rust Calendar matches it within that
+source. An unknown ID leaves local events alone. Ambiguous IDs stop the
+sync and keep the previous sync token. See Google's
+[event status reference](https://developers.google.com/workspace/calendar/api/v3/reference/events#status).
+
+A moved instance replaces the original time slot. A cancelled instance hides
+only its original occurrence. Refreshing the series preserves these changes.
+
 ## Interrupted Pushes
 
 A worker claims a push for five minutes. If the app exits during a push,
@@ -80,6 +91,11 @@ When Google still has the original version, the app uses that version tag to
 guard the retry. If the remote version has changed or cannot be confirmed,
 review the latest error and any open conflict in Settings. Compare the copies
 before choosing **Retry Local**.
+
+If a local deletion fails and Google still has the same version, the event
+stays out of the calendar while the retry is pending. If Google sends a
+newer version, Rust Calendar shows it and records a conflict. Bulk retry
+leaves that deletion on hold for review.
 
 ## Broken Mapping Symptoms
 

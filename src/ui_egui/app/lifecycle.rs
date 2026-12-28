@@ -7,7 +7,7 @@ use super::windowing::WindowBackend;
 use super::CalendarApp;
 use crate::models::settings::Settings;
 use crate::services::countdown::CountdownService;
-use crate::services::database::Database;
+use crate::services::database::{self, Database};
 use crate::services::notification::NotificationService;
 use crate::services::settings::SettingsService;
 use crate::ui_egui::commands::UndoManager;
@@ -15,8 +15,6 @@ use crate::ui_egui::dialogs::backup_manager::BackupManagerState;
 use crate::ui_egui::theme::CalendarTheme;
 use crate::ui_egui::views::CountdownRequest;
 use chrono::{Duration, Local};
-#[cfg(not(debug_assertions))]
-use directories::ProjectDirs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -37,9 +35,14 @@ impl CalendarApp {
         let Some(db) = Database::open_calendar(&calendar_path())? else {
             return Ok(None);
         };
-        let legacy = Self::resolve_countdown_storage_path();
-        if legacy.exists() {
-            CountdownService::migrate_json_to_database(&legacy, db.connection())?;
+        if database::is_installed_calendar(std::path::Path::new(db.path())) {
+            if let Some(dirs) = directories::ProjectDirs::from("com", "RustCalendar", "CalendarApp")
+            {
+                CountdownService::migrate_json_to_database(
+                    &dirs.data_dir().join("countdowns.json"),
+                    db.connection(),
+                )?;
+            }
         }
         let settings = SettingsService::new(&db).get()?;
         Ok(Some(PreparedCalendar {
@@ -95,7 +98,6 @@ impl CalendarApp {
         );
 
         let current_view = Self::parse_view_type(&settings.current_view);
-        let countdown_storage_path = Self::resolve_countdown_storage_path();
         ctx.set_embed_viewports(false);
 
         Self::hydrate_countdown_titles_from_events(&mut countdown_service, database);
@@ -104,12 +106,7 @@ impl CalendarApp {
         let countdown_ui = CountdownUiState::new(&countdown_service, window_backend);
         let notification_service = NotificationService::new();
 
-        let context = AppContext::new(
-            database,
-            countdown_service,
-            countdown_storage_path,
-            notification_service,
-        );
+        let context = AppContext::new(database, countdown_service, notification_service);
 
         let backup_manager_state = BackupManagerState::new(PathBuf::from(database.path()));
         let show_ribbon = settings.show_ribbon;
@@ -410,11 +407,6 @@ fn calendar_path() -> PathBuf {
 
     #[cfg(not(debug_assertions))]
     {
-        if let Some(proj_dirs) = ProjectDirs::from("com", "KenBoyle", "RustCalendar") {
-            let data_dir = proj_dirs.data_dir();
-            data_dir.join("calendar.db")
-        } else {
-            PathBuf::from("calendar_prod.db")
-        }
+        database::installed_calendar_path().unwrap_or_else(|| PathBuf::from("calendar_prod.db"))
     }
 }

@@ -648,6 +648,20 @@ fn create_event_remote_metadata_table(conn: &Connection) -> Result<()> {
     )
     .context("Failed to create event_remote_metadata source index")?;
 
+    // Provider exceptions can arrive before the series and need to survive
+    // subsequent refreshes of the master without editing its local EXDATEs.
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_event_remote_identity
+            ON event_remote_metadata(source_id, remote_event_id);
+         CREATE TABLE IF NOT EXISTS google_occurrence_overrides (
+            source_id INTEGER NOT NULL REFERENCES calendar_sources(id) ON DELETE CASCADE,
+            parent_remote_id TEXT NOT NULL,
+            original_start TEXT NOT NULL,
+            PRIMARY KEY (source_id, parent_remote_id, original_start)
+         ) WITHOUT ROWID;",
+    )
+    .context("Failed to initialise Google occurrence tracking")?;
+
     Ok(())
 }
 

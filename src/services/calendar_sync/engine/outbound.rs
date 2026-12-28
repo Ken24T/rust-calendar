@@ -106,7 +106,7 @@ impl CalendarSyncEngine<'_> {
 
         if let Some(remote) = &current {
             ensure!(
-                remote.external_uid == uid,
+                remote.external_uid.as_deref() == Some(uid),
                 "Unexpected Google event identity"
             );
             if retrying {

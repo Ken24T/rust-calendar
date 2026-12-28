@@ -80,14 +80,12 @@ impl BackupService {
     /// Keep the installed calendar's existing backups. Other calendars,
     /// including development copies, get independent lists and retention.
     pub fn directory_for(db_path: &Path) -> Result<PathBuf> {
-        let installed = directories::ProjectDirs::from("com", "KenBoyle", "RustCalendar")
-            .map(|dirs| dirs.data_dir().join("calendar.db"));
-        let path = db_path
-            .canonicalize()
-            .unwrap_or_else(|_| db_path.to_owned());
-        if installed.is_some_and(|p| p.canonicalize().unwrap_or(p) == path) {
+        if super::database::is_installed_calendar(db_path) {
             Self::default_backup_dir()
         } else {
+            let path = db_path
+                .canonicalize()
+                .unwrap_or_else(|_| db_path.to_owned());
             Ok(super::database::sidecar(&path, ".backups"))
         }
     }

@@ -28,6 +28,7 @@ pub struct CardSettingsSnapshot {
 #[derive(Clone)]
 pub struct CountdownService {
     pub(super) revision: i64,
+    pub(super) saved: Option<std::sync::Arc<super::storage::SavedCountdowns>>,
     pub(super) cards: Vec<CountdownCardState>,
     pub(super) next_id: u64,
     pub(super) dirty: bool,
@@ -61,21 +62,11 @@ impl CountdownService {
                 .visuals
                 .days_font_size
                 .clamp(MIN_DAYS_FONT_SIZE, MAX_DAYS_FONT_SIZE);
-            // Reset use_default_* flags to false (unchecked by default)
-            card.visuals.use_default_title_bg = false;
-            card.visuals.use_default_title_fg = false;
-            card.visuals.use_default_body_bg = false;
-            card.visuals.use_default_days_fg = false;
         }
         snapshot.visual_defaults.days_font_size = snapshot
             .visual_defaults
             .days_font_size
             .clamp(MIN_DAYS_FONT_SIZE, MAX_DAYS_FONT_SIZE);
-        // Reset use_default_* flags to false for defaults too
-        snapshot.visual_defaults.use_default_title_bg = false;
-        snapshot.visual_defaults.use_default_title_fg = false;
-        snapshot.visual_defaults.use_default_body_bg = false;
-        snapshot.visual_defaults.use_default_days_fg = false;
 
         // Seed the default template if none exist (mirrors DB schema seed)
         if snapshot.templates.is_empty() {
@@ -90,6 +81,7 @@ impl CountdownService {
 
         Self {
             revision: 0,
+            saved: None,
             cards: snapshot.cards,
             next_id: snapshot.next_id.max(1),
             dirty: false,

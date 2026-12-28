@@ -16,8 +16,6 @@ use crate::services::countdown::{
 };
 use crate::ui_egui::views::CountdownRequest;
 use chrono::Local;
-use directories::ProjectDirs;
-use std::path::PathBuf;
 
 fn normalized_non_empty(value: Option<String>) -> Option<String> {
     value.and_then(|text| {
@@ -62,17 +60,6 @@ fn has_recurrence_rule(rule: Option<&str>) -> bool {
 }
 
 impl CalendarApp {
-    pub(super) fn resolve_countdown_storage_path() -> PathBuf {
-        if let Some(dirs) = ProjectDirs::from("com", "RustCalendar", "CalendarApp") {
-            let dir = dirs.data_dir();
-            std::fs::create_dir_all(dir).ok();
-            dir.join("countdowns.json")
-        } else {
-            log::warn!("Unable to resolve project directory; using current dir for countdowns");
-            PathBuf::from("countdowns.json")
-        }
-    }
-
     pub(super) fn persist_countdowns_if_needed(&mut self) {
         match self.flush_countdowns() {
             Err(err) if !self.state.countdown_save_failed => {

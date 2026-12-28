@@ -86,7 +86,8 @@ impl<'a> CountdownRepository<'a> {
             LayoutOrientation::Landscape => "Landscape",
         };
 
-        self.conn
+        let inserted = self
+            .conn
             .execute(
                 "INSERT INTO countdown_categories (
                 name, display_order,
@@ -149,6 +150,7 @@ impl<'a> CountdownRepository<'a> {
                 ],
             )
             .context("Failed to insert countdown category")?;
+        anyhow::ensure!(inserted == 1, "No countdown category was inserted");
 
         let id = self.conn.last_insert_rowid();
         Ok(CountdownCategoryId(id))

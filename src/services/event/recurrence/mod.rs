@@ -7,6 +7,7 @@ use chrono::{DateTime, Local, NaiveDate, NaiveTime};
 mod boundary_tests;
 mod daily;
 mod monthly;
+mod overrides;
 mod parser;
 pub(super) mod utils;
 mod weekly;
@@ -47,10 +48,20 @@ impl<'a> EventService<'a> {
     ) -> Result<Vec<Event>> {
         let base_events = self.find_by_date_range(start, end)?;
         let mut expanded_events = Vec::new();
+        // One lookup per range, with no extra work for non-recurring calendars.
+        let overrides = if base_events.iter().any(Event::is_recurring) {
+            overrides::load_dates(self.conn)?
+        } else {
+            Default::default()
+        };
 
         for event in base_events {
             if event.is_recurring() {
-                expanded_events.extend(self.generate_occurrences(&event, start, end)?);
+                let occurrences = self.generate_occurrences(&event, start, end)?;
+                let excluded = event.id.and_then(|id| overrides.get(&id));
+                expanded_events.extend(occurrences.into_iter().filter(|occurrence| {
+                    excluded.is_none_or(|dates| !dates.contains(&occurrence.start.date_naive()))
+                }));
             } else {
                 expanded_events.push(event);
             }

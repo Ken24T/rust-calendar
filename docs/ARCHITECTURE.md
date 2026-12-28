@@ -195,6 +195,8 @@ forward as needed.
 - `calendar_sync_runs`, `event_remote_metadata`, `outbound_sync_operations`
   and `sync_conflicts` — sync history, remote versions, pending edits and conflicts
 - `event_sync_map` — external-to-local event ID mapping for sync
+- `google_occurrence_overrides` — original start dates and times of cancelled
+  or moved occurrences, keyed by source and remote series
 - `countdown_cards` — countdown timer cards (linked to events or standalone)
 - `countdown_settings` — countdown global settings (visual defaults, display mode)
 - `countdown_card_templates` — reusable card visual templates (colours, fonts,
@@ -211,8 +213,16 @@ ownership. The main connection lives in `AppContext` for the process lifetime.
 Sync workers open their own connections with `Database::new` under that owner.
 
 SQLite runs in WAL mode. Countdown saves check the revision loaded with the
-cards and commit the new revision, settings, categories, templates and cards
-together. A stale save or failed write leaves the previous data intact.
+cards. Each save compares the current records with the last successful load
+or commit. Only changed rows and explicit removals participate in the write.
+The revision, card order and new category and template IDs commit together.
+A stale save or failed write leaves the previous data intact.
+
+Google sync matches a deletion by calendar source and remote event ID. The
+event changes, occurrence overrides and next sync token commit together.
+Range expansion skips the original date of a moved or cancelled occurrence.
+Keeping these overrides separate from the series prevents them from being
+sent back as user edits to the recurrence rule.
 
 The backup service uses SQLite's backup API in both directions. It publishes
 checked, standalone snapshots with unique names. Before restore the UI checks

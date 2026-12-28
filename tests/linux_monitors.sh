@@ -89,16 +89,39 @@ try:
     stale = Path(os.environ["XDG_RUNTIME_DIR"]) / "wayland-stale"
     with socket.socket(socket.AF_UNIX) as sock:
         sock.bind(str(stale))
+    # Only the installed database may claim the original user's JSON file.
+    data = Path(os.environ["XDG_DATA_HOME"])
+    legacy = data / "calendarapp" / "countdowns.json"
+    legacy.parent.mkdir(exist_ok=True)
+    original = '{"next_id":42,"cards":[]}'
+    legacy.write_text(original)
     output = sp.check_output([app, "--check-launch"], timeout=12, text=True,
                              env=dict(os.environ, WAYLAND_DISPLAY=stale.name))
     assert "Rust Calendar launch OK" in output
     assert not list(Path.cwd().rglob("calendar.db"))
+    assert legacy.read_text() == original
     print("X11 startup recovered from a stale Wayland socket")
     # Let this build create its own schema in the isolated profile.
     proc = sp.Popen([app])
     wait_for(proc, 1)
     close(proc)
     db = next(Path.cwd().rglob("calendar.db"))
+    installed = data / "rustcalendar" / "calendar.db"
+    if db != installed:
+        with sqlite3.connect(db) as local:
+            assert local.execute("SELECT next_card_id FROM countdown_settings").fetchone() == (1,)
+        local.close()
+        assert legacy.read_text() == original and not installed.exists()
+        installed.parent.mkdir(exist_ok=True)
+        proc = sp.Popen([app], cwd=installed.parent)
+        wait_for(proc, 1)
+        close(proc)
+    assert installed.exists() and not legacy.exists()
+    assert legacy.with_suffix(".json.migrated").read_text() == original
+    with sqlite3.connect(installed) as migrated:
+        assert migrated.execute("SELECT next_card_id FROM countdown_settings").fetchone() == (42,)
+    migrated.close()
+    print("Only the installed calendar imported the original countdown settings")
     with sqlite3.connect(db) as conn:
         conn.execute("UPDATE settings SET minimize_to_tray=0, show_countdown_cards=1")
         conn.execute("""INSERT INTO countdown_cards(event_title,start_at,geometry_x,geometry_y)

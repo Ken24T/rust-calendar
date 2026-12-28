@@ -48,9 +48,18 @@ impl GoogleCalendarApiError {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct GoogleInstance {
+    pub parent_remote_id: String,
+    /// Either an all-day date or a UTC time, in the same form as a detached UID.
+    pub original_start: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct GoogleRemoteEvent {
     pub remote_event_id: String,
-    pub external_uid: String,
+    /// A deletion may only carry the provider's event ID.
+    pub external_uid: Option<String>,
+    pub instance: Option<GoogleInstance>,
     pub etag: Option<String>,
     pub updated_at: Option<String>,
     pub payload_hash: String,
@@ -105,6 +114,22 @@ pub(crate) trait GoogleOutboundWriter {
     ) -> Result<GoogleRemoteEvent>;
 }
 
+pub(super) fn initial_sync_window(
+    source: &CalendarSource,
+    now: DateTime<Local>,
+) -> Result<Option<(String, String)>> {
+    if source.api_sync_token.is_some() {
+        return Ok(None);
+    }
+    let start = Duration::try_days(source.sync_past_days.max(0))
+        .and_then(|duration| now.checked_sub_signed(duration))
+        .context("Invalid Google sync start date")?;
+    let end = Duration::try_days(source.sync_future_days.max(1))
+        .and_then(|duration| now.checked_add_signed(duration))
+        .context("Invalid Google sync end date")?;
+    Ok(Some((start.to_rfc3339(), end.to_rfc3339())))
+}
+
 impl GoogleCalendarApiClient {
     pub fn new(access_token: impl Into<String>) -> Result<Self> {
         let client = Client::builder()
@@ -127,6 +152,8 @@ impl GoogleCalendarApiClient {
             anyhow!("Calendar source does not contain a valid Google calendar ID")
         })?;
 
+        // Keep the full query identical on every page of the initial fetch.
+        let window = initial_sync_window(source, Local::now())?;
         let mut page_token: Option<String> = None;
         let mut pages_seen = HashSet::new();
         let mut items = Vec::new();
@@ -146,10 +173,7 @@ impl GoogleCalendarApiClient {
 
             if let Some(sync_token) = source.api_sync_token.as_deref() {
                 request = request.query(&[("syncToken", sync_token)]);
-            } else {
-                let now = Local::now();
-                let time_min = (now - Duration::days(source.sync_past_days.max(0))).to_rfc3339();
-                let time_max = (now + Duration::days(source.sync_future_days.max(1))).to_rfc3339();
+            } else if let Some((time_min, time_max)) = &window {
                 request = request.query(&[
                     ("timeMin", time_min.as_str()),
                     ("timeMax", time_max.as_str()),
@@ -220,8 +244,7 @@ impl GoogleCalendarApiClient {
         let item: GoogleEventItem =
             serde_json::from_str(body).context("Failed to parse Google event response body")?;
 
-        item.try_into_remote_event()?
-            .ok_or_else(|| anyhow!("Google event response did not contain a usable event identity"))
+        item.try_into_remote_event()
     }
 
     fn calendar_id(source: &CalendarSource) -> Result<String> {
@@ -281,10 +304,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         if item.status.as_deref() == Some("cancelled") {
             return Ok(None);
         }
-        Ok(Some(
-            item.try_into_remote_event()?
-                .context("Google event has no identity")?,
-        ))
+        Ok(Some(item.try_into_remote_event()?))
     }
 
     fn update_event(
@@ -381,7 +401,7 @@ impl GoogleOutboundWriter for GoogleCalendarApiClient {
         payload
             .to_remote_events()?
             .into_iter()
-            .find(|event| event.external_uid == detached_external_uid)
+            .find(|event| event.external_uid.as_deref() == Some(detached_external_uid))
             .ok_or_else(|| {
                 anyhow!(
                     "Could not find Google instance matching detached identity '{}'",
@@ -567,7 +587,7 @@ impl GoogleEventsResponse {
             .clone()
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|item| item.try_into_remote_event().transpose())
+            .map(GoogleEventItem::try_into_remote_event)
             .collect()
     }
 }
@@ -592,47 +612,59 @@ struct GoogleEventItem {
 }
 
 impl GoogleEventItem {
-    fn try_into_remote_event(self) -> Result<Option<GoogleRemoteEvent>> {
-        let external_uid = match self.external_uid() {
-            Some(uid) => uid,
-            None => return Ok(None),
+    fn try_into_remote_event(self) -> Result<GoogleRemoteEvent> {
+        anyhow::ensure!(!self.id.trim().is_empty(), "Google event has no ID");
+        let token = self
+            .original_start_time
+            .as_ref()
+            .map(|start| {
+                start
+                    .recurrence_id_token()
+                    .context("Invalid Google occurrence date")
+            })
+            .transpose()?;
+        let instance = if let Some(parent) = &self.recurring_event_id {
+            anyhow::ensure!(
+                !parent.trim().is_empty() && parent != &self.id,
+                "Invalid Google series ID"
+            );
+            Some(GoogleInstance {
+                parent_remote_id: parent.clone(),
+                original_start: token
+                    .clone()
+                    .context("Google occurrence has no original date")?,
+            })
+        } else {
+            None
         };
-
+        let external_uid = self
+            .i_cal_uid
+            .as_deref()
+            .map(str::trim)
+            .filter(|uid| !uid.is_empty())
+            .map(|uid| match token {
+                Some(start) => format!("{uid}::RID::{start}"),
+                None => uid.to_owned(),
+            });
         let payload_hash = self.payload_hash()?;
         let is_cancelled = self.status.as_deref() == Some("cancelled");
         let event = if is_cancelled {
             None
         } else {
+            anyhow::ensure!(external_uid.is_some(), "Active Google event has no iCalUID");
             Some(self.to_local_event()?)
         };
 
-        Ok(Some(GoogleRemoteEvent {
+        Ok(GoogleRemoteEvent {
             remote_event_id: self.id,
             external_uid,
+            instance,
             etag: self.etag,
             updated_at: self.updated,
             payload_hash,
             status: self.status,
             event,
-        }))
-    }
-
-    fn external_uid(&self) -> Option<String> {
-        let base_uid = self
-            .i_cal_uid
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())?
-            .to_string();
-
-        match self
-            .original_start_time
-            .as_ref()
-            .and_then(|value| value.recurrence_id_token())
-        {
-            Some(recurrence_id) => Some(format!("{}::RID::{}", base_uid, recurrence_id)),
-            None => Some(base_uid),
-        }
+        })
     }
 
     fn payload_hash(&self) -> Result<String> {
@@ -897,7 +929,7 @@ mod tests {
         let parsed = GoogleCalendarApiClient::parse_events_response_body(body).unwrap();
         assert_eq!(parsed.items.len(), 2);
         assert_eq!(parsed.next_sync_token.as_deref(), Some("sync-token-2"));
-        assert_eq!(parsed.items[0].external_uid, "uid-1");
+        assert_eq!(parsed.items[0].external_uid.as_deref(), Some("uid-1"));
         assert!(parsed.items[0].event.is_some());
         assert!(parsed.items[1].is_cancelled());
     }
@@ -921,8 +953,8 @@ mod tests {
         let parsed = GoogleCalendarApiClient::parse_events_response_body(body).unwrap();
         assert_eq!(parsed.items.len(), 1);
         assert_eq!(
-            parsed.items[0].external_uid,
-            "series-uid::RID::20260311T140000Z"
+            parsed.items[0].external_uid.as_deref(),
+            Some("series-uid::RID::20260311T140000Z")
         );
     }
 
