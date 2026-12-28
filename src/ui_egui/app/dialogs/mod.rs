@@ -2,7 +2,6 @@ use super::countdown::OpenEventDialogRequest;
 use super::CalendarApp;
 use crate::models::event::Event;
 use crate::services::event::EventService;
-use crate::ui_egui::commands::{CreateEventCommand, UpdateEventCommand};
 use crate::ui_egui::dialogs::backup_manager::render_backup_manager_dialog;
 use crate::ui_egui::dialogs::category_manager::render_category_manager_dialog;
 use crate::ui_egui::dialogs::countdown_category_manager::render_countdown_category_manager_dialog;
@@ -113,93 +112,55 @@ impl CalendarApp {
     }
 
     pub(super) fn render_event_dialog(&mut self, ctx: &egui::Context) {
-        if self.event_dialog_state.is_none() {
+        let Some(state) = self.event_dialog_state.as_mut() else {
             self.show_event_dialog = false;
             return;
-        }
-
-        // Capture old event state before rendering (for undo on updates)
-        let old_event: Option<Event> = {
-            let state = self
-                .event_dialog_state
-                .as_ref()
-                .expect("dialog state just checked");
-            if let Some(event_id) = state.event_id {
-                // This is an edit - fetch the current state before any changes
-                self.context.event_service().get(event_id).ok().flatten()
-            } else {
-                None
-            }
         };
 
-        let (
+        let countdown_categories: Vec<_> = self
+            .context
+            .countdown_service()
+            .categories()
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect();
+        let EventDialogResult {
             saved_event,
             card_changes,
-            auto_create_card,
-            countdown_category,
-            was_new_event,
-            event_saved,
             delete_request,
-        ) = {
-            // Snapshot categories for the dropdown before borrowing state
-            let countdown_categories: Vec<_> = self
-                .context
-                .countdown_service()
-                .categories()
-                .iter()
-                .map(|c| (c.id, c.name.clone()))
-                .collect();
-
-            let state = self
-                .event_dialog_state
-                .as_mut()
-                .expect("dialog state just checked");
-            let EventDialogResult {
-                saved_event,
-                card_changes,
-                delete_request,
-            } = render_event_dialog(
-                ctx,
-                state,
-                self.context.database(),
-                &self.settings,
-                &mut self.show_event_dialog,
-                &countdown_categories,
-            );
-
-            // For auto-creating countdown cards, check if the event is in the future
-            // For multi-day events, check if the end date/time is in the future
-            let now = Local::now();
-            let event_end_dt = state.end_date.and_time(state.end_time);
-            let event_ends_in_future = event_end_dt > now.naive_local();
-
-            let auto_create_card =
-                state.create_countdown && state.event_id.is_none() && event_ends_in_future;
-            let countdown_category = if auto_create_card {
-                Some(state.countdown_category_id)
-            } else {
-                None
-            };
-            let was_new_event = state.event_id.is_none();
-            let event_saved = saved_event.is_some();
-            (
-                saved_event,
-                card_changes,
-                auto_create_card,
-                countdown_category,
-                was_new_event,
-                event_saved,
-                delete_request,
-            )
-        };
+            history,
+        } = render_event_dialog(
+            ctx,
+            state,
+            self.context.database(),
+            &self.settings,
+            &mut self.show_event_dialog,
+            &countdown_categories,
+        );
+        let parent_id = state.detached_occurrence_parent_id;
+        let was_new_event = state.event_id.is_none() && !state.is_occurrence_edit();
+        let auto_create_card = state.create_countdown
+            && state.event_id.is_none()
+            && saved_event
+                .as_ref()
+                .is_some_and(|event| event.end > Local::now());
+        let countdown_category = Some(state.countdown_category_id);
+        let description_changed = state.event_id.is_some()
+            && state
+                .original
+                .as_ref()
+                .zip(saved_event.as_ref())
+                .is_some_and(|(old, event)| old.description != event.description);
 
         // If delete was requested, trigger confirmation dialog
         if let Some(request) = delete_request {
             use super::confirm::ConfirmAction;
-            self.confirm_dialog.request(ConfirmAction::DeleteEvent {
-                event_id: request.event_id,
-                event_title: request.event_title,
-            });
+            if let Some(original) = state.original.take() {
+                self.confirm_dialog.request(ConfirmAction::DeleteEvent {
+                    event_id: request.event_id,
+                    expected: Box::new(original),
+                });
+            }
         }
 
         // Apply card changes if any
@@ -208,23 +169,20 @@ impl CalendarApp {
         }
 
         if let Some(ref event) = saved_event {
-            // Push undo command for the saved event
-            if was_new_event {
-                // New event created - push CreateEventCommand
-                let cmd = CreateEventCommand::new(event.clone());
-                self.undo_manager.push(Box::new(cmd));
-            } else if let Some(old) = old_event {
-                // Preserve independent notes when editing unrelated fields.
-                if old.description != event.description {
-                    if let Some(id) = event.id {
-                        self.context
-                            .countdown_service_mut()
-                            .sync_comment_for_event(id, event.description.clone());
-                    }
+            if let Some(command) = history {
+                self.undo_manager.push(command);
+            } else if let Some(id) = parent_id {
+                // Restoring only one side would leave a remote exception.
+                self.undo_manager.forget_event(id);
+                self.toast_manager
+                    .info("This synced occurrence edit cannot be undone here.");
+            }
+            if description_changed {
+                if let Some(id) = event.id {
+                    self.context
+                        .countdown_service_mut()
+                        .sync_comment_for_event(id, event.description.clone());
                 }
-                // Existing event updated - push UpdateEventCommand
-                let cmd = UpdateEventCommand::new(old, event.clone());
-                self.undo_manager.push(Box::new(cmd));
             }
 
             if auto_create_card {
@@ -243,7 +201,7 @@ impl CalendarApp {
             }
         }
 
-        if event_saved || !self.show_event_dialog {
+        if saved_event.is_some() || !self.show_event_dialog {
             self.event_dialog_state = None;
             self.event_dialog_time = None;
         }
@@ -320,12 +278,19 @@ impl CalendarApp {
         self.event_dialog_date = Some(occurrence.start.date_naive());
         self.event_dialog_time = (!occurrence.all_day).then_some(occurrence.start.time());
         self.event_dialog_recurrence = None;
-        self.event_dialog_state = Some(EventDialogState::from_occurrence(
+        let Ok(Some(parent)) = self.context.event_service().get(parent_event_id) else {
+            self.toast_manager
+                .error("Unable to load the series. Reopen the event.");
+            return;
+        };
+        let mut state = EventDialogState::from_occurrence(
             &occurrence,
             &self.settings,
             parent_event_id,
             occurrence.start,
-        ));
+        );
+        state.original = Some(parent);
+        self.event_dialog_state = Some(state);
         self.show_event_dialog = true;
     }
 

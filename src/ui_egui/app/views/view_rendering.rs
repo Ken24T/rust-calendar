@@ -27,25 +27,30 @@ impl CalendarApp {
             return;
         }
 
+        let event_id = request.event_id;
+        let Ok(Some(event)) = self.context.event_service().get(event_id) else {
+            self.toast_manager
+                .error("Unable to load the event for deletion.");
+            return;
+        };
+        if event.title != request.event_title {
+            self.toast_manager
+                .warning("This event has changed. Review it before deleting it.");
+            return;
+        }
+        let expected = Box::new(event);
         let action = if request.occurrence_only {
-            if let Some(date) = request.occurrence_date {
-                ConfirmAction::DeleteEventOccurrence {
-                    event_id: request.event_id,
-                    event_title: request.event_title,
-                    occurrence_date: date,
-                }
-            } else {
-                // Fallback to full event deletion if no date provided
-                ConfirmAction::DeleteEvent {
-                    event_id: request.event_id,
-                    event_title: request.event_title,
-                }
+            let Some(occurrence_date) = request.occurrence_date else {
+                self.toast_manager.error("Select the occurrence to delete.");
+                return;
+            };
+            ConfirmAction::DeleteEventOccurrence {
+                event_id,
+                expected,
+                occurrence_date,
             }
         } else {
-            ConfirmAction::DeleteEvent {
-                event_id: request.event_id,
-                event_title: request.event_title,
-            }
+            ConfirmAction::DeleteEvent { event_id, expected }
         };
         self.confirm_dialog.request(action);
     }

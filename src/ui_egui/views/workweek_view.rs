@@ -318,15 +318,19 @@ impl WorkWeekView {
                                         }
                                     }
                                     log::info!("New dates: start={}, end={}", new_start, new_end);
+                                    let old_event = event.clone();
                                     event.start = new_start;
                                     event.end = new_end;
-                                    if let Err(err) = event_service.update_local(&event) {
+                                    if let Err(err) =
+                                        event_service.update_if_current(&old_event, &event)
+                                    {
                                         log::error!(
                                             "Failed to resize ribbon event {}: {}",
                                             resize_ctx.event_id,
                                             err
                                         );
                                     } else {
+                                        result.undo_requests.push((old_event, event.clone()));
                                         result.moved_events.push(event);
                                     }
                                 }

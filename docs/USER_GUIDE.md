@@ -67,9 +67,19 @@ Double-click an event in any view to open it for editing. For past events, the
 date and time fields are read-only. In the event editor and Settings, the
 action buttons stay at the bottom while you scroll through the fields.
 
+If the event changes while you are editing it, Save leaves the draft open
+and warns you. Copy any text you want to keep, then reopen the event to
+review the current version.
+
 ### Deleting events
 
-Open an event for editing and click **Delete**. You'll be asked to confirm.
+Open an event for editing and click **Delete**. Check the event name before
+confirming. Deleting the whole event also removes its linked countdowns.
+
+Use **Edit → Undo** (`Ctrl+Z`) to restore a deleted local event and its
+countdown cards during the same session. **Redo** (`Ctrl+Y`) reapplies the
+change. Rust Calendar cannot undo a whole-event deletion from a synced
+calendar. Check the provider’s recovery options if you need it back.
 
 ## Recurring Events
 
@@ -82,8 +92,11 @@ Rust Calendar supports these recurrence patterns:
 - **Quarterly** — every 3 months
 - **Yearly** — every N years
 
-When editing a recurring event, you can modify a single occurrence or the entire
-series.
+You can modify one occurrence or the entire series. Renaming the series keeps
+its original recurrence rule and skipped dates. Undoing a single local
+occurrence edit restores the original date and removes the separate edited
+event together. Editing one occurrence on a writable synced calendar sends
+two linked changes to the provider. The app cannot undo that pair.
 
 ## Sidebar
 

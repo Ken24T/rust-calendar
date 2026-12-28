@@ -9,12 +9,16 @@ use crate::models::event::Event;
 use crate::services::calendar_sync::mapping::EventSyncMapService;
 use crate::services::database::Database;
 use crate::services::event::EventService;
+use crate::ui_egui::commands::{CreateEventCommand, EventCommand, UpdateEventCommand};
 
 use super::recurrence::{RRuleBuilder, RecurrenceFrequency};
 use super::state::EventDialogState;
 
 impl EventDialogState {
-    pub fn save(&self, database: &Database) -> Result<Event, String> {
+    pub(crate) fn save(
+        &self,
+        database: &Database,
+    ) -> Result<(Event, Option<EventCommand>), String> {
         let mut event = self.to_event()?;
         let service = EventService::new(database.connection());
         let sync_map_service = EventSyncMapService::new(database.connection());
@@ -48,21 +52,41 @@ impl EventDialogState {
             self.detached_occurrence_parent_id,
             self.detached_occurrence_date,
         ) {
-            return service
-                .detach_occurrence_local(parent_event_id, occurrence_date, event)
-                .map_err(|e| format!("Failed to update occurrence: {}", e));
+            let (event, parent) = service
+                .detach_occurrence_checked(
+                    parent_event_id,
+                    occurrence_date,
+                    event,
+                    self.original.as_ref(),
+                )
+                .map_err(|e| format!("Failed to update occurrence: {}", e))?;
+            let command = parent.map(|change| {
+                Box::new(CreateEventCommand::detached(
+                    event.clone(),
+                    change.before,
+                    change.after,
+                )) as EventCommand
+            });
+            return Ok((event, command));
         }
 
         if let Some(id) = self.event_id {
             event.id = Some(id);
+            let original = self
+                .original
+                .as_ref()
+                .ok_or("Reopen the event to edit it")?;
             service
-                .update_local(&event)
+                .update_if_current(original, &event)
                 .map_err(|e| format!("Failed to update event: {}", e))?;
-            Ok(event)
+            let command = UpdateEventCommand::new(original.clone(), event.clone());
+            Ok((event, Some(Box::new(command))))
         } else {
-            service
+            let created = service
                 .create_local(event)
-                .map_err(|e| format!("Failed to create event: {}", e))
+                .map_err(|e| format!("Failed to create event: {}", e))?;
+            let command = CreateEventCommand::new(created.clone());
+            Ok((created, Some(Box::new(command))))
         }
     }
 
@@ -282,6 +306,22 @@ impl EventDialogState {
             event = event.recurrence_rule(rrule);
         }
 
-        event.build()
+        let mut event = event.build()?;
+        if let Some(original) = self.original.as_ref().filter(|_| self.event_id.is_some()) {
+            // A title change must not rewrite a rule the controls cannot
+            // fully represent, or bring back a skipped or moved occurrence.
+            if event.recurrence_rule == self.initial_rule {
+                event.recurrence_rule.clone_from(&original.recurrence_rule);
+            }
+            if event.is_recurring() {
+                event
+                    .recurrence_exceptions
+                    .clone_from(&original.recurrence_exceptions);
+            }
+            if original.color.is_none() && self.color == "#3B82F6" {
+                event.color = None;
+            }
+        }
+        Ok(event)
     }
 }

@@ -233,3 +233,5 @@ fn editing_the_title_keeps_card_targets_and_custom_labels() {
         assert_eq!(card.comment.as_deref(), Some("Personal notes"));
     }
 }
+
+mod history;

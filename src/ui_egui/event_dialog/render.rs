@@ -25,12 +25,12 @@ pub struct CountdownCardChanges {
 #[derive(Clone)]
 pub struct EventDeleteRequest {
     pub event_id: i64,
-    pub event_title: String,
 }
 
 #[derive(Default)]
 pub struct EventDialogResult {
     pub saved_event: Option<Event>,
+    pub history: Option<crate::ui_egui::commands::EventCommand>,
     pub card_changes: Option<CountdownCardChanges>,
     /// Request to show delete confirmation dialog
     pub delete_request: Option<EventDeleteRequest>,
@@ -69,7 +69,6 @@ pub fn render_event_dialog(
     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
     .show(ctx, |ui| {
         crate::ui_egui::dialogs::scroll_form(ui, |ui| {
-            render_error_banner(ui, state);
             render_warning_banner(ui, state);
             render_basic_information_section(ui, state, database, countdown_categories);
             render_date_time::render_date_time_section(ui, state);
@@ -77,6 +76,7 @@ pub fn render_event_dialog(
             render_recurrence::render_recurrence_section(ui, state, settings);
             render_countdown_card_section(ui, state);
         });
+        render_error_banner(ui, state);
         result = render_action_buttons(ui, state, database, show_dialog);
     });
 
@@ -323,6 +323,7 @@ fn render_action_buttons(
     show_dialog: &mut bool,
 ) -> EventDialogResult {
     let mut saved_event = None;
+    let mut history = None;
     let mut delete_request = None;
 
     indented_row(ui, |ui| {
@@ -336,8 +337,9 @@ fn render_action_buttons(
         ui.add_enabled_ui(can_save, |ui| {
             if ui.add(save_button).clicked() {
                 match state.save(database) {
-                    Ok(event) => {
+                    Ok((event, command)) => {
                         saved_event = Some(event);
+                        history = command;
                         *show_dialog = false;
                     }
                     Err(e) => {
@@ -366,10 +368,7 @@ fn render_action_buttons(
                 .clicked()
             {
                 if let Some(id) = state.event_id {
-                    delete_request = Some(EventDeleteRequest {
-                        event_id: id,
-                        event_title: state.title.clone(),
-                    });
+                    delete_request = Some(EventDeleteRequest { event_id: id });
                     *show_dialog = false;
                 }
             }
@@ -390,6 +389,7 @@ fn render_action_buttons(
 
     EventDialogResult {
         saved_event,
+        history,
         card_changes,
         delete_request,
     }

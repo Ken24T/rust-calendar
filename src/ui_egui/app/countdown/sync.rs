@@ -86,15 +86,28 @@ impl CalendarApp {
 
         for (event_id, body) in updates {
             match self.context.event_service().get(event_id) {
-                Ok(Some(mut event)) => {
+                Ok(Some(original)) => {
+                    if original.description == body {
+                        continue;
+                    }
+                    let mut event = original.clone();
                     event.description = body.clone();
-                    if let Err(err) = self.context.event_service().update_local(&event) {
+                    if let Err(err) = self
+                        .context
+                        .event_service()
+                        .update_if_current(&original, &event)
+                    {
                         log::error!(
                             "Failed to update event {} body from countdown settings: {err}",
                             event_id
                         );
+                        self.toast_manager
+                            .error(format!("The event description could not be updated. {err}"));
                         continue;
                     }
+                    self.undo_manager.push(Box::new(
+                        crate::ui_egui::commands::UpdateEventCommand::new(original, event),
+                    ));
                     self.context
                         .countdown_service_mut()
                         .sync_comment_for_event(event_id, body.clone());
@@ -116,26 +129,6 @@ impl CalendarApp {
     }
 
     pub(crate) fn sync_cards_from_event(&mut self, event: &Event) {
-        if let Some(event_id) = event.id {
-            let location_label = event
-                .location
-                .as_deref()
-                .map(str::trim)
-                .filter(|loc| !loc.is_empty())
-                .map(|loc| loc.to_string());
-
-            let event_color = event
-                .color
-                .as_ref()
-                .and_then(|hex| crate::services::countdown::RgbaColor::from_hex_str(hex));
-
-            let countdown_service = self.context.countdown_service_mut();
-            countdown_service.sync_title_for_event(event_id, event.title.clone());
-            countdown_service.sync_title_override_for_event(event_id, location_label);
-            countdown_service.sync_event_color_for_event(event_id, event_color);
-            if !event.is_recurring() {
-                countdown_service.sync_event_window(event_id, event.start, event.end);
-            }
-        }
+        self.context.countdown_service_mut().sync_from_event(event);
     }
 }

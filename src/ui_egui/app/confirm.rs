@@ -6,18 +6,19 @@
 // Allow unused variants/methods - these are API surface for future use
 #![allow(dead_code)]
 
-use crate::ui_egui::commands::DeleteEventCommand;
+use crate::models::event::Event;
+use crate::ui_egui::commands::{DeleteEventCommand, UpdateEventCommand};
 use egui::{Context, RichText};
 
 /// Types of confirmation dialogs
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
     /// Delete an event by ID
-    DeleteEvent { event_id: i64, event_title: String },
+    DeleteEvent { event_id: i64, expected: Box<Event> },
     /// Delete a single occurrence of a recurring event
     DeleteEventOccurrence {
         event_id: i64,
-        event_title: String,
+        expected: Box<Event>,
         occurrence_date: chrono::DateTime<chrono::Local>,
     },
     /// Delete a countdown card by ID
@@ -46,20 +47,20 @@ impl ConfirmAction {
     /// Get the confirmation message for this action
     pub fn message(&self) -> String {
         match self {
-            ConfirmAction::DeleteEvent { event_title, .. } => {
+            ConfirmAction::DeleteEvent { expected, .. } => {
                 format!(
-                    "Are you sure you want to delete \"{}\"?\n\nThis action cannot be undone.",
-                    event_title
+                    "Are you sure you want to delete \"{}\"?\n\nLinked countdowns will also be removed. Deletions from synced calendars cannot be undone here.",
+                    expected.title
                 )
             }
             ConfirmAction::DeleteEventOccurrence {
-                event_title,
+                expected,
                 occurrence_date,
                 ..
             } => {
                 format!(
                     "Are you sure you want to delete this occurrence of \"{}\" on {}?\n\nOther occurrences will not be affected.",
-                    event_title,
+                    expected.title,
                     occurrence_date.format("%B %d, %Y")
                 )
             }
@@ -256,44 +257,43 @@ impl CalendarApp {
     /// Execute an action that has been confirmed by the user
     fn execute_confirmed_action(&mut self, action: ConfirmAction) {
         match action {
-            ConfirmAction::DeleteEvent {
-                event_id,
-                event_title,
-            } => {
+            ConfirmAction::DeleteEvent { event_id, expected } => {
                 if self.is_read_only_synced_event_id(event_id) {
                     self.notify_synced_event_read_only_for(event_id);
                     return;
                 }
 
-                let event_service = self.context.event_service();
-
-                // Fetch the full event before deleting (for undo)
-                let event_for_undo = event_service.get(event_id).ok().flatten();
-
-                if let Err(e) = event_service.delete_local(event_id) {
-                    log::error!("Failed to delete event: {}", e);
-                    self.toast_manager
-                        .error(format!("Failed to delete event: {}", e));
-                } else {
-                    log::info!("Deleted event: {} (ID: {})", event_title, event_id);
-                    self.toast_manager
-                        .success(format!("Deleted \"{}\"", event_title));
-
-                    // Push delete command for undo capability
-                    if let Some(event) = event_for_undo {
-                        let cmd = DeleteEventCommand::new(event);
-                        self.undo_manager.push(Box::new(cmd));
+                match self
+                    .context
+                    .event_service()
+                    .delete_with_history(event_id, Some(&expected))
+                {
+                    Err(error) => {
+                        self.toast_manager
+                            .error(format!("Failed to delete event: {error}"));
                     }
-
-                    // Also remove any linked countdown card
-                    self.context
-                        .countdown_service_mut()
-                        .remove_cards_for_event(event_id);
+                    Ok(deleted) => {
+                        if let Some(event) = deleted {
+                            let cmd = DeleteEventCommand::with_cards(
+                                event,
+                                self.context.countdown_service(),
+                            );
+                            self.undo_manager.push(Box::new(cmd));
+                        } else {
+                            // A local insert cannot reverse a remote deletion.
+                            self.undo_manager.forget_event(event_id);
+                        }
+                        self.context
+                            .countdown_service_mut()
+                            .remove_cards_for_event(event_id);
+                        self.toast_manager
+                            .success(format!("Deleted \"{}\"", expected.title));
+                    }
                 }
             }
             ConfirmAction::DeleteEventOccurrence {
                 event_id,
-                event_title,
+                expected,
                 occurrence_date,
             } => {
                 if self.is_read_only_synced_event_id(event_id) {
@@ -302,19 +302,22 @@ impl CalendarApp {
                 }
 
                 let event_service = self.context.event_service();
-                if let Err(e) = event_service.delete_occurrence_local(event_id, occurrence_date) {
-                    log::error!("Failed to delete occurrence: {}", e);
-                    self.toast_manager
-                        .error(format!("Failed to delete occurrence: {}", e));
-                } else {
-                    log::info!(
-                        "Deleted occurrence of {} on {}",
-                        event_title,
-                        occurrence_date.format("%Y-%m-%d")
-                    );
-                    self.toast_manager
-                        .success(format!("Deleted occurrence of \"{}\"", event_title));
-                    // Note: Don't remove countdown card for occurrence-only deletion
+                match event_service.exclude_with_history(event_id, occurrence_date, Some(&expected))
+                {
+                    Ok(Some(change)) => {
+                        self.undo_manager.push(Box::new(UpdateEventCommand::new(
+                            change.before,
+                            change.after,
+                        )));
+                        self.toast_manager
+                            .success(format!("Deleted occurrence of \"{}\"", expected.title));
+                    }
+                    Ok(None) => self
+                        .toast_manager
+                        .warning("This occurrence has already been removed."),
+                    Err(error) => self
+                        .toast_manager
+                        .error(format!("Failed to delete occurrence: {error}")),
                 }
             }
             ConfirmAction::DeleteCountdownCard {

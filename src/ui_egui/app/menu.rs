@@ -158,36 +158,29 @@ impl CalendarApp {
         });
     }
 
-    /// Perform undo operation
     pub(super) fn perform_undo(&mut self) {
-        let event_service = self.context.event_service();
-        match self.undo_manager.undo(&event_service) {
-            Ok(Some(desc)) => {
-                self.toast_manager.info(format!("Undone: {}", desc));
-            }
-            Ok(None) => {
-                // Nothing to undo
-            }
-            Err(e) => {
-                log::error!("Undo failed: {}", e);
-                self.toast_manager.error(format!("Undo failed: {}", e));
-            }
-        }
+        self.apply_history(true);
     }
 
-    /// Perform redo operation
     pub(super) fn perform_redo(&mut self) {
-        let event_service = self.context.event_service();
-        match self.undo_manager.redo(&event_service) {
-            Ok(Some(desc)) => {
-                self.toast_manager.info(format!("Redone: {}", desc));
+        self.apply_history(false);
+    }
+
+    fn apply_history(&mut self, undo: bool) {
+        let events =
+            crate::services::event::EventService::new(self.context.database().connection());
+        let cards = self.context.countdown_service_mut();
+        match self.undo_manager.apply(&events, Some(cards), undo) {
+            Ok(Some(description)) => {
+                let action = if undo { "Undone" } else { "Redone" };
+                self.toast_manager.info(format!("{action}: {description}"));
             }
-            Ok(None) => {
-                // Nothing to redo
-            }
-            Err(e) => {
-                log::error!("Redo failed: {}", e);
-                self.toast_manager.error(format!("Redo failed: {}", e));
+            Ok(None) => {}
+            Err(error) => {
+                let action = if undo { "Undo" } else { "Redo" };
+                log::error!("{action} failed: {error}");
+                self.toast_manager
+                    .error(format!("{action} failed: {error}"));
             }
         }
     }

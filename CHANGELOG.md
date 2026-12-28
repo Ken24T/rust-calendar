@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Undo and Redo preserve local event links and countdowns across deletion,
+  restoration and single-occurrence edits. Failed changes can be retried.
+- Renaming a series keeps its recurrence rule and excluded dates. An older
+  edit or delete confirmation can no longer overwrite a newer event.
+- Synced deletions no longer offer an Undo that would create an unlinked
+  local copy. Changes respect the current calendar write permissions.
 - The calendar temporarily fits a smaller or scaled display when the saved
   window is too large. Event and Settings buttons stay visible as you scroll.
 - Month view keeps the last week in view on short screens. Extra events are

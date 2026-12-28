@@ -11,6 +11,29 @@ use super::palette::apply_event_palette_if_needed;
 use super::service::CountdownService;
 
 impl CountdownService {
+    pub(crate) fn sync_from_event(&mut self, event: &crate::models::event::Event) {
+        if let Some(event_id) = event.id {
+            let location_label = event
+                .location
+                .as_deref()
+                .map(str::trim)
+                .filter(|loc| !loc.is_empty())
+                .map(|loc| loc.to_string());
+
+            let event_color = event
+                .color
+                .as_ref()
+                .and_then(|hex| crate::services::countdown::RgbaColor::from_hex_str(hex));
+
+            self.sync_title_for_event(event_id, event.title.clone());
+            self.sync_title_override_for_event(event_id, location_label);
+            self.sync_event_color_for_event(event_id, event_color);
+            if !event.is_recurring() {
+                self.sync_event_window(event_id, event.start, event.end);
+            }
+        }
+    }
+
     /// Synchronize stored card titles with the latest event label.
     /// Only updates cards that are still using the automatic event title (no override).
     pub fn sync_title_for_event(&mut self, event_id: i64, title: impl Into<String>) {
