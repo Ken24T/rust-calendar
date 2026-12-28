@@ -64,7 +64,9 @@ with local-first data storage and no cloud dependencies.
 
 ### System Tray
 
-- Optional [minimise on close](docs/USER_GUIDE.md#system-tray) keeps countdowns and sync running. Wayland uses the taskbar.
+- Optional [minimise on close](docs/USER_GUIDE.md#system-tray) keeps countdowns and sync running.
+- Native Wayland uses the taskbar. [XWayland](docs/USER_GUIDE.md#use-xwayland-for-this-calendar)
+  supports tray hiding and saved window positions after restart.
 - Use **Show Calendar** or **Exit** from the tray menu where supported.
 - Countdown cards remain visible while the main window is hidden
 - Cross-platform support (Windows and Linux)
@@ -112,6 +114,7 @@ On Debian, Ubuntu or Linux Mint, preview the package plan first.
 
 Run `./scripts/install-linux-build-deps.sh` to install the compiler tools,
 pkg-config, GTK 3, GLib, OpenSSL, Ayatana and X11 development dependencies.
+The helper also installs `libxkbcommon-x11-0` for X11 and XWayland startup.
 This step uses sudo. The calendar installer runs as your regular user.
 
 ### Build and Run

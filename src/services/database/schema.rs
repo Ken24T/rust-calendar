@@ -46,6 +46,7 @@ fn create_settings_table(conn: &Connection) -> Result<()> {
             default_card_width REAL NOT NULL DEFAULT 120.0,
             default_card_height REAL NOT NULL DEFAULT 110.0,
             show_countdown_cards INTEGER NOT NULL DEFAULT 1,
+            prefer_xwayland INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )",
@@ -160,6 +161,13 @@ fn run_settings_migrations(conn: &Connection) -> Result<()> {
         "settings",
         "show_countdown_cards",
         "ALTER TABLE settings ADD COLUMN show_countdown_cards INTEGER NOT NULL DEFAULT 1",
+    )?;
+
+    migrations::ensure_column(
+        conn,
+        "settings",
+        "prefer_xwayland",
+        "ALTER TABLE settings ADD COLUMN prefer_xwayland INTEGER NOT NULL DEFAULT 0",
     )?;
 
     let had_time_slot = migrations::column_exists(conn, "settings", "time_slot_interval")?;

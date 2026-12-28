@@ -246,7 +246,7 @@ In **Edit → Settings → View**, tick **Minimise to system tray on close** to
 keep countdown cards and scheduled sync running when you click **×**. With
 the option off, closing the main window exits Rust Calendar.
 
-- On **Wayland**, **×** requests normal minimisation. Use the taskbar or
+- On **native Wayland**, **×** requests normal minimisation. Use the taskbar or
   window switcher to return. **Show Calendar** in the tray asks the desktop
   to bring the calendar forward. Some desktops highlight its taskbar button
   instead. The desktop places windows, so previously saved positions are
@@ -257,9 +257,31 @@ the option off, closing the main window exits Rust Calendar.
   a warning.
 - To quit completely, choose **File → Exit** or **Exit** in the tray menu.
 
+### Use XWayland for this calendar
+
+Native Wayland is the default on Wayland desktops. To restore saved window
+positions or hide the calendar to a working tray, open **Edit → Settings →
+View** and tick **Use XWayland compatibility mode**.
+For hiding, also tick **Minimise to system tray on close**. Choose **Save**,
+then **File → Exit** and reopen Rust Calendar. The setting applies to this
+calendar only. On an X11 desktop the checkbox is disabled because X11
+already supports these features. Your saved choice is kept for Wayland.
+
+Check **Help → About → Display**. XWayland appears as **X11**. If the local
+X server or its keyboard library is unavailable at startup, the calendar
+uses native **Wayland**. Clear the checkbox and restart to switch back.
+
+For one launch from a terminal, use `rust-calendar --x11` to request XWayland
+or `rust-calendar --native-wayland` to bypass the saved preference on Wayland.
+Fully exit the app first. A second launch asks the existing window to appear
+and keeps its current display mode.
+
 ## Settings
 
-Open Settings with `Ctrl+S` or **Edit → Settings**.
+Open Settings with `Ctrl+S` or **Edit → Settings**. Choose **Save** to apply
+your preferences. **Cancel**, **Esc** and the dialog’s **×** discard unsaved
+edits and undo the ribbon preview. Signing in, managing a calendar source
+and starting a sync are separate actions that take effect immediately.
 
 ### Calendar
 
@@ -282,6 +304,7 @@ Open Settings with `Ctrl+S` or **Edit → Settings**.
 - **Show sidebar** and sidebar position
 - **Show week numbers** — ISO week numbers on calendar views
 - **Show ribbon** — all-day events ribbon
+- [Tray and XWayland options](#system-tray) — close behaviour and window placement
 
 ### Card (Countdown)
 

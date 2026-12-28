@@ -28,5 +28,6 @@ pub fn row_to_settings(row: &Row) -> Result<Settings, rusqlite::Error> {
         sync_startup_delay_minutes: row.get::<_, i64>(21).unwrap_or(15),
         minimize_to_tray: row.get::<_, i32>(22).unwrap_or(0) != 0,
         show_countdown_cards: row.get::<_, i32>(23).unwrap_or(1) != 0,
+        prefer_xwayland: row.get(24)?,
     })
 }

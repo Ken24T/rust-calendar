@@ -348,9 +348,7 @@ impl CalendarApp {
             &mut self.show_settings_dialog,
         );
 
-        if response.show_ribbon_changed || response.saved {
-            self.show_ribbon = self.settings.show_ribbon;
-        }
+        self.show_ribbon = response.show_ribbon;
 
         if response.saved {
             self.apply_theme_from_db(ctx);

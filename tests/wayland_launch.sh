@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Native Wayland smoke test on Mint. The compositor runs inside a private X
-# server. The calendar itself has no X display, so XWayland cannot mask failure.
+# Native Wayland and optional XWayland smoke tests inside a private X server.
 set -euo pipefail
-if (( $# != 1 )); then
-    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar" >&2
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && $2 != --xwayland ]]; then
+    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland]" >&2
     exit 2
 fi
 binary=$(realpath -- "$1")
 [[ -x $binary && -f $binary ]] || { echo "Missing executable $binary" >&2; exit 1; }
-for tool in dbus-run-session xvfb-run xauth muffin; do
+tools=(dbus-run-session xvfb-run xauth muffin)
+if [[ ${2:-} == --xwayland ]]; then
+    tools+=(Xwayland mcookie cc)
+fi
+for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 # Keep runtime paths short enough for Unix domain sockets. Never use the
@@ -21,10 +24,11 @@ if ! env -i PATH="$PATH" HOME="$profile" XDG_RUNTIME_DIR="$profile/run" \
     XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" \
     XDG_CACHE_HOME="$profile/cache" TMPDIR="$profile/tmp" LANG=C.UTF-8 \
     GIO_USE_VFS=local GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
-    timeout --kill-after=4s 45s dbus-run-session -- xvfb-run -a \
+    timeout --kill-after=4s 120s dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1680x1060x24 -nolisten tcp' \
-    bash -seu -o pipefail -- "$binary" > session.log 2>&1 <<'NESTED'
-muffin --nested --wayland --no-x11 --sm-disable &
+    bash -seu -o pipefail -- "$binary" "${2:-}" > session.log 2>&1 <<'NESTED'
+app=$1
+muffin --nested --wayland --no-x11 --sm-disable </dev/null &
 wm=$!
 trap 'kill "$wm" 2>/dev/null || true; wait "$wm" || true' EXIT
 for _ in {1..120}; do
@@ -40,8 +44,62 @@ done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo 'No Wayland socket.' >&2; exit 1; }
 unset DISPLAY
 export XDG_SESSION_TYPE=wayland
-timeout --kill-after=2s 20s "$1" --check-launch > window.log
-grep -qx 'Rust Calendar launch OK' window.log
+export RUST_LOG=rust_calendar::ui_egui::app::lifecycle=info
+check_backend() {
+    local backend=$1
+    shift
+    if ! timeout --kill-after=2s 16s "$app" --check-launch "$@" </dev/null >window.log 2>&1 ||
+        ! grep -qx 'Rust Calendar launch OK' window.log ||
+        ! grep -Fq "Calendar window backend $backend" window.log; then
+        tail -20 window.log
+        return 1
+    fi
+    kill -0 "$wm"
+    echo "Verified $backend with DISPLAY=${DISPLAY:-unset} ${*:-default}"
+}
+check_backend Wayland
+check_backend Wayland --x11
+DISPLAY=:65533 check_backend Wayland --x11
+[[ $2 == --xwayland ]] || exit 0
+
+# Require authentication from the first connection. The server chooses a free
+# display number and reports it only when ready to accept clients.
+cookie=$(mcookie)
+auth=$PWD/xauth
+touch "$auth"
+xauth -f "$auth" add :0 . "$cookie"
+Xwayland -noreset -displayfd 3 -geometry 1480x940 -nolisten tcp -auth "$auth" \
+    -shm 3>display.txt </dev/null &
+xwayland=$!
+trap 'kill "$xwayland" "$wm" 2>/dev/null || true; wait "$xwayland" "$wm" || true' EXIT
+for _ in {1..120}; do
+    kill -0 "$xwayland"
+    [[ -s display.txt ]] && break
+    sleep .1
+done
+read -r number <display.txt
+[[ $number =~ ^[0-9]+$ ]]
+export DISPLAY=":$number" XAUTHORITY="$auth"
+xauth -f "$auth" add "$DISPLAY" . "$cookie"
+check_backend Wayland
+# Keep a working nested compositor even if the outer login is X11.
+XDG_SESSION_TYPE=x11 check_backend Wayland
+check_backend X11 --x11
+check_backend Wayland --x11 --native-wayland
+# Model a minimal Linux desktop with X11 but no keyboard extension library.
+# Only the test process sees these two deliberately incomplete libraries.
+mkdir missing-xkb
+echo 'int stub(void) {return 0;}' | cc -fPIC -shared -x c - -o missing-xkb/libxkbcommon-x11.so.0
+ln -s libxkbcommon-x11.so.0 missing-xkb/libxkbcommon-x11.so
+LD_LIBRARY_PATH="$PWD/missing-xkb" check_backend Wayland --x11
+if env -u WAYLAND_DISPLAY LD_LIBRARY_PATH="$PWD/missing-xkb" \
+    timeout --kill-after=2s 16s "$app" --check-launch </dev/null >window.log 2>&1; then
+    echo 'Missing X11 keyboard library went undetected.' >&2
+    exit 1
+fi
+grep -Fq 'libxkbcommon-x11-0' window.log
+echo 'Verified X11 keyboard dependency error'
+kill -0 "$xwayland"
 NESTED
 then
     tail -30 session.log >&2
@@ -51,4 +109,5 @@ if [[ -n $(find "$profile" -name calendar.db -print -quit) ]]; then
     echo 'Launch check unexpectedly created a calendar database.' >&2
     exit 1
 fi
-echo 'Rust Calendar rendered and exited on native Wayland without creating a database.'
+grep '^Verified ' session.log
+echo 'No calendar database was created.'

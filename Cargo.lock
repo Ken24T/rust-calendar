@@ -4805,7 +4805,9 @@ dependencies = [
  "urlencoding",
  "webbrowser",
  "windows 0.54.0",
+ "winit",
  "x11rb",
+ "xkbcommon-dl",
  "zeroize",
 ]
 

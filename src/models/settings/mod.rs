@@ -29,6 +29,9 @@ pub struct Settings {
     pub sync_startup_delay_minutes: i64,
     pub minimize_to_tray: bool,
     pub show_countdown_cards: bool,
+    /// Linux only. Other platforms preserve this value when saving settings.
+    #[serde(default)]
+    pub prefer_xwayland: bool,
 }
 
 impl Default for Settings {
@@ -58,6 +61,7 @@ impl Default for Settings {
             sync_startup_delay_minutes: 15,
             minimize_to_tray: false,
             show_countdown_cards: true,
+            prefer_xwayland: false,
         }
     }
 }

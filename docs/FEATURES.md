@@ -105,7 +105,8 @@ A summary of the features available in Rust Calendar.
 
 ## System Tray
 
-- On Windows and X11, closing the calendar can hide it to a working tray.
+- On Windows, X11 and XWayland, closing the calendar can hide it to a working tray.
+- On Linux, select XWayland per calendar to restore saved positions on a Wayland desktop.
 - Native Wayland requests minimisation. Restore the window from the taskbar
   or window switcher. Tray support varies by desktop.
 - Countdown cards, notifications and scheduled sync continue in the background.

@@ -43,6 +43,8 @@ packages=(
     libssl-dev
     libayatana-appindicator3-dev
     libxdo-dev
+    # winit loads this at runtime on X11 and XWayland, including in Xvfb.
+    libxkbcommon-x11-0
 )
 
 if [[ "${1:-}" == "--dry-run" ]]; then

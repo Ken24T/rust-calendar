@@ -134,14 +134,16 @@ The presentation layer. Everything here is egui-specific.
 main.rs
   │  #![windows_subsystem = "windows"]   ← hides console on Windows release
   │  Configure logging with sensitive HTTP and keyring diagnostics suppressed
-  │  CalendarApp::prepare()              [ui_egui/app/lifecycle.rs]
+  │  CalendarApp::prepare_desktop()      [ui_egui/app/lifecycle.rs]
   │  ├─ Database::open_calendar(path)    ← lock or request existing window
   │  ├─ Back up existing data, then initialise the schema in a transaction
   │  ├─ Move legacy credentials into the desktop store when available
-  │  └─ Return an app creator to eframe::run_native
+  │  └─ Load settings once and return the display preference and app creator
+  │  Choose the Linux display before eframe::run_native creates its event loop
   ▼
-CalendarApp::load_ui(ctx, database, backend)      [ui_egui/app/lifecycle.rs]
-  ├─ Load Settings, CalendarTheme
+CalendarApp::load_ui_with_settings(ctx, database, backend, settings)
+  ├─ Use the actual display handle for tray and placement decisions
+  ├─ Load CalendarTheme
   ├─ Create AppContext (&'static Database + services)
   ├─ Initialise state: AppState, EventDialogState, CountdownUiState
   ├─ Create CalendarSyncScheduler
@@ -228,6 +230,10 @@ See [credential migration and recovery](GOOGLE_OAUTH_SETUP.md#recover-a-connecti
 - **Linux** uses Secret Service for credentials. X11 and XWayland support
   placement and tray hiding with a working panel. Native Wayland uses
   minimisation and leaves card placement and stacking to the compositor.
+  On Wayland, `src/linux_display.rs` checks the local X server and keyboard
+  library only when XWayland is requested. An unavailable server or missing
+  library leaves the calendar on native Wayland. A command-line selection
+  applies to one launch. See [display settings](USER_GUIDE.md#use-xwayland-for-this-calendar).
 - **Windows** uses the Windows SDK for desktop resources, Win32 window
   helpers and Credential Manager for secrets.
 - **macOS** has a Keychain backend. Desktop builds and packaging are unverified.

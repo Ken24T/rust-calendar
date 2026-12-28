@@ -534,7 +534,8 @@ provider responses. The manual profile below runs separately.
 ```bash
 tests/linux_install.sh
 cargo build --release --locked
-LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a \
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 \
+  LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a \
   -s '-screen 0 1400x950x24 -nolisten tcp' \
   tests/linux_install.sh "$PWD/target/release/rust-calendar"
 ```
@@ -548,22 +549,38 @@ The final command also checks the real release executable
 and needs `xvfb`, `xauth`, `dbus-daemon` and a software OpenGL driver. The
 `--check-launch` flag renders a frame against an empty in-memory calendar.
 
-On Mint with Muffin and the same test dependencies, run a separate native
-Wayland check. It starts a nested compositor on an isolated X server and
-removes the X display from the app's environment. It uses a temporary home
-and private D-Bus session and checks that no database file was created.
+The Linux dependency helper installs `libxkbcommon-x11-0`. X11 startup
+needs it even on a virtual display. The window library loads it at runtime,
+so checking the executable with `ldd` alone can miss this dependency.
+
+On Mint with Muffin, the first test below starts a nested compositor with
+a private home, D-Bus session and virtual display. It verifies the native
+Wayland handle with a missing or invalid X display. The second also needs
+`Xwayland` with shared memory support, `mcookie` and a C compiler. It tests
+native selection with both displays available, the X11 override, return to
+native Wayland and a missing X11 keyboard library. Both tests check that the
+in-memory launch created no calendar database file.
 
 ```bash
 tests/wayland_launch.sh target/release/rust-calendar
+tests/wayland_launch.sh target/release/rust-calendar --xwayland
 ```
+
+On a disposable Wayland profile, toggle the [XWayland option](USER_GUIDE.md#use-xwayland-for-this-calendar).
+Cancel once and reopen Settings to check the previous value. Then save, fully
+exit and reopen. Check **Help → About → Display** for X11. A second launch
+must keep the existing calendar open. Exit and try `--native-wayland` once,
+then reopen normally to verify the saved preference survived.
 
 For the X11 monitor test, also install Metacity, `wmctrl`, `xrandr` (in
 `x11-xserver-utils`) and Python 3. The script creates a private Xvfb display,
-D-Bus session and test calendar. It opens the app with a missing second
-screen, adds that screen, removes it again and checks saved positions after
-exit. It exercises one and two individual cards, the shared container and
-two category containers. The optional second argument sets a 125% scale,
-as used by the Linux stable job. Unit tests also cover 150% and 200%.
+D-Bus session and test calendar. It first simulates an X11 login with a
+stale Wayland socket and verifies that startup succeeds. It then opens the
+app without the saved second screen, adds and removes that screen again and
+checks the saved positions after exit. It exercises one and two individual
+cards, the shared container and two category containers. The optional
+second argument sets a 125% scale, as used by the Linux stable job. Unit
+tests also cover 150% and 200%.
 
 ```bash
 tests/linux_monitors.sh target/release/rust-calendar

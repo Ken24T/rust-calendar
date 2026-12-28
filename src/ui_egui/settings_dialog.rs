@@ -1,6 +1,10 @@
+mod draft;
+#[cfg(target_os = "linux")]
+mod xwayland;
+
 use crate::models::settings::Settings;
 use crate::services::database::Database;
-use crate::services::settings::SettingsService;
+pub use draft::SettingsDialogState;
 use egui::{Color32, RichText};
 
 use super::settings_calendar_sync;
@@ -10,35 +14,25 @@ const MAX_CARD_DIMENSION: f32 = 600.0;
 
 pub struct SettingsDialogResponse {
     pub saved: bool,
-    pub show_ribbon_changed: bool,
-}
-
-/// Re-export calendar sync state as the settings dialog state.
-pub type SettingsDialogState = settings_calendar_sync::CalendarSyncState;
-
-impl SettingsDialogResponse {
-    fn new(saved: bool, show_ribbon_changed: bool) -> Self {
-        Self {
-            saved,
-            show_ribbon_changed,
-        }
-    }
+    pub show_ribbon: bool,
 }
 
 /// Render the settings dialog
 pub fn render_settings_dialog(
     ctx: &egui::Context,
-    settings: &mut Settings,
+    committed: &mut Settings,
     database: &Database,
     dialog_state: &mut SettingsDialogState,
     show_dialog: &mut bool,
 ) -> SettingsDialogResponse {
-    let mut saved = false;
-    let mut error_message: Option<String> = None;
-    let mut show_ribbon_changed = false;
-
-    settings_calendar_sync::poll_sync_result(ctx, dialog_state);
-
+    let mut save = false;
+    settings_calendar_sync::poll_sync_result(ctx, &mut dialog_state.sync);
+    let draft = dialog_state
+        .draft
+        .get_or_insert_with(|| draft::Draft::new(committed));
+    draft.refresh(committed);
+    let settings = &mut draft.values;
+    let sync = &mut dialog_state.sync;
     let mut dialog_open = *show_dialog;
 
     egui::Window::new("Settings")
@@ -51,12 +45,6 @@ pub fn render_settings_dialog(
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                // Display errors if any
-                if let Some(ref error) = error_message {
-                    ui.colored_label(Color32::RED, RichText::new(error).strong());
-                    ui.add_space(8.0);
-                }
-
                 // Two-column layout with right-aligned labels and left-aligned values
                 let label_width = 180.0;
 
@@ -351,24 +339,30 @@ pub fn render_settings_dialog(
                         .on_hover_text("Display ISO week numbers on calendar views");
                 });
 
-                let ribbon_response = ui
-                    .horizontal(|ui| {
-                        ui.add_space(label_width);
-                        ui.checkbox(&mut settings.show_ribbon, "Show ribbon")
-                    })
-                    .inner;
-
-                if ribbon_response.changed() {
-                    show_ribbon_changed = true;
-                }
+                ui.horizontal(|ui| {
+                    ui.add_space(label_width);
+                    ui.checkbox(&mut settings.show_ribbon, "Show ribbon");
+                });
 
                 ui.horizontal(|ui| {
                     ui.add_space(label_width);
                     ui.checkbox(&mut settings.minimize_to_tray, "Minimise to system tray on close")
                         .on_hover_text(
                             "Keep countdown cards and sync running when you close the calendar. \
-                             On Wayland, the calendar minimises to the taskbar. Use File → Exit to quit.",
+                             On native Wayland, the calendar minimises to the taskbar. Use Exit in the File menu to quit.",
                         );
+                });
+
+                #[cfg(target_os = "linux")]
+                ui.horizontal(|ui| {
+                    ui.add_space(label_width);
+                    ui.vertical(|ui| {
+                        xwayland::compatibility_option(
+                            ui,
+                            &mut settings.prefer_xwayland,
+                            dialog_state.wayland_desktop,
+                        );
+                    });
                 });
 
                 ui.add_space(16.0);
@@ -463,7 +457,7 @@ pub fn render_settings_dialog(
                     label_width,
                     settings,
                     database,
-                    dialog_state,
+                    sync,
                 );
 
                 ui.add_space(16.0);
@@ -472,38 +466,7 @@ pub fn render_settings_dialog(
 
                 // Action buttons
                 ui.horizontal(|ui| {
-                    if ui.button("💾 Save").clicked() {
-                        // Validate settings before saving
-                        if settings.first_day_of_work_week > settings.last_day_of_work_week {
-                            error_message =
-                                Some("First day of work week must be before last day".to_string());
-                        } else if !is_valid_time_format(&settings.default_event_start_time) {
-                            error_message =
-                                Some("Invalid default start time format (use HH:MM)".to_string());
-                        } else if !is_valid_card_dimension(settings.default_card_width) {
-                            error_message = Some(format!(
-                                "Default card width must be between {:.0} and {:.0} px",
-                                MIN_CARD_DIMENSION, MAX_CARD_DIMENSION
-                            ));
-                        } else if !is_valid_card_dimension(settings.default_card_height) {
-                            error_message = Some(format!(
-                                "Default card height must be between {:.0} and {:.0} px",
-                                MIN_CARD_DIMENSION, MAX_CARD_DIMENSION
-                            ));
-                        } else {
-                            // Save settings
-                            let service = SettingsService::new(database);
-                            match service.update(settings) {
-                                Ok(_) => {
-                                    *show_dialog = false;
-                                    saved = true;
-                                }
-                                Err(e) => {
-                                    error_message = Some(format!("Failed to save settings: {}", e));
-                                }
-                            }
-                        }
-                    }
+                    save = ui.button("💾 Save").clicked();
 
                     if ui.button("✖ Cancel").clicked() {
                         *show_dialog = false;
@@ -515,24 +478,26 @@ pub fn render_settings_dialog(
                         .button(RichText::new("↺ Reset to Defaults").color(Color32::LIGHT_BLUE))
                         .clicked()
                     {
-                        let previous = settings.show_ribbon;
                         *settings = Settings::default();
-                        if settings.show_ribbon != previous {
-                            show_ribbon_changed = true;
-                        }
                     }
                 });
+                if let Some(error) = &dialog_state.error {
+                    ui.colored_label(Color32::RED, RichText::new(error).strong());
+                }
             });
         });
 
-    if !dialog_open {
+    let saved = save && dialog_state.save(committed, database);
+    if saved || !dialog_open || !*show_dialog {
         *show_dialog = false;
+        dialog_state.discard();
     }
-
-    if !*show_dialog {
-        dialog_state.clear_private_drafts();
-    }
-    SettingsDialogResponse::new(saved, show_ribbon_changed)
+    // Preview the ribbon while editing without changing saved settings.
+    let show_ribbon = dialog_state
+        .draft
+        .as_ref()
+        .map_or(committed.show_ribbon, |draft| draft.values.show_ribbon);
+    SettingsDialogResponse { saved, show_ribbon }
 }
 
 /// Convert weekday number to name

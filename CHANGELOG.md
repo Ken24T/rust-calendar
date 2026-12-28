@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On Wayland desktops, a calendar can use XWayland for window placement
+  and tray hiding after restart. Native Wayland remains the default.
 - The Linux installer stages and checks each build, keeps the previous
   executable and supports `--validate` and `--rollback`.
 - Help → About identifies the build and active calendar file. Windows
@@ -30,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancelling Settings discards unsaved preferences. Failed saves keep the
+  draft open for correction. Changes made through the View menu are preserved.
+- Switching from Wayland to X11 no longer prevents startup when a previous
+  session leaves an unused Wayland socket behind.
+- Linux setup includes the X11 keyboard library needed for desktop startup.
+  The calendar falls back to native Wayland when XWayland lacks that library.
 - Calendar and countdown windows recover when a monitor is disconnected
   on X11, XWayland and Windows. Reconnecting restores the saved layout.
   Reset Card Positions includes category containers. Opening several

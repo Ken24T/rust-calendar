@@ -25,6 +25,7 @@ if ! env -i PATH="$PATH" HOME="$profile" XDG_RUNTIME_DIR="$profile/run" \
     python3 -u - "$app" 2>desktop.log <<'PY'
 import os
 from pathlib import Path
+import socket
 import sqlite3
 import subprocess as sp
 import sys
@@ -83,6 +84,16 @@ try:
         time.sleep(.1)
     assert wm.poll() is None
     command("xrandr", "--setmonitor", "primary", "1440/336x1080/241+0+0", "screen")
+    # A previous Wayland login can leave a socket file and WAYLAND_DISPLAY
+    # in an X11 session. No compositor is listening on this socket.
+    stale = Path(os.environ["XDG_RUNTIME_DIR"]) / "wayland-stale"
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(stale))
+    output = sp.check_output([app, "--check-launch"], timeout=12, text=True,
+                             env=dict(os.environ, WAYLAND_DISPLAY=stale.name))
+    assert "Rust Calendar launch OK" in output
+    assert not list(Path.cwd().rglob("calendar.db"))
+    print("X11 startup recovered from a stale Wayland socket")
     # Let this build create its own schema in the isolated profile.
     proc = sp.Popen([app])
     wait_for(proc, 1)

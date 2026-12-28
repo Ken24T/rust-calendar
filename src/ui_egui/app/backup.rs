@@ -49,11 +49,11 @@ impl CalendarApp {
     fn restore_calendar(&mut self, ctx: &egui::Context, path: &Path) -> Result<()> {
         // Settings may have been closed while a manual sync or sign-in ran.
         // The scheduler cannot start another worker during this UI callback.
-        settings_calendar_sync::poll_sync_result(ctx, &mut self.state.settings_dialog_state);
+        settings_calendar_sync::poll_sync_result(ctx, &mut self.state.settings_dialog_state.sync);
         ensure!(
             !self.calendar_sync_in_progress
                 && self.calendar_sync_result_rx.is_none()
-                && !self.state.settings_dialog_state.has_active_worker(),
+                && !self.state.settings_dialog_state.sync.has_active_worker(),
             "Wait for calendar sync or sign-in to finish, then try again."
         );
         let database = self.context.database();

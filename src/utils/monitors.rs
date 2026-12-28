@@ -4,6 +4,14 @@
 #[cfg(target_os = "linux")]
 pub mod x11;
 
+/// XWayland windows have an X11 handle but still run on a Wayland desktop.
+#[cfg(target_os = "linux")]
+pub fn wayland_session() -> bool {
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|key| std::env::var(key).is_ok_and(|name| !name.is_empty()))
+}
+
 /// An active X11 monitor or a Windows working area.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MonitorRect {
@@ -109,7 +117,7 @@ pub use platform::enumerate_monitors;
 #[cfg(not(target_os = "windows"))]
 pub fn enumerate_monitors() -> Vec<MonitorRect> {
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some() {
+    if !wayland_session() && std::env::var_os("DISPLAY").is_some() {
         return x11::X11Monitors::default().read();
     }
     Vec::new()

@@ -8,6 +8,9 @@ use rust_calendar::ui_egui::CalendarApp;
 
 use eframe::egui;
 
+#[cfg(target_os = "linux")]
+mod linux_display;
+
 fn load_icon() -> Option<egui::IconData> {
     let icon_bytes = include_bytes!("../assets/icons/663353.png");
 
@@ -37,15 +40,14 @@ fn load_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
-    let arg = std::env::args_os().nth(1);
-    if arg
-        .as_deref()
-        .is_some_and(|s| s == "--version" || s == "-V")
-    {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
         println!("{}", rust_calendar::build_info::version());
         return Ok(());
     }
-    let check = arg.as_deref().is_some_and(|s| s == "--check-launch");
+    let check = args.iter().any(|arg| arg == "--check-launch");
+    #[cfg(target_os = "linux")]
+    linux_display::sanitize_display_environment();
     // Suppress request and desktop diagnostics that may contain sign-in data.
     env_logger::Builder::from_default_env()
         .filter_module("oauth2", log::LevelFilter::Off)
@@ -58,7 +60,7 @@ fn main() -> eframe::Result<()> {
         .filter_module("hyper", log::LevelFilter::Warn)
         .init();
 
-    let result = run_calendar(check);
+    let result = run_calendar(check, &args);
     if check {
         return result;
     }
@@ -73,16 +75,16 @@ fn main() -> eframe::Result<()> {
     result
 }
 
-fn run_calendar(check: bool) -> eframe::Result<()> {
+fn run_calendar(check: bool, args: &[std::ffi::OsString]) -> eframe::Result<()> {
     log::info!("Starting Rust Calendar Application (egui version)");
 
     let prepared = if check {
-        CalendarApp::prepare_launch_check().map(Some)
+        CalendarApp::prepare_launch_check().map(|creator| Some((creator, false)))
     } else {
-        CalendarApp::prepare()
+        CalendarApp::prepare_desktop().map(|app| app.map(|app| (app.creator, app.prefer_xwayland)))
     };
-    let creator = match prepared {
-        Ok(Some(creator)) => creator,
+    let (creator, prefer_xwayland) = match prepared {
+        Ok(Some(launch)) => launch,
         Ok(None) => {
             log::info!("This calendar is already open");
             return Ok(());
@@ -105,18 +107,14 @@ fn run_calendar(check: bool) -> eframe::Result<()> {
         viewport = viewport.with_icon(icon);
     }
 
-    // Follow winit's pre-launch display selection. A covered Wayland card can
-    // block the shared GL thread indefinitely while waiting for a frame callback.
-    // Let egui schedule repaints instead of waiting inside each surface swap.
-    let wayland = cfg!(target_os = "linux")
-        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-            .iter()
-            .any(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()));
     let options = eframe::NativeOptions {
         viewport,
-        vsync: !wayland,
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    let options = linux_display::configure(options, prefer_xwayland, args)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = (prefer_xwayland, args);
 
     if check {
         return eframe::run_native(

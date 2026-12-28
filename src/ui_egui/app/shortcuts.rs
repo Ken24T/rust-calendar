@@ -17,7 +17,8 @@ impl CalendarApp {
                     self.event_dialog_recurrence = None;
                     self.event_to_edit = None;
                 } else if self.show_settings_dialog {
-                    self.state.settings_dialog_state.clear_private_drafts();
+                    self.state.settings_dialog_state.discard();
+                    self.show_ribbon = self.settings.show_ribbon;
                     self.show_settings_dialog = false;
                 } else if self.state.show_search_dialog {
                     self.state.show_search_dialog = false;

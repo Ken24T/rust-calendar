@@ -4,6 +4,34 @@ use rust_calendar::services::settings::SettingsService;
 use tempfile::tempdir;
 
 #[test]
+fn xwayland_is_opt_in_after_migration_and_persists_on_restart() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("calendar.db");
+    {
+        let db = Database::new(path.to_str().unwrap()).unwrap();
+        db.initialize_schema().unwrap();
+        // Recreate the previous schema with a non-default tray preference.
+        db.connection()
+            .execute_batch(
+                "ALTER TABLE settings DROP COLUMN prefer_xwayland;
+                 UPDATE settings SET minimize_to_tray=1 WHERE id=1;",
+            )
+            .unwrap();
+        db.initialize_schema().unwrap();
+        let service = SettingsService::new(&db);
+        let mut settings = service.get().unwrap();
+        assert!(settings.minimize_to_tray);
+        assert!(!settings.prefer_xwayland);
+        settings.prefer_xwayland = true;
+        service.update(&settings).unwrap();
+    }
+    let db = Database::new(path.to_str().unwrap()).unwrap();
+    db.initialize_schema().unwrap();
+    let settings = SettingsService::new(&db).get().unwrap();
+    assert!(settings.minimize_to_tray && settings.prefer_xwayland);
+}
+
+#[test]
 fn test_settings_persistence() {
     let directory = tempdir().expect("Failed to create test directory");
     let test_db_path = directory.path().join("calendar.db");

@@ -20,9 +20,20 @@ use directories::ProjectDirs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// The window system must be chosen before eframe creates its first window.
+pub struct PreparedCalendar {
+    pub creator: eframe::AppCreator,
+    pub prefer_xwayland: bool,
+}
+
 impl CalendarApp {
     /// Claim the calendar before eframe creates any windows.
     pub fn prepare() -> anyhow::Result<Option<eframe::AppCreator>> {
+        Ok(Self::prepare_desktop()?.map(|launch| launch.creator))
+    }
+
+    /// Read the display preference only after acquiring the calendar lock.
+    pub fn prepare_desktop() -> anyhow::Result<Option<PreparedCalendar>> {
         let Some(db) = Database::open_calendar(&calendar_path())? else {
             return Ok(None);
         };
@@ -30,7 +41,11 @@ impl CalendarApp {
         if legacy.exists() {
             CountdownService::migrate_json_to_database(&legacy, db.connection())?;
         }
-        Ok(Some(Self::creator(db)))
+        let settings = SettingsService::new(&db).get()?;
+        Ok(Some(PreparedCalendar {
+            prefer_xwayland: settings.prefer_xwayland,
+            creator: Self::creator(db, settings),
+        }))
     }
 
     /// The installer exercises the normal UI without reading a profile,
@@ -38,17 +53,21 @@ impl CalendarApp {
     pub fn prepare_launch_check() -> anyhow::Result<eframe::AppCreator> {
         let db = Database::new(":memory:")?;
         db.initialize_schema()?;
-        Ok(Self::creator(db))
+        let settings = SettingsService::new(&db).get()?;
+        Ok(Self::creator(db, settings))
     }
 
-    fn creator(db: Database) -> eframe::AppCreator {
+    fn creator(db: Database, settings: Settings) -> eframe::AppCreator {
         Box::new(move |cc| {
+            let backend = WindowBackend::detect(cc);
+            log::info!("Calendar window backend {backend:?}");
             // The app and its services share this connection for the process lifetime.
             let database = Box::leak(Box::new(db));
-            Ok(Box::new(Self::load_ui(
+            Ok(Box::new(Self::load_ui_with_settings(
                 &cc.egui_ctx,
                 database,
-                WindowBackend::detect(cc),
+                backend,
+                settings,
             )?))
         })
     }
@@ -59,6 +78,15 @@ impl CalendarApp {
         window_backend: WindowBackend,
     ) -> anyhow::Result<Self> {
         let settings = SettingsService::new(database).get()?;
+        Self::load_ui_with_settings(ctx, database, window_backend, settings)
+    }
+
+    fn load_ui_with_settings(
+        ctx: &egui::Context,
+        database: &'static Database,
+        window_backend: WindowBackend,
+        settings: Settings,
+    ) -> anyhow::Result<Self> {
         let mut countdown_service = CountdownService::load_from_database(database.connection())?;
         log::info!(
             "Loaded settings: default_card_width={}, default_card_height={}",
@@ -135,6 +163,14 @@ impl CalendarApp {
             tray_original_exstyle: 0,
         };
 
+        #[cfg(target_os = "linux")]
+        {
+            // The Wayland client may have consumed WAYLAND_SOCKET. XWayland
+            // also needs the option enabled so users can switch back.
+            app.state.settings_dialog_state.wayland_desktop = window_backend
+                == WindowBackend::Wayland
+                || crate::utils::monitors::wayland_session();
+        }
         app.apply_theme_from_db(ctx);
         Self::configure_fonts(ctx);
         app.focus_on_current_time_if_visible();
