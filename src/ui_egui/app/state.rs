@@ -58,7 +58,7 @@ pub struct AppState {
     pub pending_root_geometry: Option<CountdownCardGeometry>,
     pub date_picker_state: DatePickerState,
     pub(super) displays: super::displays::Displays,
-    pub(super) root_settling: u8,
+    pub(super) root_placement: super::geometry::RootPlacement,
     /// Flag to apply theme on next frame (set when theme changed from menu)
     pub pending_theme_apply: bool,
 }
@@ -87,7 +87,7 @@ impl AppState {
             pending_root_geometry,
             date_picker_state: DatePickerState::default(),
             displays: Default::default(),
-            root_settling: 0,
+            root_placement: Default::default(),
             pending_theme_apply: false,
         }
     }

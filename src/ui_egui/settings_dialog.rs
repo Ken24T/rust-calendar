@@ -40,10 +40,14 @@ pub fn render_settings_dialog(
         .resizable(true)
         .default_width(550.0)
         .default_height(720.0)
-        .min_height(680.0)
+        .min_height(220.0)
+        .max_height((ctx.screen_rect().height() - 48.0).max(220.0))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            if let Some(error) = &dialog_state.error {
+                ui.colored_label(Color32::RED, RichText::new(error).strong());
+            }
+            super::dialogs::scroll_form(ui, |ui| {
                 // Two-column layout with right-aligned labels and left-aligned values
                 let label_width = 180.0;
 
@@ -458,30 +462,22 @@ pub fn render_settings_dialog(
                     database,
                     sync,
                 );
+            });
 
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                save = ui.button("💾 Save").clicked();
 
-                // Action buttons
-                ui.horizontal(|ui| {
-                    save = ui.button("💾 Save").clicked();
+                if ui.button("✖ Cancel").clicked() {
+                    *show_dialog = false;
+                }
 
-                    if ui.button("✖ Cancel").clicked() {
-                        *show_dialog = false;
-                    }
+                ui.add_space(20.0);
 
-                    ui.add_space(20.0);
-
-                    if ui
-                        .button(RichText::new("↺ Reset to Defaults").color(Color32::LIGHT_BLUE))
-                        .clicked()
-                    {
-                        *settings = Settings::default();
-                    }
-                });
-                if let Some(error) = &dialog_state.error {
-                    ui.colored_label(Color32::RED, RichText::new(error).strong());
+                if ui
+                    .button(RichText::new("↺ Reset to Defaults").color(Color32::LIGHT_BLUE))
+                    .clicked()
+                {
+                    *settings = Settings::default();
                 }
             });
         });

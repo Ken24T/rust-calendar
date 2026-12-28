@@ -586,9 +586,11 @@ then reopen normally to verify the saved preference survived.
 For the X11 monitor test, also install Metacity, `wmctrl`, `xrandr` (in
 `x11-xserver-utils`) and Python 3. The script creates a private Xvfb display,
 D-Bus session and test calendar. It first simulates an X11 login with a
-stale Wayland socket and verifies that startup succeeds. It then opens the
-app without the saved second screen, adds and removes that screen again and
-checks the saved positions after exit. It exercises one and two individual
+stale Wayland socket and verifies that startup succeeds. It then opens
+a saved calendar window on a smaller display and checks that the window
+fits. Enlarging the display must restore its original size without a restart.
+The test also adds and removes a second display and checks the saved
+positions after exit. It exercises one and two individual
 cards, the shared container and two category containers. The optional
 second argument sets a 125% scale, as used by the Linux stable job. Unit
 tests also cover 150% and 200%.

@@ -11,14 +11,11 @@ use super::state::EventDialogState;
 use super::widgets::{indented_row, labeled_row, parse_hex_color};
 use super::{render_date_time, render_recurrence};
 
-/// Changes to apply to a linked countdown card
+/// Only display controls edited here. The saved event supplies the time,
+/// description and colour through the shared event synchronisation path.
 #[derive(Debug, Clone)]
 pub struct CountdownCardChanges {
     pub card_id: CountdownCardId,
-    pub description: Option<String>,
-    pub color: Option<String>,
-    pub start_date: chrono::NaiveDate,
-    pub start_time: chrono::NaiveTime,
     pub always_on_top: bool,
     pub title_font_size: f32,
     pub days_font_size: f32,
@@ -67,10 +64,11 @@ pub fn render_event_dialog(
     .resizable(true)
     .default_width(600.0)
     .default_height(750.0)
-    .min_height(720.0)
+    .min_height(220.0)
+    .max_height((ctx.screen_rect().height() - 48.0).max(220.0))
     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
     .show(ctx, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        crate::ui_egui::dialogs::scroll_form(ui, |ui| {
             render_error_banner(ui, state);
             render_warning_banner(ui, state);
             render_basic_information_section(ui, state, database, countdown_categories);
@@ -78,11 +76,8 @@ pub fn render_event_dialog(
             render_appearance_section(ui, state);
             render_recurrence::render_recurrence_section(ui, state, settings);
             render_countdown_card_section(ui, state);
-            let action = render_action_buttons(ui, state, database, show_dialog);
-            if action.saved_event.is_some() {
-                result = action;
-            }
         });
+        result = render_action_buttons(ui, state, database, show_dialog);
     });
 
     if !dialog_open {
@@ -381,25 +376,10 @@ fn render_action_buttons(
         }
     });
 
-    // Add padding below buttons
-    ui.add_space(16.0);
-
     // Build card changes if there's a linked card and we saved successfully
     let card_changes = if saved_event.is_some() {
         state.linked_card.as_ref().map(|card| CountdownCardChanges {
             card_id: card.card_id,
-            description: if state.description.is_empty() {
-                None
-            } else {
-                Some(state.description.clone())
-            },
-            color: if state.color.is_empty() {
-                None
-            } else {
-                Some(state.color.clone())
-            },
-            start_date: state.date,
-            start_time: state.start_time,
             always_on_top: card.always_on_top,
             title_font_size: card.visuals.title_font_size,
             days_font_size: card.visuals.days_font_size,

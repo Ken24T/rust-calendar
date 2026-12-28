@@ -64,6 +64,23 @@ impl Displays {
         })
     }
 
+    /// The main window needs its controls and status bar on screen. A saved
+    /// origin can be valid even when its previous size no longer fits.
+    pub(super) fn root_target(&self, ctx: &Context, saved: Geometry) -> Geometry {
+        let (scale, screen, frame) = ctx.input(|i| {
+            let v = i.viewport();
+            let frame = v
+                .outer_rect
+                .zip(v.inner_rect)
+                .map(|(outer, inner)| outer.size() - inner.size())
+                .filter(|size| size.is_finite() && size.x >= 0.0 && size.y > 0.0)
+                // Before the first configure, frame extents may be missing.
+                .unwrap_or(egui::vec2(16.0, 48.0));
+            (i.pixels_per_point(), v.monitor_size, frame)
+        });
+        fit_root(&self.monitors, scale, screen, frame, saved)
+    }
+
     /// egui saves positions in the points of each window's own viewport.
     pub(super) fn place(
         &self,
@@ -86,6 +103,63 @@ impl Displays {
         });
         place(&self.monitors, scale, saved, index)
     }
+}
+
+fn fit_root(
+    monitors: &[MonitorRect],
+    scale: f32,
+    screen: Option<egui::Vec2>,
+    frame: egui::Vec2,
+    saved: Geometry,
+) -> Geometry {
+    if !scale.is_finite() || scale <= 0.0 {
+        return saved;
+    }
+    let mut target = place(monitors, scale, saved, 0);
+    let window = egui::Rect::from_min_size(
+        egui::pos2(target.x, target.y),
+        egui::vec2(target.width, target.height) + frame,
+    );
+    // Choose the output containing most of the window, including for
+    // negative origins, monitor gaps and layouts with different resolutions.
+    let bounds = monitors
+        .iter()
+        .map(|m| {
+            egui::Rect::from_min_size(
+                egui::pos2(m.x, m.y) / scale,
+                egui::vec2(m.width, m.height) / scale,
+            )
+        })
+        .max_by(|a, b| {
+            let overlap = |r: &egui::Rect| {
+                let common = r.intersect(window);
+                if common.is_positive() {
+                    common.area()
+                } else {
+                    0.0
+                }
+            };
+            overlap(a).total_cmp(&overlap(b))
+        });
+    // Native Wayland supplies a logical monitor size but no global position.
+    let Some(size) = bounds.map(|r| r.size()).or(screen) else {
+        return target;
+    };
+    let room = size - frame;
+    if !room.is_finite() || room.x < 1.0 || room.y < 1.0 {
+        return target;
+    }
+    target.width = target.width.min(room.x);
+    target.height = target.height.min(room.y);
+    if let Some(rect) = bounds {
+        target.x = target
+            .x
+            .clamp(rect.left(), rect.left() + (room.x - target.width));
+        target.y = target
+            .y
+            .clamp(rect.top(), rect.top() + (room.y - target.height));
+    }
+    target
 }
 
 /// Keep the original layout in the database. Only the viewport uses this

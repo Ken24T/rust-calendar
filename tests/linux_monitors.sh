@@ -76,6 +76,19 @@ def close(proc):
     assert proc.wait(timeout=6) == 0
     return time.monotonic() - start
 
+def primary(width, height):
+    command("xrandr", "--delmonitor", "primary")
+    command("xrandr", "--setmonitor", "primary", f"{width}/336x{height}/241+0+0", "screen")
+
+def wait_for_calendar_size(proc, matches):
+    deadline = time.monotonic() + 9
+    while time.monotonic() < deadline:
+        rows = windows(proc)
+        if len(rows) == 1 and matches(int(rows[0][5]), int(rows[0][6])):
+            return
+        time.sleep(0.1)
+    raise AssertionError(("calendar did not fit the display", rows))
+
 wm = sp.Popen(["metacity", "--sm-disable", "--no-composite"])
 try:
     for _ in range(60):
@@ -122,6 +135,23 @@ try:
         assert migrated.execute("SELECT next_card_id FROM countdown_settings").fetchone() == (42,)
     migrated.close()
     print("Only the installed calendar imported the original countdown settings")
+    # The origin remains on screen while the old right and bottom edges do
+    # not. Restore the original dimensions on a larger display without a restart.
+    saved_size = (1275 / scale, 880 / scale)
+    with sqlite3.connect(db) as conn:
+        conn.execute("""UPDATE countdown_settings SET app_window_x=40,app_window_y=45,
+                        app_window_width=?,app_window_height=?""", saved_size)
+    primary(1120, 760)
+    proc = sp.Popen([app])
+    wait_for_calendar_size(proc, lambda w, h: 950 <= w <= 1120 and 600 <= h <= 730)
+    time.sleep(0.6)
+    primary(1440, 1080)
+    wait_for_calendar_size(proc, lambda w, h: abs(w-1275) <= 2 and abs(h-880) <= 2)
+    close(proc)
+    dimensions = conn.execute("SELECT app_window_width,app_window_height FROM countdown_settings").fetchone()
+    assert all(abs(a-b) <= 1 for a, b in zip(dimensions, saved_size)), dimensions
+    conn.close()
+    print("A smaller display temporarily fitted the calendar and preserved its saved size")
     with sqlite3.connect(db) as conn:
         conn.execute("UPDATE settings SET minimize_to_tray=0, show_countdown_cards=1")
         conn.execute("""INSERT INTO countdown_cards(event_title,start_at,geometry_x,geometry_y)

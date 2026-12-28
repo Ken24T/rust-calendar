@@ -92,3 +92,77 @@ fn native_wayland_leaves_placement_to_the_compositor() {
         saved
     );
 }
+
+#[test]
+fn scaled_main_window_fits_inside_the_panel_and_frame_then_restores() {
+    let saved = Geometry {
+        x: 45.0,
+        y: 32.0,
+        width: 1200.0,
+        height: 975.0,
+    };
+    let panel = MonitorRect {
+        x: 0.0,
+        y: 38.0,
+        width: 1366.0,
+        height: 688.0,
+    };
+    let frame = egui::vec2(16., 48.);
+    for scale in [1., 1.25, 1.5, 2.] {
+        let placed = fit_root(&[panel], scale, None, frame, saved);
+        assert!(placed.x >= 0. && placed.y * scale >= 37.99);
+        assert!((placed.x + placed.width + frame.x) * scale <= 1366.01);
+        assert!((placed.y + placed.height + frame.y) * scale <= 726.01);
+        assert_eq!(fit_root(&[panel], scale, None, frame, placed), placed);
+    }
+    assert_eq!(fit_root(&[screen(0., 0.)], 1., None, frame, saved), saved);
+}
+
+#[test]
+fn native_wayland_fits_size_without_replacing_saved_coordinates() {
+    let saved = Geometry {
+        x: -1300.0,
+        y: 32.0,
+        width: 1200.0,
+        height: 975.0,
+    };
+    let frame = egui::vec2(16., 48.);
+    let target = fit_root(&[], 2., Some(egui::vec2(960., 540.)), frame, saved);
+    assert_eq!(
+        target,
+        Geometry {
+            width: 944.,
+            height: 492.,
+            ..saved
+        }
+    );
+    assert_eq!(fit_root(&[], 2., None, frame, saved), saved);
+}
+
+#[test]
+fn root_fit_keeps_the_selected_monitor_and_its_negative_origin() {
+    let screens = [
+        screen(0., 0.),
+        MonitorRect {
+            x: -1600.,
+            y: 60.,
+            width: 1600.,
+            height: 840.,
+        },
+    ];
+    let saved = Geometry {
+        x: -1200.,
+        y: 100.,
+        width: 1000.,
+        height: 1000.,
+    };
+    let placed = fit_root(&screens, 1.25, None, egui::vec2(12., 40.), saved);
+    assert_eq!(
+        placed,
+        Geometry {
+            y: 48.,
+            height: 632.,
+            ..saved
+        }
+    );
+}

@@ -11,6 +11,9 @@ use crate::models::settings::Settings;
 use crate::services::database::Database;
 use crate::ui_egui::theme::CalendarTheme;
 
+#[cfg(test)]
+mod tests;
+
 /// Width of the week number column
 const WEEK_NUMBER_WIDTH: f32 = 35.0;
 
@@ -174,7 +177,13 @@ impl MonthView {
         // Calculate how many weeks are needed for this month
         // Total cells needed = days before month start + days in month
         let total_cells = first_weekday + days_in_month;
-        let weeks_needed = (total_cells + 6) / 7; // Ceiling division
+        let weeks_needed = (total_cells + 6) / 7;
+
+        // Budget every week, including the last partial row on short screens.
+        let row_height = (ui.available_height() / weeks_needed as f32 - spacing)
+            .floor()
+            .clamp(24.0, 80.0);
+        let cell_size = Vec2::new(col_width, row_height);
 
         // Build calendar grid (dynamic number of rows based on month)
         let mut day_counter = 1 - first_weekday;
@@ -210,7 +219,7 @@ impl MonthView {
                         if let Some(date) = week_date {
                             let week_num = date.iso_week().week();
                             ui.allocate_ui_with_layout(
-                                Vec2::new(WEEK_NUMBER_WIDTH, 80.0),
+                                Vec2::new(WEEK_NUMBER_WIDTH, row_height),
                                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                                 |ui| {
                                     egui::Frame::none()
@@ -233,7 +242,7 @@ impl MonthView {
                         if day_counter < 1 || day_counter > days_in_month {
                             // Empty cell for days outside current month
                             let (rect, _response) =
-                                ui.allocate_exact_size(Vec2::new(col_width, 80.0), Sense::hover());
+                                ui.allocate_exact_size(cell_size, Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, palette.empty_bg);
                         } else {
                             // Day cell
@@ -246,14 +255,7 @@ impl MonthView {
 
                             let is_today = date == today;
 
-                            // Calculate weekend based on first_day_of_week
-                            // If Sunday is first day (0), weekend is days 0 and 6
-                            // If Monday is first day (1), weekend is days 5 and 6 (Sat, Sun)
-                            let day_of_week = (date.weekday().num_days_from_sunday() as i32
-                                - settings.first_day_of_week as i32
-                                + 7)
-                                % 7;
-                            let is_weekend = day_of_week == 5 || day_of_week == 6;
+                            let is_weekend = date.weekday().num_days_from_monday() >= 5;
 
                             // Get events for this day
                             let day_events: Vec<&Event> = events
@@ -278,7 +280,7 @@ impl MonthView {
                                     countdown_requests,
                                     active_countdown_events,
                                     palette,
-                                    col_width,
+                                    cell_size,
                                 );
 
                             // Check if we need to switch views

@@ -94,7 +94,9 @@ fn run_calendar(check: bool, args: &[std::ffi::OsString]) -> eframe::Result<()> 
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1200.0, 800.0])
-        .with_min_inner_size([800.0, 600.0])
+        // A scaled laptop panel may have less than 600 logical points
+        // between the title bar and desktop panel.
+        .with_min_inner_size([640.0, 400.0])
         .with_title(if check {
             "Rust Calendar launch check"
         } else {

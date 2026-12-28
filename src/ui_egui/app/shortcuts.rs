@@ -1,5 +1,6 @@
 use super::state::ViewType;
 use super::CalendarApp;
+use egui::{Key, Modifiers};
 
 impl CalendarApp {
     pub(super) fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
@@ -7,8 +8,10 @@ impl CalendarApp {
         // This prevents view shortcuts from firing while typing
         let is_typing = ctx.wants_keyboard_input();
 
-        ctx.input(|i| {
-            if i.key_pressed(egui::Key::Escape) {
+        // A fast press and release can both arrive in one frame. Use the
+        // modifiers attached to each key event, even if Ctrl is now up.
+        ctx.input_mut(|i| {
+            if i.key_pressed(Key::Escape) {
                 if self.show_event_dialog {
                     self.show_event_dialog = false;
                     self.event_dialog_state = None;
@@ -36,7 +39,7 @@ impl CalendarApp {
                 return;
             }
 
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::N) && !self.show_event_dialog {
+            if i.consume_key(Modifiers::CTRL, Key::N) && !self.show_event_dialog {
                 self.show_event_dialog = true;
                 self.event_dialog_date = Some(self.current_date);
                 self.event_dialog_time = None;
@@ -44,36 +47,34 @@ impl CalendarApp {
                 self.event_to_edit = None;
             }
 
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::F) && !self.state.show_search_dialog {
+            if i.consume_key(Modifiers::CTRL, Key::F) && !self.state.show_search_dialog {
                 self.state.show_search_dialog = true;
             }
 
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::T) {
+            if i.consume_key(Modifiers::CTRL, Key::T) {
                 self.jump_to_today();
             }
 
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::S) {
+            if i.consume_key(Modifiers::CTRL, Key::S) {
                 self.show_settings_dialog = true;
             }
 
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::B) {
+            if i.consume_key(Modifiers::CTRL, Key::B) {
                 self.create_calendar_backup();
             }
 
-            // Ctrl+Z to undo
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift {
+            // Consume the more specific shortcut first. egui allows
+            // extra Shift for a plain Ctrl shortcut.
+            if i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z)
+                || i.consume_key(Modifiers::CTRL, Key::Y)
+            {
+                self.perform_redo();
+            } else if i.consume_key(Modifiers::CTRL, Key::Z) {
                 self.perform_undo();
             }
 
-            // Ctrl+Y or Ctrl+Shift+Z to redo
-            if (i.modifiers.ctrl && i.key_pressed(egui::Key::Y))
-                || (i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::Z))
-            {
-                self.perform_redo();
-            }
-
             // Ctrl+\ to toggle sidebar
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Backslash) {
+            if i.consume_key(Modifiers::CTRL, Key::Backslash) {
                 self.toggle_sidebar();
             }
 
@@ -88,37 +89,37 @@ impl CalendarApp {
 
             if !any_dialog_open {
                 // D for Day view
-                if i.key_pressed(egui::Key::D) && !i.modifiers.ctrl {
+                if i.consume_key(Modifiers::NONE, Key::D) {
                     self.current_view = ViewType::Day;
                     self.focus_on_current_time_if_visible();
                 }
                 // W for Week view
-                if i.key_pressed(egui::Key::W) && !i.modifiers.ctrl {
+                if i.consume_key(Modifiers::NONE, Key::W) {
                     self.current_view = ViewType::Week;
                     self.focus_on_current_time_if_visible();
                 }
                 // K for Work Week view (W is taken)
-                if i.key_pressed(egui::Key::K) && !i.modifiers.ctrl {
+                if i.consume_key(Modifiers::NONE, Key::K) {
                     self.current_view = ViewType::WorkWeek;
                     self.focus_on_current_time_if_visible();
                 }
                 // M for Month view
-                if i.key_pressed(egui::Key::M) && !i.modifiers.ctrl {
+                if i.consume_key(Modifiers::NONE, Key::M) {
                     self.current_view = ViewType::Month;
                 }
 
                 // Arrow key navigation
-                if i.key_pressed(egui::Key::ArrowLeft) {
+                if i.key_pressed(Key::ArrowLeft) {
                     self.navigate_previous();
                 }
-                if i.key_pressed(egui::Key::ArrowRight) {
+                if i.key_pressed(Key::ArrowRight) {
                     self.navigate_next();
                 }
 
-                if i.key_pressed(egui::Key::ArrowUp) {
+                if i.key_pressed(Key::ArrowUp) {
                     self.navigate_up();
                 }
-                if i.key_pressed(egui::Key::ArrowDown) {
+                if i.key_pressed(Key::ArrowDown) {
                     self.navigate_down();
                 }
             }

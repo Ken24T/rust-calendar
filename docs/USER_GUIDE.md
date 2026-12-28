@@ -9,8 +9,9 @@ When you first launch Rust Calendar, you'll see a month view with today's date
 highlighted. The sidebar on the left shows a mini calendar, today's events, and
 upcoming events.
 
-Your data is stored locally in a SQLite database — there are no accounts,
-logins, or cloud services. Everything stays on your machine.
+Rust Calendar stores events in a local SQLite database. You can use it
+offline without an account. Optional subscriptions download events, and
+writable Google calendars also send your edits to Google.
 
 ## Calendar Views
 
@@ -24,6 +25,10 @@ shortcuts (when no dialog is open):
 
 Navigate between periods with `←` and `→` arrow keys, or press `Ctrl+T` to
 jump back to today.
+
+Month view fits the weeks to the available height. If a day has more
+events than fit, the count beside its date shows how many are hidden.
+Hover over the count to see those events or click it to open Day view.
 
 ## Creating Events
 
@@ -59,7 +64,8 @@ The dialog will show a warning banner if the event overlaps with existing events
 ### Editing events
 
 Double-click an event in any view to open it for editing. For past events, the
-date and time fields are read-only.
+date and time fields are read-only. In the event editor and Settings, the
+action buttons stay at the bottom while you scroll through the fields.
 
 ### Deleting events
 
@@ -123,6 +129,8 @@ until an event starts. You can:
   the calendar and countdown windows onto a connected screen. Reconnecting
   the monitor restores their saved positions. While the monitor is missing,
   moving a recovered window leaves its saved position intact.
+- The main window also shrinks temporarily if the saved size is too large
+  for a smaller screen or a higher display scale.
 - To keep cards on the primary screen, choose **View → Countdown Cards →
   Reset Card Positions**. This resets sizes and positions for individual
   cards, the shared container and category containers. Native Wayland

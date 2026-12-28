@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The calendar temporarily fits a smaller or scaled display when the saved
+  window is too large. Event and Settings buttons stay visible as you scroll.
+- Month view keeps the last week in view on short screens. Extra events are
+  counted beside the date, and clicking the count opens Day view. Weekend
+  shading follows Saturday and Sunday for any first day of the week.
+- Delete in the event editor opens a confirmation. Renaming an event keeps
+  custom countdown labels, notes and targets, including countdowns to its end.
+- Fast keyboard shortcuts use the keys held down at the time of the press.
 - Scheduled sync catches up once after sleep and honours Google's retry
   delay even when other calendars take longer to finish syncing. A rate
   limit during upload leaves the remaining edits queued.

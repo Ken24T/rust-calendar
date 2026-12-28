@@ -132,7 +132,6 @@ impl CalendarApp {
             let countdown_service = self.context.countdown_service_mut();
             countdown_service.sync_title_for_event(event_id, event.title.clone());
             countdown_service.sync_title_override_for_event(event_id, location_label);
-            countdown_service.sync_comment_for_event(event_id, event.description.clone());
             countdown_service.sync_event_color_for_event(event_id, event_color);
             if !event.is_recurring() {
                 countdown_service.sync_event_window(event_id, event.start, event.end);

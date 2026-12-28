@@ -1,7 +1,6 @@
 use super::countdown::OpenEventDialogRequest;
 use super::CalendarApp;
 use crate::models::event::Event;
-use crate::services::countdown::RgbaColor;
 use crate::services::event::EventService;
 use crate::ui_egui::commands::{CreateEventCommand, UpdateEventCommand};
 use crate::ui_egui::dialogs::backup_manager::render_backup_manager_dialog;
@@ -16,8 +15,10 @@ use crate::ui_egui::event_dialog::{
 };
 use crate::ui_egui::settings_dialog::render_settings_dialog;
 use crate::ui_egui::views::CountdownRequest;
-use chrono::{Local, NaiveDateTime, TimeZone};
+use chrono::Local;
 
+#[cfg(test)]
+mod tests;
 mod theme_handling;
 
 impl CalendarApp {
@@ -213,6 +214,14 @@ impl CalendarApp {
                 let cmd = CreateEventCommand::new(event.clone());
                 self.undo_manager.push(Box::new(cmd));
             } else if let Some(old) = old_event {
+                // Preserve independent notes when editing unrelated fields.
+                if old.description != event.description {
+                    if let Some(id) = event.id {
+                        self.context
+                            .countdown_service_mut()
+                            .sync_comment_for_event(id, event.description.clone());
+                    }
+                }
                 // Existing event updated - push UpdateEventCommand
                 let cmd = UpdateEventCommand::new(old, event.clone());
                 self.undo_manager.push(Box::new(cmd));
@@ -243,25 +252,6 @@ impl CalendarApp {
     /// Apply changes from the unified event dialog to the linked countdown card
     fn apply_countdown_card_changes(&mut self, changes: CountdownCardChanges) {
         let service = self.context.countdown_service_mut();
-
-        // Update title override if different from event title
-        service.set_title_override(changes.card_id, None); // Clear override, use event title
-
-        // Update comment (synced with event description)
-        service.set_comment(changes.card_id, changes.description);
-
-        // Update start_at from date + time
-        let naive_dt = NaiveDateTime::new(changes.start_date, changes.start_time);
-        if let Some(start_at) = Local.from_local_datetime(&naive_dt).single() {
-            service.set_start_at(changes.card_id, start_at);
-        }
-
-        // Update color if provided
-        if let Some(color_hex) = changes.color {
-            if let Some(rgba) = RgbaColor::from_hex_str(&color_hex) {
-                service.set_title_bg_color(changes.card_id, rgba);
-            }
-        }
 
         // Update card-specific visuals
         service.set_always_on_top(changes.card_id, changes.always_on_top);
