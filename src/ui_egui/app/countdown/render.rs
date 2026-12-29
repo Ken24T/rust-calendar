@@ -133,7 +133,7 @@ pub(super) fn render_countdown_card_ui(
             return CardUiAction::None;
         }
         let response = ui.interact(rect, ui.make_persistent_id(card.id.0), egui::Sense::click());
-        render_card_content(ui, card, &response, style, false)
+        render_card_content(ui, card, &response, style, false, |_| {})
     };
     let action = if class == ViewportClass::Embedded {
         egui::Window::new(card.effective_title())

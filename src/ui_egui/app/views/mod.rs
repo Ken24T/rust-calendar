@@ -73,17 +73,7 @@ impl CalendarApp {
             }
 
             // Clickable heading - double-click to go to today
-            let heading_text = format!(
-                "{} View - {}",
-                match self.current_view {
-                    ViewType::Day => "Day",
-                    ViewType::Week => "Week",
-                    ViewType::WorkWeek => "Work Week",
-                    ViewType::Month => "Month",
-                },
-                self.current_date.format("%B %Y")
-            );
-            let heading_response = ui.heading(&heading_text);
+            let heading_response = ui.heading(self.current_date.format("%B %Y").to_string());
             if heading_response.double_clicked() {
                 self.jump_to_today();
             }

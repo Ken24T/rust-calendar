@@ -107,6 +107,17 @@ impl CountdownService {
         }
     }
 
+    pub fn category_toolbars_visible(&self) -> bool {
+        !self.category_toolbars_hidden
+    }
+
+    pub fn set_category_toolbars_visible(&mut self, visible: bool) {
+        if self.category_toolbars_visible() != visible {
+            self.category_toolbars_hidden = !visible;
+            self.dirty = true;
+        }
+    }
+
     pub fn container_geometry(&self) -> Option<CountdownCardGeometry> {
         self.container_geometry
     }

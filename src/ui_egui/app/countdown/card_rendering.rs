@@ -117,6 +117,7 @@ pub(super) fn render_card_content(
     response: &egui::Response,
     style: &CardStyle,
     is_being_dragged: bool,
+    window_menu: impl FnOnce(&mut egui::Ui),
 ) -> CardUiAction {
     let ratio = style.scale.ratio;
     let rect = response.rect;
@@ -246,6 +247,7 @@ pub(super) fn render_card_content(
     // Context menu for the card
     response.context_menu(|ui| {
         style.scale.style(ui);
+        window_menu(ui);
         if card.event_id.is_some() && ui.button("📝 Edit event...").clicked() {
             action = CardUiAction::OpenEventDialog;
             ui.close_menu();

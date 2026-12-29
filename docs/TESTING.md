@@ -629,6 +629,17 @@ file and display backend in **Help → About**. Check that the file belongs
 to the test profile before changing settings. Use a disposable subscription
 and record the time of the last sync run.
 
+- **Category toolbars** — Create two visible categories and a third
+  collapsed category. Right-click a card and select **Hide toolbars**.
+  Both expanded windows should use the extra space for cards. The folded
+  category should disappear. Restart and choose **Show toolbars** from
+  a card in the other category. Check that the third window returns
+  folded. Repeat using **View → Countdown Cards → Show Category Toolbars**.
+  Confirm the saved window sizes, sort order and card membership are intact.
+  On Cinnamon Wayland, restart with the calendar open and again minimised.
+  Wait for the title bars to appear and check the card area keeps its
+  height. Resize the window and verify the new size on the next launch.
+
 - **Closing countdown windows** — Put two cards in one category window.
   Enable close to tray, close and restore the main calendar three times,
   then close the category window. Only that window should minimise.
@@ -639,8 +650,9 @@ and record the time of the last sync run.
 
 - **Independent scales** — With a countdown open, press `Ctrl+S`. In **View**,
   set **Calendar scale** to 150% and **Countdown scale** to 100%. Check
-  both rows are reachable on a small window. Preview 125% for countdowns
-  and check that only the card window grows. Cancel and check its size.
+  both rows are reachable on a small window. The right end of the status
+  bar should show 150%. Preview 125% for countdowns and check that only
+  the cards grow. Cancel and check the percentage and card size revert.
   Repeat, save, fully exit and reopen. Verify both values. Press `Ctrl+0`
   and check the calendar returns to 100% while countdowns stay at 125%.
   Repeat with individual, shared and category windows. Test the category

@@ -588,6 +588,9 @@ pub struct CountdownPersistedState {
     /// Display mode for countdown cards (Individual Windows or Container)
     #[serde(default)]
     pub display_mode: CountdownDisplayMode,
+    /// One preference for the toolbar in every category window.
+    #[serde(default)]
+    pub category_toolbars_hidden: bool,
     /// Container window geometry (position and size)
     #[serde(default)]
     pub container_geometry: Option<CountdownCardGeometry>,

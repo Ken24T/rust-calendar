@@ -80,6 +80,24 @@ fn labels_at_scale(
 }
 
 #[test]
+fn calendar_heading_shows_only_the_month_and_year_in_every_view() {
+    let ctx = Context::default();
+    let mut app = calendar(&ctx);
+    app.settings.show_sidebar = false;
+    for view in [
+        ViewType::Day,
+        ViewType::Week,
+        ViewType::WorkWeek,
+        ViewType::Month,
+    ] {
+        app.current_view = view;
+        let visible = labels(&ctx, &mut app, 1024., 720.);
+        assert!(visible.iter().any(|(text, _)| text == "May 2026"));
+        assert!(!visible.iter().any(|(text, _)| text.contains("View - ")));
+    }
+}
+
+#[test]
 fn narrow_month_keeps_filters_and_every_column_inside_the_calendar() {
     let ctx = Context::default();
     let mut app = calendar(&ctx);
@@ -219,6 +237,36 @@ fn selecting_a_long_source_does_not_resize_the_grid() {
 }
 
 #[test]
+fn status_bar_tracks_live_calendar_zoom_on_scaled_displays() {
+    let ctx = Context::default();
+    let mut app = calendar(&ctx);
+    app.current_view = ViewType::WorkWeek;
+    app.settings.countdown_scale_percent = 125;
+    // A settings preview changes the live zoom before Save. Cancel restores it.
+    for percent in [100, 105, 150, 80, 100] {
+        let zoom = percent as f32 / 100.;
+        ctx.set_zoom_factor(zoom);
+        let expected = format!("{percent}%");
+        for (width, scale) in [(640., 1.25), (1024., 2.), (1541., 1.)] {
+            let visible = labels_at_scale(&ctx, &mut app, width / zoom, 400., scale);
+            let mut row: Vec<_> = visible
+                .iter()
+                .filter(|(_, rect)| rect.center().y > 376.)
+                .collect();
+            row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            assert_eq!(row.last().unwrap().0, expected, "{width}: {row:?}");
+            assert!(
+                row.iter().any(|(text, _)| text.contains("Saved")),
+                "{row:?}"
+            );
+            for pair in row.windows(2) {
+                assert!(!pair[0].1.intersects(pair[1].1), "{pair:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn status_text_does_not_overlap_on_scaled_displays() {
     let ctx = Context::default();
     let mut app = calendar(&ctx);
@@ -239,7 +287,7 @@ fn status_text_does_not_overlap_on_scaled_displays() {
             .filter(|(_, r)| r.center().y > 501.)
             .collect();
         row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
-        for expected in ["May", "today", "Saved"] {
+        for expected in ["May", "today", "Saved", "100%"] {
             assert!(
                 row.iter().any(|(text, _)| text.contains(expected)),
                 "{expected} at {width}: {row:?}"

@@ -111,8 +111,12 @@ impl WindowBackend {
         const INITIAL_LAYOUT_FRAME: u64 = 3;
         let frame = ctx.frame_nr();
         let key = ctx.viewport_id().0.with("initial_window_size");
+        let pending = key.with("decoration_delay");
         if frame == 0 {
-            ctx.data_mut(|data| data.remove::<egui::Vec2>(key));
+            ctx.data_mut(|data| {
+                data.remove::<egui::Vec2>(key);
+                data.remove::<(egui::Vec2, f64)>(pending);
+            });
         }
         if frame < INITIAL_LAYOUT_FRAME {
             ctx.request_repaint();
@@ -121,17 +125,32 @@ impl WindowBackend {
         let Some(saved) = previous.filter(|g| g.is_plausible()) else {
             return Some(current);
         };
+        let target = egui::vec2(saved.width, saved.height);
         if !super::geometry::geometry_changed(saved, current) {
+            // Cinnamon sometimes configures the title bar a few frames after
+            // the window first reports its requested size.
+            if frame == INITIAL_LAYOUT_FRAME {
+                let until = ctx.input(|input| input.time) + 0.35;
+                ctx.data_mut(|data| data.insert_temp(pending, (target, until)));
+            }
             return Some(current);
         }
 
         let size = egui::vec2(current.width, current.height);
-        if frame == INITIAL_LAYOUT_FRAME {
+        // Allow one late height correction for the same startup size. A new
+        // zoom, a width change or a later manual resize ends that allowance.
+        let late_decoration = ctx
+            .data_mut(|data| data.remove_temp::<(egui::Vec2, f64)>(pending))
+            .is_some_and(|(original, until)| {
+                original == target
+                    && (size.x - target.x).abs() <= 1.
+                    && size.y < target.y
+                    && ctx.input(|input| input.time) <= until
+            });
+        if frame == INITIAL_LAYOUT_FRAME || late_decoration {
             ctx.data_mut(|data| data.insert_temp(key, size));
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                saved.width,
-                saved.height,
-            )));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+            ctx.request_repaint();
             return None;
         }
         // Muffin may send the same initial size again on a focus change.
@@ -187,6 +206,72 @@ mod tests {
             .position(ViewportBuilder::default(), saved)
             .position
             .is_none());
+    }
+
+    #[test]
+    fn late_wayland_title_bar_does_not_shrink_a_saved_countdown_on_restart() {
+        let saved = CountdownCardGeometry {
+            width: 247.,
+            height: 373.,
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let mut commands = Vec::new();
+        let mut measurement = None;
+        for frame in 0..10 {
+            let height = match frame {
+                5 | 6 => 338.,
+                9 => 301.,
+                _ => 373.,
+            };
+            let input = RawInput {
+                time: Some(frame as f64 * 0.04),
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(247., height))),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                measurement = WindowBackend::Wayland.measure(ctx, Some(saved));
+            });
+            if matches!(frame, 5 | 6) {
+                assert!(measurement.is_none());
+            }
+            commands.extend(output.viewport_output[&ViewportId::ROOT].commands.clone());
+        }
+        assert_eq!(commands, [ViewportCommand::InnerSize(vec2(247., 373.))]);
+        assert_eq!(measurement.unwrap().height, 301.);
+    }
+
+    #[test]
+    fn wayland_accepts_the_first_manual_resize_after_startup() {
+        let saved = CountdownCardGeometry {
+            width: 247.,
+            height: 373.,
+            ..Default::default()
+        };
+        for (time, size) in [(1., vec2(247., 338.)), (0.1, vec2(268., 338.))] {
+            let ctx = Context::default();
+            for frame in 0..5 {
+                let initial = frame < 4;
+                let input = RawInput {
+                    time: Some(if initial { frame as f64 * 0.01 } else { time }),
+                    screen_rect: Some(Rect::from_min_size(
+                        pos2(0., 0.),
+                        if initial { vec2(247., 373.) } else { size },
+                    )),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    let measured = WindowBackend::Wayland.measure(ctx, Some(saved));
+                    if !initial {
+                        let rect = measured.unwrap();
+                        assert_eq!(vec2(rect.width, rect.height), size);
+                    }
+                });
+                assert!(output.viewport_output[&ViewportId::ROOT]
+                    .commands
+                    .is_empty());
+            }
+        }
     }
 
     #[test]

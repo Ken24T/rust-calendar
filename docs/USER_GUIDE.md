@@ -175,14 +175,22 @@ listing each category so you can choose the target container.
 Countdown cards can be organised into named categories (containers). Open
 **Edit → Manage Countdown Categories…** to create, edit, or delete categories.
 
-Each container has:
+Right-click any card and choose **Hide toolbars** to give the cards
+more space in all category windows. Right-click again and choose
+**Show toolbars** to bring the controls back. The choice survives a
+restart. If every category is collapsed, restore the toolbars from
+**View → Countdown Cards → Show Category Toolbars**. Collapsed categories
+stay folded and reappear when you show the toolbars.
 
-- A **collapsible header** (▶/▼ toggle) with a stopwatch and card count
+Each category window has these controls when the toolbar is visible.
+
+- Use **▶** or **▼** to expand or collapse the cards in that category.
 - **Date** and **Manual** buttons with the active mode highlighted in blue.
   Narrow windows show a single button that switches between the two modes.
 - A **➕ quick-add** button to create a new card directly in that container
-- A **template** selection and **layout orientation** — configured in the
-  "Card Defaults" section when editing a category
+
+Select a **template** and **layout orientation** under **Card Defaults**
+when editing a category.
 
 **Date** keeps cards in order of event start time. To change their order
 in a category, choose **Manual**. Drag a card by its title or number and
@@ -381,7 +389,8 @@ fall entirely on hidden days take up no space above the time grid.
 Choose two independent percentages in **Edit → Settings → View**.
 
 - **Calendar scale** changes the calendar, menus and settings dialogs.
-  The keyboard zoom shortcuts change this value only.
+  The right end of the status bar shows the current percentage, including
+  previews. Hover over it for the keyboard shortcuts.
 - **Countdown scale** changes the size of individual cards, shared windows
   and category windows, including the text and controls. It starts at 100%.
   For example, set the calendar to 150% and keep countdowns at 100% to

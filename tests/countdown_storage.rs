@@ -68,6 +68,31 @@ fn migration_rolls_back_every_card_and_retries_without_duplicates() {
 }
 
 #[test]
+fn category_toolbar_preference_survives_upgrade_and_restart() {
+    let db = calendar();
+    let conn = db.connection();
+    conn.execute_batch("ALTER TABLE countdown_settings DROP COLUMN category_toolbars_hidden")
+        .unwrap();
+    db.initialize_schema().unwrap();
+    let mut service = CountdownService::load_from_database(conn).unwrap();
+    assert!(service.category_toolbars_visible());
+    service.set_category_toolbars_visible(true);
+    assert!(!service.is_dirty());
+    service.set_category_toolbars_visible(false);
+    assert!(service.is_dirty());
+    service.save_to_database(conn).unwrap();
+    db.initialize_schema().unwrap();
+    let mut reopened = CountdownService::load_from_database(conn).unwrap();
+    assert!(!reopened.category_toolbars_visible());
+    assert!(!CountdownService::from_snapshot(reopened.snapshot()).category_toolbars_visible());
+    reopened.set_category_toolbars_visible(true);
+    reopened.save_to_database(conn).unwrap();
+    assert!(CountdownService::load_from_database(conn)
+        .unwrap()
+        .category_toolbars_visible());
+}
+
+#[test]
 fn moving_the_window_does_not_rewrite_unedited_records() {
     let db = calendar();
     let conn = db.connection();

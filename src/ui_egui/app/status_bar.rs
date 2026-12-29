@@ -4,7 +4,7 @@
 //! - Current view type and date
 //! - Event counts (today's events + visible period events)
 //! - Next upcoming event with countdown
-//! - Save/sync status indicator
+//! - Calendar zoom and save/sync status
 //! - Contextual keyboard shortcuts based on current state
 
 use super::state::ViewType;
@@ -138,10 +138,16 @@ impl CalendarApp {
         }
     }
 
-    /// Render right side of status bar: save status, next event, keyboard hints
+    /// Render the current zoom, save status, next event and keyboard hints
     fn render_status_right(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         // Allocate essential information from the right edge first. A long
         // sync message or event title must never cover the date or search.
+        // Use the live calendar zoom so previews and cancellation are visible
+        // independently of the monitor scale and countdown settings.
+        let zoom = ui.ctx().zoom_factor() * 100.0;
+        ui.label(RichText::new(format!("{zoom:.0}%")).small())
+            .on_hover_text("Calendar zoom\nCtrl++ to zoom in, Ctrl+− to zoom out, Ctrl+0 to reset");
+        ui.separator();
         self.render_save_status(ui, is_dark);
         ui.separator();
         self.render_calendar_sync_status(ui, is_dark);

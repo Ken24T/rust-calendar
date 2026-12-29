@@ -47,6 +47,7 @@ impl CountdownUiState {
         if service.display_mode() == CountdownDisplayMode::Container {
             show(ContainerWindow {
                 category: None,
+                toolbar_visible: false,
                 cards,
                 saved: service.container_geometry(),
                 card_size,
@@ -58,7 +59,12 @@ impl CountdownUiState {
             }
             for category in service.categories() {
                 let mut group = groups.remove(&category.id).unwrap_or_default();
-                if group.is_empty() && !category.is_collapsed {
+                // A collapsed category consists only of its toolbar. Keep its
+                // collapsed state when hiding it, without exposing its cards.
+                let toolbar_visible = service.category_toolbars_visible();
+                if (category.is_collapsed && !toolbar_visible)
+                    || (!category.is_collapsed && group.is_empty())
+                {
                     continue;
                 }
                 if category.sort_mode == ContainerSortMode::Date {
@@ -67,6 +73,7 @@ impl CountdownUiState {
                 let size = egui::vec2(category.default_card_width, category.default_card_height);
                 show(ContainerWindow {
                     category: Some(category),
+                    toolbar_visible,
                     cards: group,
                     saved: category.container_geometry,
                     card_size: size.max(card_size),
@@ -136,6 +143,10 @@ impl CountdownUiState {
                 service.set_card_category(card, target);
             }
             ToggleCollapse(id) => service.toggle_category_collapsed(id),
+            SetToolbarsVisible(visible) => {
+                service.set_category_toolbars_visible(visible);
+                ctx.request_repaint();
+            }
             SetSortMode(id, mode) => service.set_category_sort_mode(id, mode),
             QuickAddCard(id) => {
                 let start = Local::now() + chrono::Duration::days(7);

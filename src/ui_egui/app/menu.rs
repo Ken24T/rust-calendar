@@ -345,6 +345,18 @@ impl CalendarApp {
 
                 ui.separator();
 
+                if current_mode == CountdownDisplayMode::CategoryContainers {
+                    let service = self.context.countdown_service_mut();
+                    let mut visible = service.category_toolbars_visible();
+                    if ui
+                        .checkbox(&mut visible, "Show Category Toolbars")
+                        .changed()
+                    {
+                        service.set_category_toolbars_visible(visible);
+                        ui.close_menu();
+                    }
+                }
+
                 // Reset positions option - helpful when cards get lost on disconnected monitors
                 let card_count = self.context.countdown_service().cards().len();
                 let reset_label = if card_count > 0 {

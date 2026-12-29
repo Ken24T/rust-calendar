@@ -36,6 +36,7 @@ pub(super) enum ContainerAction {
     GeometryChanged(CountdownCardGeometry),
     /// Toggle the collapsed state of this container's category
     ToggleCollapse(CountdownCategoryId),
+    SetToolbarsVisible(bool),
     /// Set the sort mode for this container's category
     SetSortMode(CountdownCategoryId, ContainerSortMode),
     /// Quick-add a new card in this category
@@ -62,6 +63,7 @@ impl ContainerState {
 
 pub(super) struct ContainerWindow<'a> {
     pub category: Option<&'a CountdownCategory>,
+    pub toolbar_visible: bool,
     pub cards: Vec<&'a CountdownCardState>,
     pub saved: Option<CountdownCardGeometry>,
     pub card_size: Vec2,

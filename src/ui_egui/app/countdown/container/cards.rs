@@ -24,7 +24,7 @@ impl ContainerWindow<'_> {
                 layout.padding = CARD_PADDING * ratio;
                 layout.min_card_width = MIN_CARD_WIDTH * ratio;
                 layout.min_card_height = MIN_CARD_HEIGHT * ratio;
-                if let Some(cat) = self.category {
+                if let Some(cat) = self.category.filter(|_| self.toolbar_visible) {
                     render_container_header(
                         ui,
                         cat,
@@ -52,8 +52,18 @@ impl ContainerWindow<'_> {
                         egui::Sense::click_and_drag(),
                     );
                     drag.observe(&response, card.id);
-                    let clicked =
-                        render_card_content(ui, card, &response, style, drag.active(card.id));
+                    let clicked = render_card_content(
+                        ui,
+                        card,
+                        &response,
+                        style,
+                        drag.active(card.id),
+                        |ui| {
+                            if self.category.is_some() {
+                                toolbar_menu(ui, self.toolbar_visible, actions);
+                            }
+                        },
+                    );
                     if let Some(action) = card_action(card, clicked) {
                         actions.push(action);
                     }
@@ -64,6 +74,22 @@ impl ContainerWindow<'_> {
                     actions.push(action);
                 }
             });
+    }
+}
+
+fn toolbar_menu(ui: &mut egui::Ui, visible: bool, actions: &mut Vec<ContainerAction>) {
+    let label = if visible {
+        "Hide toolbars"
+    } else {
+        "Show toolbars"
+    };
+    if ui
+        .button(label)
+        .on_hover_text("Applies to all category windows")
+        .clicked()
+    {
+        actions.push(ContainerAction::SetToolbarsVisible(!visible));
+        ui.close_menu();
     }
 }
 

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Right-click a card and choose **Hide toolbars** or **Show toolbars**
+  for all category windows. Rust Calendar remembers the choice on restart.
+- Calendar headings show the month and year. The selected view stays
+  highlighted in the navigation bar. The status bar shows the current
+  calendar zoom, including live previews.
 - **Settings → View** has separate **Calendar scale** and **Countdown scale**
   controls. Preview and save each percentage from 80% to 150%. Countdowns
   start at 100% and keep their own scale when you zoom the calendar.
@@ -47,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Countdown windows keep their saved height when Cinnamon on Wayland
+  adds the title bar late during startup.
 - Clicking **×** on a countdown window minimises just that window. Grouped
   cards stay together and individual cards stay saved. Use **Delete card**
   and confirm to remove a countdown.

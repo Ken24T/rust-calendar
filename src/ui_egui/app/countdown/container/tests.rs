@@ -75,6 +75,7 @@ impl Fixture {
             .unwrap()
             .native_pixels_per_point = Some(1.25);
         let window = ContainerWindow {
+            toolbar_visible: self.service.category_toolbars_visible(),
             category: self
                 .category
                 .and_then(|id| self.service.categories().iter().find(|cat| cat.id == id)),
@@ -244,6 +245,50 @@ fn moving_the_pointer_after_release_in_the_same_frame_cannot_redirect_a_drop() {
     );
     f.start(0, true);
     assert!(f.frame(release_then_move(outside, dest)).is_empty());
+}
+
+#[test]
+fn cards_reclaim_the_toolbar_space_and_offer_a_way_to_restore_it() {
+    let mut f = Fixture::new(Some(ContainerSortMode::Manual), LayoutOrientation::Portrait);
+    let first = f.ids[0];
+    let original = f.state.layout.get_card_rect(first).unwrap();
+    for (visible, label) in [(true, "Hide toolbars"), (false, "Show toolbars")] {
+        f.service.set_category_toolbars_visible(visible);
+        f.frame(vec![]);
+        f.frame(vec![]);
+        let rect = f.state.layout.get_card_rect(first).unwrap();
+        assert_eq!(f.labels.contains_key("Manual"), visible);
+        if !visible {
+            assert!(rect.top() < original.top() && rect.height() > original.height());
+        }
+        let pos = rect.center();
+        for pressed in [true, false] {
+            f.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        f.frame(vec![]);
+        let toggle = f.labels[label];
+        f.button(toggle, true);
+        assert_eq!(
+            f.button(toggle, false),
+            [ContainerAction::SetToolbarsVisible(!visible)]
+        );
+    }
+    // The hidden toolbar must not interfere with manual ordering.
+    let [a, b, c] = f.ids;
+    let last = f.state.layout.get_card_rect(c).unwrap().center() + vec2(0., 20.);
+    f.start(0, true);
+    assert_eq!(
+        f.button(last, false),
+        [ContainerAction::ReorderCards(vec![b, c, a])]
+    );
 }
 
 #[test]
