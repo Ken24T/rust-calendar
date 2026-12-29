@@ -1,0 +1,213 @@
+//! Paint the category toolbar and cards within the current viewport.
+use super::super::card_rendering::{render_card_content, CardStyle, CardUiAction};
+use super::super::container_layout::ContainerLayout;
+use super::interaction::DragState;
+use super::{ContainerAction, ContainerWindow};
+use crate::services::countdown::{ContainerSortMode, CountdownCardState, CountdownCategory};
+
+impl ContainerWindow<'_> {
+    pub(super) fn paint(
+        &self,
+        ctx: &egui::Context,
+        layout: &mut ContainerLayout,
+        drag: &mut DragState,
+        style: &CardStyle<'_>,
+        actions: &mut Vec<ContainerAction>,
+    ) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(egui::Color32::from_gray(30)))
+            .show(ctx, |ui| {
+                if let Some(cat) = self.category {
+                    render_container_header(ui, cat, self.cards.len(), drag.dragging(), actions);
+                    if cat.is_collapsed {
+                        drag.cancel();
+                        return;
+                    }
+                }
+
+                let available = ui.available_rect_before_wrap();
+                let ids: Vec<_> = self.cards.iter().map(|card| card.id).collect();
+                layout.calculate_layout(available, &ids, self.layout().orientation);
+                for &card in &self.cards {
+                    let Some(rect) = layout.get_card_rect(card.id) else {
+                        continue;
+                    };
+                    let response = ui.interact(
+                        rect,
+                        ui.make_persistent_id(("countdown", card.id.0)),
+                        egui::Sense::click_and_drag(),
+                    );
+                    drag.observe(&response, card.id);
+                    let clicked =
+                        render_card_content(ui, card, &response, style, drag.active(card.id));
+                    if let Some(action) = card_action(card, clicked) {
+                        actions.push(action);
+                    }
+                }
+                if let Some(action) = drag.resolve(
+                    ui,
+                    layout,
+                    &ids,
+                    available,
+                    self.category,
+                    &style.categories,
+                ) {
+                    actions.push(action);
+                }
+            });
+    }
+}
+
+fn card_action(card: &CountdownCardState, action: CardUiAction) -> Option<ContainerAction> {
+    let id = card.id;
+    Some(match action {
+        CardUiAction::None => return None,
+        CardUiAction::OpenSettings => ContainerAction::OpenSettings(id),
+        CardUiAction::OpenEventDialog => ContainerAction::OpenEventDialog(id),
+        CardUiAction::GoToDate => ContainerAction::GoToDate(card.start_at.date_naive()),
+        CardUiAction::Delete => ContainerAction::DeleteCard(id),
+        CardUiAction::Refresh => ContainerAction::RefreshCard(id),
+        CardUiAction::ChangeCategory(category) => ContainerAction::ChangeCategory(id, category),
+    })
+}
+
+/// Paint the stopwatch here so the native window title needs no emoji font.
+fn stopwatch(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(15., 16.), egui::Sense::hover());
+    let center = rect.center() + egui::vec2(0., 1.5);
+    let stroke = egui::Stroke::new(1.4_f32, egui::Color32::from_gray(210));
+    let painter = ui.painter();
+    painter.circle_stroke(center, 5.6, stroke);
+    let point = |x, y| center + egui::vec2(x, y);
+    painter.line_segment([point(-1.8, -8.), point(1.8, -8.)], stroke);
+    painter.line_segment([point(0., -8.), point(0., -6.)], stroke);
+    painter.line_segment([point(4., -4.), point(5.5, -5.5)], stroke);
+    painter.line_segment([center, point(1.6, -3.2)], stroke);
+}
+
+fn sort_controls(ui: &mut egui::Ui, mode: ContainerSortMode) -> Option<ContainerSortMode> {
+    use ContainerSortMode::{Date, Manual};
+    let width = ui.available_width();
+    if width < 100. {
+        let (label, icon, next, tip) = match mode {
+            Date => (
+                "Date",
+                "📅",
+                Manual,
+                "Sorted by date. Click to enable manual reordering.",
+            ),
+            Manual => (
+                "Manual",
+                "✋",
+                Date,
+                "Manual order. Click to sort by event date.",
+            ),
+        };
+        return ui
+            .button(if width >= 58. { label } else { icon })
+            .on_hover_text(tip)
+            .clicked()
+            .then_some(next);
+    }
+
+    let mut change = None;
+    for (choice, label, hint) in [
+        (
+            Manual,
+            "Manual",
+            "Drag a card onto another card to reorder them.",
+        ),
+        (
+            Date,
+            "Date",
+            "Sort by event date. Choose Manual to reorder cards.",
+        ),
+    ] {
+        let button = if mode == choice {
+            egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                .fill(egui::Color32::from_rgb(38, 99, 174))
+        } else {
+            egui::Button::new(label)
+        };
+        if ui.add(button).on_hover_text(hint).clicked() && choice != mode {
+            change = Some(choice);
+        }
+    }
+    change
+}
+
+fn render_container_header(
+    ui: &mut egui::Ui,
+    category: &CountdownCategory,
+    card_count: usize,
+    dragging: bool,
+    actions: &mut Vec<ContainerAction>,
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+
+        // Collapse/expand toggle
+        let arrow = if category.is_collapsed { "▶" } else { "▼" };
+        if ui
+            .button(arrow)
+            .on_hover_text(if category.is_collapsed {
+                "Expand container"
+            } else {
+                "Collapse container"
+            })
+            .clicked()
+        {
+            actions.push(ContainerAction::ToggleCollapse(category.id));
+        }
+
+        let remaining = ui.available_width();
+        if remaining >= 105. {
+            stopwatch(ui);
+        }
+        let hint = dragging && card_count > 1 && category.sort_mode == ContainerSortMode::Date;
+        if hint && remaining >= 205. {
+            let message = if remaining >= 265. {
+                "Choose Manual to reorder"
+            } else {
+                "Use Manual"
+            };
+            ui.label(
+                egui::RichText::new(message)
+                    .size(11.)
+                    .color(egui::Color32::WHITE),
+            );
+        } else if remaining >= 135. {
+            let count = if remaining < 195. {
+                card_count.to_string()
+            } else {
+                format!(
+                    "{} card{}",
+                    card_count,
+                    if card_count == 1 { "" } else { "s" }
+                )
+            };
+            ui.label(
+                egui::RichText::new(count)
+                    .size(11.)
+                    .color(egui::Color32::from_gray(190)),
+            );
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Quick-add button
+            if ui
+                .button("➕")
+                .on_hover_text("Add a new countdown card in this category")
+                .clicked()
+            {
+                actions.push(ContainerAction::QuickAddCard(category.id));
+            }
+
+            if let Some(new_mode) = sort_controls(ui, category.sort_mode) {
+                actions.push(ContainerAction::SetSortMode(category.id, new_mode));
+            }
+        });
+    });
+
+    ui.add_space(2.0);
+}

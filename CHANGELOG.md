@@ -37,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Countdown windows show a stopwatch beside the card count and highlight
+  the active sort mode. Choose **Manual** to drag a card by its title or
+  number onto another card. The new order survives a restart and leaves
+  other categories in place.
+- Expanding a countdown category restores its full size. A temporary
+  monitor change preserves the saved window position.
 - Day, Week and Work Week now keep a change received during a drag
   instead of overwriting it on release. Drag the middle of a short
   appointment to move it or either edge to resize it. Press Esc to cancel.

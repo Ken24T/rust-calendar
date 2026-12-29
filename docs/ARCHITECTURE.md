@@ -187,6 +187,21 @@ include events already in progress. Timed durations use elapsed time and
 all-day events use calendar dates. Counted rules still visit prior candidates
 so skipped dates and exclusions preserve the end of the series.
 
+### Countdown containers
+
+The combined window and category windows share one rendering path.
+`countdown/state/containers.rs` groups borrowed cards and applies actions
+after drawing all windows. Each viewport keeps its own layout and drag state.
+
+`container_layout/placement.rs` calculates the expanded size, the visible
+size and any change to save. `container.rs` asks the desktop for placement
+and sends resize requests on transitions. Wayland controls window positions.
+A temporary monitor fallback never replaces the saved coordinates.
+
+`container/interaction.rs` uses the same target rectangles to highlight
+and accept a drop. The countdown service validates a category's new order
+and replaces only its positions in the shared list.
+
 ## Database
 
 SQLite with foreign keys enabled. Schema is created on first run and migrated

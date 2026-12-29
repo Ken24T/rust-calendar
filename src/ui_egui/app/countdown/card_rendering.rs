@@ -2,7 +2,7 @@
 
 use crate::services::countdown::{
     CountdownCardState, CountdownCardVisuals, CountdownCategoryId, CountdownNotificationConfig,
-    CountdownWarningState, RgbaColor, MAX_DAYS_FONT_SIZE,
+    CountdownService, CountdownWarningState, RgbaColor, MAX_DAYS_FONT_SIZE,
 };
 use chrono::{DateTime, Local};
 
@@ -178,19 +178,47 @@ fn calculate_card_colors(
     (title_bg, title_fg, body_bg, days_fg, stroke_width)
 }
 
-/// Render a single card's content within a given rect.
-/// This is used by the container to render each card at its computed position.
-#[allow(clippy::too_many_arguments)]
-pub fn render_card_content(
+/// Shared once per frame across all visible containers.
+pub(super) struct CardStyle<'a> {
+    now: DateTime<Local>,
+    notifications: &'a CountdownNotificationConfig,
+    defaults: std::collections::HashMap<CountdownCategoryId, CountdownCardVisuals>,
+    fallback: &'a CountdownCardVisuals,
+    pub categories: Vec<(CountdownCategoryId, String)>,
+}
+
+impl<'a> CardStyle<'a> {
+    pub fn new(service: &'a CountdownService) -> Self {
+        Self {
+            now: Local::now(),
+            notifications: service.notification_config(),
+            defaults: service.effective_visual_defaults_map(),
+            fallback: service.visual_defaults(),
+            categories: service
+                .categories()
+                .iter()
+                .map(|c| (c.id, c.name.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// Paint a card. Its outer response owns both dragging and the context menu.
+pub(super) fn render_card_content(
     ui: &mut egui::Ui,
     card: &CountdownCardState,
-    visual_defaults: &CountdownCardVisuals,
-    rect: egui::Rect,
-    now: DateTime<Local>,
-    notification_config: &CountdownNotificationConfig,
+    response: &egui::Response,
+    style: &CardStyle<'_>,
     is_being_dragged: bool,
-    categories: &[(CountdownCategoryId, String)],
 ) -> CardUiAction {
+    let rect = response.rect;
+    let now = style.now;
+    let visual_defaults = style
+        .defaults
+        .get(&card.category_id)
+        .unwrap_or(style.fallback);
+    let notification_config = style.notifications;
+    let categories = &style.categories;
     let mut action = CardUiAction::None;
 
     // Calculate warning state
@@ -228,8 +256,9 @@ pub fn render_card_content(
     let actual_stroke_width = if is_being_dragged { 3.0 } else { stroke_width };
 
     // Allocate the rect for this card
-    let child_ui = ui.child_ui(rect, egui::Layout::top_down(egui::Align::LEFT), None);
-    let mut child_ui = child_ui;
+    let mut child_ui = ui.child_ui(rect, egui::Layout::top_down(egui::Align::LEFT), None);
+    // A selectable title or number would steal the card's drag gesture.
+    child_ui.style_mut().interaction.selectable_labels = false;
 
     let rounding = egui::Rounding::from(CARD_ROUNDING);
     let frame = egui::Frame::none()
@@ -237,7 +266,7 @@ pub fn render_card_content(
         .rounding(rounding)
         .stroke(egui::Stroke::new(actual_stroke_width, stroke_color));
 
-    let inner = frame.show(&mut child_ui, |ui| {
+    frame.show(&mut child_ui, |ui| {
         let width = rect.width();
         let total_height = rect.height().max(60.0);
 
@@ -324,7 +353,7 @@ pub fn render_card_content(
                 );
 
                 // Enhanced tooltip with event details and countdown
-                countdown_response.on_hover_ui_at_pointer(|ui| {
+                countdown_response.on_hover_ui(|ui| {
                     ui.label(format_card_tooltip(card, now));
                 });
             },
@@ -332,7 +361,7 @@ pub fn render_card_content(
     });
 
     // Context menu for the card
-    inner.response.context_menu(|ui| {
+    response.context_menu(|ui| {
         if card.event_id.is_some() && ui.button("📝 Edit event...").clicked() {
             action = CardUiAction::OpenEventDialog;
             ui.close_menu();

@@ -1,6 +1,10 @@
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::models::{CountdownCardGeometry, CountdownCardId, CountdownDisplayMode};
+use super::models::{
+    ContainerSortMode, CountdownCardGeometry, CountdownCardId, CountdownCardState,
+    CountdownCategoryId, CountdownDisplayMode,
+};
 use super::service::CountdownService;
 
 impl CountdownService {
@@ -129,6 +133,49 @@ impl CountdownService {
         &self.card_order
     }
 
+    /// Older snapshots can omit new cards or refer to ones since deleted.
+    /// Use each live card once, with unlisted cards in their original order.
+    pub(crate) fn ordered_cards(&self) -> Vec<&CountdownCardState> {
+        let mut remaining: HashMap<_, _> = self.cards.iter().map(|c| (c.id, c)).collect();
+        let mut order: Vec<_> = self
+            .card_order
+            .iter()
+            .filter_map(|id| remaining.remove(id))
+            .collect();
+        order.extend(self.cards.iter().filter(|c| remaining.contains_key(&c.id)));
+        order
+    }
+
+    /// A category viewport sees a subset of the shared order. Replace only
+    /// its slots and reject stale or duplicate IDs instead of losing cards.
+    pub(crate) fn reorder_category_cards(
+        &mut self,
+        category: CountdownCategoryId,
+        ids: Vec<CountdownCardId>,
+    ) {
+        let cards = self.ordered_cards();
+        let mut expected: HashSet<_> = cards
+            .iter()
+            .filter(|card| card.category_id == category)
+            .map(|card| card.id)
+            .collect();
+        if expected.len() != ids.len() || !ids.iter().all(|id| expected.remove(id)) {
+            return;
+        }
+        let mut ids = ids.into_iter();
+        let order = cards
+            .into_iter()
+            .map(|card| {
+                if card.category_id == category {
+                    ids.next().unwrap_or(card.id)
+                } else {
+                    card.id
+                }
+            })
+            .collect();
+        self.reorder_cards(order);
+    }
+
     pub fn reorder_cards(&mut self, new_order: Vec<CountdownCardId>) {
         if self.card_order != new_order {
             self.card_order = new_order;
@@ -136,15 +183,22 @@ impl CountdownService {
         }
     }
 
-    /// Sort cards by their target date (start_at) and update card_order
+    /// Keep manual categories in place when adding a card or updating a linked event.
     pub fn sort_cards_by_date(&mut self) {
-        // Get cards sorted by start_at
-        let mut sorted_ids: Vec<(CountdownCardId, chrono::DateTime<chrono::Local>)> =
-            self.cards.iter().map(|c| (c.id, c.start_at)).collect();
-        sorted_ids.sort_by_key(|(_, start_at)| *start_at);
-
-        let new_order: Vec<CountdownCardId> = sorted_ids.into_iter().map(|(id, _)| id).collect();
-        self.reorder_cards(new_order);
+        let manual: HashSet<_> = self
+            .categories
+            .iter()
+            .filter(|c| c.sort_mode == ContainerSortMode::Manual)
+            .map(|c| c.id)
+            .collect();
+        let mut cards = self.ordered_cards();
+        let by_date = |card: &CountdownCardState| !manual.contains(&card.category_id);
+        let mut sorted: Vec<_> = cards.iter().copied().filter(|card| by_date(card)).collect();
+        sorted.sort_by_key(|card| card.start_at);
+        for (slot, card) in cards.iter_mut().filter(|card| by_date(card)).zip(sorted) {
+            *slot = card;
+        }
+        self.reorder_cards(cards.into_iter().map(|card| card.id).collect());
     }
 
     /// Sanitize all card and container geometries to ensure they're visible on available monitors.
@@ -218,6 +272,57 @@ impl CountdownService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn add(
+        service: &mut CountdownService,
+        category: CountdownCategoryId,
+        days: i64,
+    ) -> CountdownCardId {
+        let start = chrono::Local::now() + chrono::Duration::days(days);
+        service.create_card_in_category(
+            None, "Test", start, None, None, None, None, 120., 110., category,
+        )
+    }
+
+    #[test]
+    fn manual_reordering_keeps_other_categories_and_survives_automatic_sorts() {
+        let mut service = CountdownService::new();
+        let group = service.add_category(Default::default()).id;
+        let other = service.add_category(Default::default()).id;
+        service.set_category_sort_mode(group, ContainerSortMode::Manual);
+        let a = add(&mut service, group, 1);
+        let b = add(&mut service, other, 2);
+        let c = add(&mut service, group, 3);
+        let d = add(&mut service, other, 4);
+        service.mark_clean();
+        for stale in [vec![a, a], vec![a, b], vec![a]] {
+            service.reorder_category_cards(group, stale);
+            assert!(!service.is_dirty());
+        }
+        service.reorder_category_cards(group, vec![c, a]);
+        assert!(service.is_dirty());
+        assert_eq!(service.card_order(), &[c, b, a, d]);
+        let earlier = add(&mut service, other, 1);
+        assert_eq!(service.card_order(), &[c, earlier, a, b, d]);
+        let extra = add(&mut service, group, 1);
+        assert_eq!(service.card_order(), &[c, earlier, a, b, d, extra]);
+        service.remove_card(b);
+        assert_eq!(service.card_order(), &[c, earlier, a, d, extra]);
+    }
+
+    #[test]
+    fn incomplete_and_duplicate_saved_ids_are_normalized_without_writing_during_paint() {
+        let mut service = CountdownService::new();
+        let group = service.add_category(Default::default()).id;
+        let a = add(&mut service, group, 1);
+        let b = add(&mut service, group, 2);
+        let c = add(&mut service, group, 3);
+        service.reorder_cards(vec![c, CountdownCardId(999), c]);
+        service.mark_clean();
+        let live: Vec<_> = service.ordered_cards().iter().map(|card| card.id).collect();
+        assert_eq!(live, [c, a, b]);
+        assert!(!service.is_dirty());
+    }
 
     #[test]
     fn reset_includes_categories_and_discards_old_pending_positions() {

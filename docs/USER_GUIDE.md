@@ -169,13 +169,26 @@ Countdown cards can be organised into named categories (containers). Open
 
 Each container has:
 
-- A **collapsible header** (▶/▼ toggle) with a card count badge
-- A **sort mode** switch — 📅 Date (by event start) or ✋ Manual
+- A **collapsible header** (▶/▼ toggle) with a stopwatch and card count
+- **Date** and **Manual** buttons with the active mode highlighted in blue.
+  Narrow windows show a single button that switches between the two modes.
 - A **➕ quick-add** button to create a new card directly in that container
 - A **template** selection and **layout orientation** — configured in the
   "Card Defaults" section when editing a category
 
-Cards can be **dragged between containers** to re-categorise them.
+**Date** keeps cards in order of event start time. To change their order
+in a category, choose **Manual**. Drag a card by its title or number and
+drop it on the card whose position you want it to take. A blue line shows
+where it will land. With two cards this swaps them. Other categories keep
+their positions. In the combined window you can drag cards straight away.
+
+To move a card to another category, drag it onto the category name that
+appears along the bottom of its current window. This works in both **Date**
+and **Manual** modes. Press **Esc** or release outside the window to cancel.
+
+Collapsing a category keeps its expanded size. Adding or removing cards
+adjusts the width in landscape or the height in portrait, including when
+the category is collapsed.
 
 ### Card Templates
 

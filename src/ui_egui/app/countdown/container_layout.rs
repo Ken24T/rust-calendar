@@ -1,4 +1,6 @@
-//! Layout computation and drag-and-drop state for the countdown container.
+//! Card layout and insertion points for the countdown container.
+
+pub(super) mod placement;
 
 use crate::services::countdown::{CountdownCardId, LayoutOrientation};
 use std::collections::HashMap;
@@ -14,6 +16,16 @@ pub enum ResolvedOrientation {
     Vertical,
     /// Cards arranged horizontally (wide container)
     Horizontal,
+}
+
+impl ResolvedOrientation {
+    fn resolve(hint: LayoutOrientation, size: egui::Vec2) -> Self {
+        match hint {
+            LayoutOrientation::Landscape => Self::Horizontal,
+            LayoutOrientation::Auto if size.x > size.y * 1.5 => Self::Horizontal,
+            _ => Self::Vertical,
+        }
+    }
 }
 
 /// Minimum dimensions for container (absolute minimums for usability)
@@ -37,14 +49,6 @@ pub struct ContainerLayout {
     pub min_card_height: f32,
     /// Padding between cards
     pub padding: f32,
-    /// Whether the container has been initialized (first frame rendered)
-    pub initialized: bool,
-    /// Track the last known card count to detect additions/removals
-    pub last_card_count: usize,
-    /// Number of frames to skip geometry change detection (used after reset)
-    pub skip_geometry_frames: u32,
-    /// Whether the container was collapsed in the previous frame
-    pub was_collapsed: bool,
 }
 
 impl Default for ContainerLayout {
@@ -55,10 +59,6 @@ impl Default for ContainerLayout {
             min_card_width: MIN_CARD_WIDTH,
             min_card_height: MIN_CARD_HEIGHT,
             padding: CARD_PADDING,
-            initialized: false,
-            last_card_count: 0,
-            skip_geometry_frames: 0,
-            was_collapsed: false,
         }
     }
 }
@@ -86,19 +86,7 @@ impl ContainerLayout {
             return;
         }
 
-        // Resolve orientation from hint
-        self.orientation = match hint {
-            LayoutOrientation::Auto => {
-                let aspect_ratio = available_rect.width() / available_rect.height();
-                if aspect_ratio > 1.5 {
-                    ResolvedOrientation::Horizontal
-                } else {
-                    ResolvedOrientation::Vertical
-                }
-            }
-            LayoutOrientation::Portrait => ResolvedOrientation::Vertical,
-            LayoutOrientation::Landscape => ResolvedOrientation::Horizontal,
-        };
+        self.orientation = ResolvedOrientation::resolve(hint, available_rect.size());
 
         // Calculate card positions
         match self.orientation {
@@ -162,85 +150,30 @@ impl ContainerLayout {
         self.card_rects.get(&card_id).copied()
     }
 
-    /// Calculate which card index a position would insert before (for drag-drop)
-    pub fn calculate_insert_index(&self, pos: egui::Pos2, card_order: &[CountdownCardId]) -> usize {
-        if card_order.is_empty() {
-            return 0;
-        }
-
-        match self.orientation {
-            ResolvedOrientation::Vertical => {
-                // Find insertion point based on Y position
-                for (i, card_id) in card_order.iter().enumerate() {
-                    if let Some(rect) = self.card_rects.get(card_id) {
-                        let mid_y = rect.center().y;
-                        if pos.y < mid_y {
-                            return i;
-                        }
-                    }
-                }
-                card_order.len()
-            }
-            ResolvedOrientation::Horizontal => {
-                // Find insertion point based on X position
-                for (i, card_id) in card_order.iter().enumerate() {
-                    if let Some(rect) = self.card_rects.get(card_id) {
-                        let mid_x = rect.center().x;
-                        if pos.x < mid_x {
-                            return i;
-                        }
-                    }
-                }
-                card_order.len()
-            }
-        }
-    }
-}
-
-/// State for drag-and-drop reordering of cards
-#[derive(Debug, Clone, Default)]
-pub struct DragState {
-    /// The card currently being dragged, if any
-    pub dragging_card: Option<CountdownCardId>,
-    /// Position where the drag started
-    pub drag_start_pos: Option<egui::Pos2>,
-    /// Current drag position
-    pub current_drag_pos: Option<egui::Pos2>,
-    /// Computed insertion index for reordering
-    pub insert_index: Option<usize>,
-}
-
-impl DragState {
-    /// Start a new drag operation
-    pub fn start_drag(&mut self, card_id: CountdownCardId, pos: egui::Pos2) {
-        self.dragging_card = Some(card_id);
-        self.drag_start_pos = Some(pos);
-        self.current_drag_pos = Some(pos);
-        self.insert_index = None;
-    }
-
-    /// Update the drag position
-    pub fn update_drag(&mut self, pos: egui::Pos2) {
-        self.current_drag_pos = Some(pos);
-    }
-
-    /// End the drag operation and return the card that was being dragged
-    pub fn end_drag(&mut self) -> Option<CountdownCardId> {
-        let card = self.dragging_card.take();
-        self.drag_start_pos = None;
-        self.current_drag_pos = None;
-        self.insert_index = None;
-        card
-    }
-
-    /// Check if we're currently dragging
-    pub fn is_dragging(&self) -> bool {
-        self.dragging_card.is_some()
-    }
-
-    /// Check if a specific card is being dragged
-    pub fn is_dragging_card(&self, card_id: CountdownCardId) -> bool {
-        self.dragging_card == Some(card_id)
+    /// Return a boundary in the original list. Entering another card takes
+    /// its slot, even when the pointer is still over the near edge or title.
+    pub fn calculate_insert_index(
+        &self,
+        pos: egui::Pos2,
+        card_order: &[CountdownCardId],
+        from: usize,
+    ) -> usize {
+        let axis = |point: egui::Pos2| match self.orientation {
+            ResolvedOrientation::Vertical => point.y,
+            ResolvedOrientation::Horizontal => point.x,
+        };
+        card_order
+            .iter()
+            .enumerate()
+            .position(|(i, id)| {
+                self.card_rects.get(id).is_some_and(|rect| {
+                    // Insert before earlier cards and after later ones. Removing
+                    // the source card will shift later indices back by one.
+                    let boundary = if i > from { rect.min } else { rect.max };
+                    axis(pos) < axis(boundary)
+                })
+            })
+            .unwrap_or(card_order.len())
     }
 }
 
@@ -272,7 +205,8 @@ pub fn calculate_insertion_indicator_rect(
             Some(egui::Rect::from_min_size(
                 egui::pos2(
                     available_rect.left() + layout.padding,
-                    y - indicator_thickness / 2.0,
+                    (y - indicator_thickness / 2.0)
+                        .min(available_rect.bottom() - indicator_thickness),
                 ),
                 egui::vec2(
                     available_rect.width() - layout.padding * 2.0,
@@ -326,47 +260,6 @@ mod tests {
         assert_eq!(layout.min_card_width, MIN_CARD_WIDTH);
         assert_eq!(layout.min_card_height, MIN_CARD_HEIGHT);
         assert_eq!(layout.padding, CARD_PADDING);
-        assert!(!layout.initialized);
-    }
-
-    #[test]
-    fn test_drag_state_default() {
-        let state = DragState::default();
-        assert!(!state.is_dragging());
-        assert!(state.dragging_card.is_none());
-    }
-
-    #[test]
-    fn test_drag_state_operations() {
-        let mut state = DragState::default();
-        let card_id = CountdownCardId(42);
-        let start_pos = egui::pos2(100.0, 100.0);
-
-        // Start drag
-        state.start_drag(card_id, start_pos);
-        assert!(state.is_dragging());
-        assert!(state.is_dragging_card(card_id));
-        assert!(!state.is_dragging_card(CountdownCardId(99)));
-        assert_eq!(state.drag_start_pos, Some(start_pos));
-
-        // Update drag
-        let new_pos = egui::pos2(150.0, 150.0);
-        state.update_drag(new_pos);
-        assert_eq!(state.current_drag_pos, Some(new_pos));
-
-        // End drag
-        let ended_card = state.end_drag();
-        assert_eq!(ended_card, Some(card_id));
-        assert!(!state.is_dragging());
-        assert!(state.drag_start_pos.is_none());
-        assert!(state.current_drag_pos.is_none());
-    }
-
-    #[test]
-    fn test_container_action_default() {
-        use super::super::container::ContainerAction;
-        let action = ContainerAction::default();
-        assert!(matches!(action, ContainerAction::None));
     }
 
     #[test]
@@ -432,6 +325,19 @@ mod tests {
     }
 
     #[test]
+    fn last_insertion_marker_stays_above_the_category_strip() {
+        let mut layout = ContainerLayout::default();
+        let full = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(270., 470.));
+        let cards = [CountdownCardId(1), CountdownCardId(2)];
+        layout.calculate_layout(full, &cards, LayoutOrientation::Portrait);
+        let mut visible = full;
+        visible.max.y -= 38.;
+        let marker = calculate_insertion_indicator_rect(&layout, &cards, 2, visible).unwrap();
+        assert!(visible.contains_rect(marker));
+        assert!(marker.top() > layout.get_card_rect(cards[1]).unwrap().center().y);
+    }
+
+    #[test]
     fn test_calculate_insert_index_vertical() {
         let mut layout = ContainerLayout::default();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(300.0, 600.0));
@@ -440,10 +346,10 @@ mod tests {
         layout.calculate_layout(rect, &cards, LayoutOrientation::Auto);
 
         // Test insertion at various Y positions
-        let top_insert = layout.calculate_insert_index(egui::pos2(150.0, 10.0), &cards);
+        let top_insert = layout.calculate_insert_index(egui::pos2(150.0, 10.0), &cards, 1);
         assert_eq!(top_insert, 0, "Should insert at beginning for top position");
 
-        let bottom_insert = layout.calculate_insert_index(egui::pos2(150.0, 590.0), &cards);
+        let bottom_insert = layout.calculate_insert_index(egui::pos2(150.0, 590.0), &cards, 1);
         assert_eq!(bottom_insert, 3, "Should insert at end for bottom position");
     }
 
@@ -456,13 +362,13 @@ mod tests {
         layout.calculate_layout(rect, &cards, LayoutOrientation::Auto);
 
         // Test insertion at various X positions
-        let left_insert = layout.calculate_insert_index(egui::pos2(10.0, 150.0), &cards);
+        let left_insert = layout.calculate_insert_index(egui::pos2(10.0, 150.0), &cards, 1);
         assert_eq!(
             left_insert, 0,
             "Should insert at beginning for left position"
         );
 
-        let right_insert = layout.calculate_insert_index(egui::pos2(890.0, 150.0), &cards);
+        let right_insert = layout.calculate_insert_index(egui::pos2(890.0, 150.0), &cards, 1);
         assert_eq!(right_insert, 3, "Should insert at end for right position");
     }
 

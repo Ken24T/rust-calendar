@@ -1,10 +1,11 @@
+mod containers;
+
 use super::super::displays::Displays;
-use super::container::{render_container_window, ContainerAction, ContainerLayout, DragState};
+use super::container::ContainerState;
 use super::render::{render_countdown_card_ui, viewport_builder_for_card, CountdownCardUiAction};
 use crate::services::countdown::{
-    CardSettingsSnapshot, ContainerSortMode, CountdownCardGeometry, CountdownCardId,
-    CountdownCardState, CountdownCardVisuals, CountdownCategoryId, CountdownDisplayMode,
-    CountdownService, LayoutOrientation,
+    CardSettingsSnapshot, CountdownCardGeometry, CountdownCardId, CountdownCardState,
+    CountdownCardVisuals, CountdownCategoryId, CountdownDisplayMode, CountdownService,
 };
 use chrono::Local;
 use egui::{self, Context};
@@ -45,12 +46,8 @@ pub(in super::super) struct CountdownUiState {
     pub(super) render_log_state: HashMap<CountdownCardId, CountdownRenderSnapshot>,
     pub(super) pending_event_body_updates: Vec<(i64, Option<String>)>,
     geometry_samples: HashMap<CountdownCardId, GeometrySampleState>,
-    // Container mode fields
-    container_layout: ContainerLayout,
-    container_drag_state: DragState,
-    // Category containers mode — per-category layout and drag state
-    category_layouts: HashMap<CountdownCategoryId, ContainerLayout>,
-    category_drag_states: HashMap<CountdownCategoryId, DragState>,
+    // None identifies the combined window. Each category has its own placement and drag.
+    containers: HashMap<Option<CountdownCategoryId>, ContainerState>,
     // Pending delete requests from settings dialogs
     pub(super) pending_delete_requests: Vec<DeleteCardRequest>,
     // Skip geometry updates for this many frames (used after reset)
@@ -89,7 +86,7 @@ impl CountdownUiState {
 
     /// Reset container state so it will re-initialize on next render
     pub(in super::super) fn reset_container_state(&mut self) {
-        self.container_layout.initialized = false;
+        self.containers.clear();
     }
 
     /// Open the settings dialog for a card, taking a snapshot of its current
@@ -115,10 +112,9 @@ impl CountdownUiState {
     pub(in super::super) fn reset_all_ui_state(&mut self) {
         log::info!("Resetting all countdown UI state for position reset");
 
-        // Completely reset container layout to default state
-        self.container_layout = ContainerLayout::default();
-        // Skip geometry change detection for 30 frames to let the window settle
-        self.container_layout.skip_geometry_frames = 30;
+        for window in self.containers.values_mut() {
+            window.reset_position();
+        }
 
         // Discard any positions from the previous layout.
         self.pending_geometry.clear();
@@ -128,13 +124,6 @@ impl CountdownUiState {
 
         // Clear render log state so next render logs fresh info
         self.render_log_state.clear();
-
-        // Reset container drag state
-        self.container_drag_state = DragState::default();
-
-        // Reset category container state
-        self.category_layouts.clear();
-        self.category_drag_states.clear();
 
         // Skip geometry updates for individual cards too
         self.skip_geometry_frames = 30;
@@ -182,410 +171,17 @@ impl CountdownUiState {
         default_card_width: f32,
         default_card_height: f32,
     ) -> CountdownRenderResult {
-        // Branch based on display mode
         match service.display_mode() {
             CountdownDisplayMode::IndividualWindows => {
                 self.render_individual_windows(ctx, displays, service)
             }
-            CountdownDisplayMode::Container => self.render_container_mode(
-                ctx,
-                displays,
-                service,
-                default_card_width,
-                default_card_height,
-            ),
-            CountdownDisplayMode::CategoryContainers => self.render_category_containers_mode(
-                ctx,
-                displays,
-                service,
-                default_card_width,
-                default_card_height,
-            ),
-        }
-    }
-
-    /// Render countdown cards in container mode (all cards in a single window)
-    fn render_container_mode(
-        &mut self,
-        ctx: &Context,
-        displays: &Displays,
-        service: &mut CountdownService,
-        default_card_width: f32,
-        default_card_height: f32,
-    ) -> CountdownRenderResult {
-        let cards = service.cards().to_vec();
-
-        // Don't show empty container - wait until there are cards to display
-        if cards.is_empty() {
-            return CountdownRenderResult::default();
-        }
-
-        let now = Local::now();
-        let notification_config = service.notification_config().clone();
-        let visual_defaults = service.visual_defaults().clone();
-        let effective_defaults_map = service.effective_visual_defaults_map();
-        let container_geometry = service.container_geometry();
-        let card_order = service.card_order().to_vec();
-        let categories: Vec<(CountdownCategoryId, String)> = service
-            .categories()
-            .iter()
-            .map(|c| (c.id, c.name.clone()))
-            .collect();
-
-        let mut event_dialog_requests = Vec::new();
-        let mut go_to_date_requests = Vec::new();
-
-        // Render the container
-        let actions = render_container_window(
-            ctx,
-            displays,
-            self.window_backend,
-            &cards,
-            &card_order,
-            &mut self.container_layout,
-            &mut self.container_drag_state,
-            now,
-            &notification_config,
-            &effective_defaults_map,
-            &visual_defaults,
-            container_geometry,
-            default_card_width,
-            default_card_height,
-            &categories,
-            "Countdown Cards",
-            "countdown_container",
-            None,  // No cross-category drop zones in single-container mode
-            false, // not collapsed
-            ContainerSortMode::default(), // date sort
-            LayoutOrientation::Auto, // auto-detect for single container
-        );
-
-        // Collect delete requests
-        let mut delete_card_requests = Vec::new();
-
-        // Process container actions
-        for action in actions {
-            match action {
-                ContainerAction::None => {}
-                ContainerAction::ReorderCards(new_order) => {
-                    service.reorder_cards(new_order);
-                }
-                ContainerAction::DeleteCard(card_id) => {
-                    log::info!("Delete confirmation requested for card {:?}", card_id);
-                    if let Some(card) = cards.iter().find(|c| c.id == card_id) {
-                        delete_card_requests.push(DeleteCardRequest {
-                            card_id,
-                            card_title: card.event_title.clone(),
-                        });
-                    }
-                    // Clean up UI state (will be finalized if confirmed)
-                    self.open_settings.remove(&card_id);
-                    self.settings_geometry.remove(&card_id);
-                    self.settings_needs_layout.remove(&card_id);
-                    self.settings_snapshots.remove(&card_id);
-                }
-                ContainerAction::OpenSettings(card_id) => {
-                    if let Some(card) = cards.iter().find(|c| c.id == card_id) {
-                        self.open_settings_dialog(card, service);
-                    }
-                }
-                ContainerAction::OpenEventDialog(card_id) => {
-                    if let Some(card) = cards.iter().find(|c| c.id == card_id) {
-                        if let Some(event_id) = card.event_id {
-                            event_dialog_requests.push(OpenEventDialogRequest {
-                                event_id,
-                                card_id,
-                                visuals: card.visuals.clone(),
-                            });
-                        } else {
-                            // Fall back to card settings if no event
-                            self.open_settings_dialog(card, service);
-                        }
-                    }
-                }
-                ContainerAction::GoToDate(date) => {
-                    go_to_date_requests.push(GoToDateRequest { date });
-                }
-                ContainerAction::RefreshCard(_card_id) => {
-                    ctx.request_repaint();
-                }
-                ContainerAction::GeometryChanged(geometry) => {
-                    service.update_container_geometry(geometry);
-                }
-                ContainerAction::Closed => {
-                    // User closed the container - switch back to individual windows mode
-                    log::info!("Container closed, switching to individual windows mode");
-                    service.set_display_mode(CountdownDisplayMode::IndividualWindows);
-                    // Reset initialized flag so next open will re-apply stored geometry
-                    self.container_layout.initialized = false;
-                }
-                ContainerAction::ChangeCategory(card_id, cat_id) => {
-                    log::info!("Change category for card {:?} to {:?}", card_id, cat_id);
-                    service.set_card_category(card_id, cat_id);
-                }
-                ContainerAction::ToggleCollapse(_)
-                | ContainerAction::SetSortMode(_, _)
-                | ContainerAction::QuickAddCard(_) => {
-                    // These actions only apply in category containers mode
-                }
-            }
-        }
-
-        CountdownRenderResult {
-            event_dialog_requests,
-            go_to_date_requests,
-            delete_card_requests,
-        }
-    }
-
-    /// Render countdown cards in category containers mode — one container window per category.
-    fn render_category_containers_mode(
-        &mut self,
-        ctx: &Context,
-        displays: &Displays,
-        service: &mut CountdownService,
-        default_card_width: f32,
-        default_card_height: f32,
-    ) -> CountdownRenderResult {
-        let all_cards = service.cards().to_vec();
-
-        if all_cards.is_empty() {
-            return CountdownRenderResult::default();
-        }
-
-        let now = Local::now();
-        let notification_config = service.notification_config().clone();
-        let visual_defaults = service.visual_defaults().clone();
-        let effective_defaults_map = service.effective_visual_defaults_map();
-        let categories: Vec<(CountdownCategoryId, String)> = service
-            .categories()
-            .iter()
-            .map(|c| (c.id, c.name.clone()))
-            .collect();
-
-        // Snapshot per-category data so we can release the service borrow
-        struct CategorySnapshot {
-            id: CountdownCategoryId,
-            name: String,
-            container_geometry: Option<CountdownCardGeometry>,
-            card_width: f32,
-            card_height: f32,
-            is_collapsed: bool,
-            sort_mode: ContainerSortMode,
-            orientation: LayoutOrientation,
-        }
-
-        let cat_snapshots: Vec<CategorySnapshot> = service
-            .categories()
-            .iter()
-            .map(|c| CategorySnapshot {
-                id: c.id,
-                name: c.name.clone(),
-                container_geometry: c.container_geometry,
-                card_width: c.default_card_width,
-                card_height: c.default_card_height,
-                is_collapsed: c.is_collapsed,
-                sort_mode: c.sort_mode,
-                orientation: c.orientation,
-            })
-            .collect();
-
-        let card_order = service.card_order().to_vec();
-
-        let mut event_dialog_requests = Vec::new();
-        let mut go_to_date_requests = Vec::new();
-        let mut delete_card_requests = Vec::new();
-
-        // Collect deferred actions to apply after rendering all categories
-        let mut category_changes: Vec<(CountdownCardId, CountdownCategoryId)> = Vec::new();
-        let mut geometry_updates: Vec<(CountdownCategoryId, CountdownCardGeometry)> = Vec::new();
-        let mut reorder_updates: Vec<Vec<CountdownCardId>> = Vec::new();
-        let mut closed_categories: Vec<CountdownCategoryId> = Vec::new();
-        let mut toggle_collapses: Vec<CountdownCategoryId> = Vec::new();
-        let mut sort_mode_updates: Vec<(CountdownCategoryId, ContainerSortMode)> = Vec::new();
-        let mut quick_add_categories: Vec<CountdownCategoryId> = Vec::new();
-
-        for cat_snap in &cat_snapshots {
-            // Filter cards for this category
-            let cat_cards: Vec<CountdownCardState> = all_cards
-                .iter()
-                .filter(|c| c.category_id == cat_snap.id)
-                .cloned()
-                .collect();
-
-            // Skip categories with no cards (unless collapsed — still show the header)
-            if cat_cards.is_empty() && !cat_snap.is_collapsed {
-                continue;
-            }
-
-            // Build per-category card order respecting sort mode
-            let cat_card_order: Vec<CountdownCardId> = match cat_snap.sort_mode {
-                ContainerSortMode::Date => {
-                    // Sort by start_at date ascending
-                    let mut sorted = cat_cards.clone();
-                    sorted.sort_by_key(|c| c.start_at);
-                    sorted.iter().map(|c| c.id).collect()
-                }
-                ContainerSortMode::Manual => {
-                    // Preserve global ordering, filtered to this category
-                    if card_order.is_empty() {
-                        cat_cards.iter().map(|c| c.id).collect()
-                    } else {
-                        card_order
-                            .iter()
-                            .filter(|id| cat_cards.iter().any(|c| c.id == **id))
-                            .copied()
-                            .collect()
-                    }
-                }
-            };
-
-            // Get or create per-category layout and drag state
-            let layout = self.category_layouts.entry(cat_snap.id).or_default();
-            let drag_state = self.category_drag_states.entry(cat_snap.id).or_default();
-
-            let window_title = format!("⏱ {}", cat_snap.name);
-            let viewport_id_suffix = format!("countdown_category_{}", cat_snap.id.0);
-
-            let actions = render_container_window(
-                ctx,
-                displays,
-                self.window_backend,
-                &cat_cards,
-                &cat_card_order,
-                layout,
-                drag_state,
-                now,
-                &notification_config,
-                &effective_defaults_map,
-                &visual_defaults,
-                cat_snap.container_geometry,
-                cat_snap.card_width.max(default_card_width),
-                cat_snap.card_height.max(default_card_height),
-                &categories,
-                &window_title,
-                &viewport_id_suffix,
-                Some(cat_snap.id),
-                cat_snap.is_collapsed,
-                cat_snap.sort_mode,
-                cat_snap.orientation,
-            );
-
-            // Process container actions for this category
-            for action in actions {
-                match action {
-                    ContainerAction::None => {}
-                    ContainerAction::ReorderCards(new_order) => {
-                        reorder_updates.push(new_order);
-                    }
-                    ContainerAction::DeleteCard(card_id) => {
-                        log::info!(
-                            "Delete requested for card {:?} in category {:?}",
-                            card_id,
-                            cat_snap.id
-                        );
-                        if let Some(card) = cat_cards.iter().find(|c| c.id == card_id) {
-                            delete_card_requests.push(DeleteCardRequest {
-                                card_id,
-                                card_title: card.event_title.clone(),
-                            });
-                        }
-                        self.open_settings.remove(&card_id);
-                        self.settings_geometry.remove(&card_id);
-                        self.settings_needs_layout.remove(&card_id);
-                        self.settings_snapshots.remove(&card_id);
-                    }
-                    ContainerAction::OpenSettings(card_id) => {
-                        if let Some(card) = cat_cards.iter().find(|c| c.id == card_id) {
-                            self.open_settings_dialog(card, service);
-                        }
-                    }
-                    ContainerAction::OpenEventDialog(card_id) => {
-                        if let Some(card) = cat_cards.iter().find(|c| c.id == card_id) {
-                            if let Some(event_id) = card.event_id {
-                                event_dialog_requests.push(OpenEventDialogRequest {
-                                    event_id,
-                                    card_id,
-                                    visuals: card.visuals.clone(),
-                                });
-                            } else {
-                                self.open_settings_dialog(card, service);
-                            }
-                        }
-                    }
-                    ContainerAction::GoToDate(date) => {
-                        go_to_date_requests.push(GoToDateRequest { date });
-                    }
-                    ContainerAction::RefreshCard(_) => {
-                        ctx.request_repaint();
-                    }
-                    ContainerAction::GeometryChanged(geometry) => {
-                        geometry_updates.push((cat_snap.id, geometry));
-                    }
-                    ContainerAction::Closed => {
-                        closed_categories.push(cat_snap.id);
-                    }
-                    ContainerAction::ChangeCategory(card_id, cat_id) => {
-                        log::info!("Change category for card {:?} to {:?}", card_id, cat_id);
-                        category_changes.push((card_id, cat_id));
-                    }
-                    ContainerAction::ToggleCollapse(cat_id) => {
-                        toggle_collapses.push(cat_id);
-                    }
-                    ContainerAction::SetSortMode(cat_id, mode) => {
-                        sort_mode_updates.push((cat_id, mode));
-                    }
-                    ContainerAction::QuickAddCard(cat_id) => {
-                        quick_add_categories.push(cat_id);
-                    }
-                }
-            }
-        }
-
-        // Apply deferred mutations
-        for (card_id, cat_id) in category_changes {
-            service.set_card_category(card_id, cat_id);
-        }
-        for (cat_id, geometry) in geometry_updates {
-            service.update_category_container_geometry(cat_id, geometry);
-        }
-        for new_order in reorder_updates {
-            service.reorder_cards(new_order);
-        }
-        for cat_id in toggle_collapses {
-            service.toggle_category_collapsed(cat_id);
-        }
-        for (cat_id, mode) in sort_mode_updates {
-            service.set_category_sort_mode(cat_id, mode);
-        }
-        for cat_id in quick_add_categories {
-            let start = Local::now() + chrono::Duration::days(7);
-            service.create_card_in_category(
-                None,
-                "New Countdown",
-                start,
-                None,
-                None,
-                None,
-                None,
-                default_card_width,
-                default_card_height,
-                cat_id,
-            );
-        }
-        // If any category container was closed, switch back to individual windows
-        if !closed_categories.is_empty() {
-            log::info!("Category container(s) closed, switching to individual windows mode");
-            service.set_display_mode(CountdownDisplayMode::IndividualWindows);
-            // Reset category layouts so next open will re-apply stored geometry
-            self.category_layouts.clear();
-            self.category_drag_states.clear();
-        }
-
-        CountdownRenderResult {
-            event_dialog_requests,
-            go_to_date_requests,
-            delete_card_requests,
+            CountdownDisplayMode::Container | CountdownDisplayMode::CategoryContainers => self
+                .render_containers(
+                    ctx,
+                    displays,
+                    service,
+                    egui::vec2(default_card_width, default_card_height),
+                ),
         }
     }
 
@@ -822,10 +418,7 @@ impl CountdownUiState {
         self.render_log_state.clear();
         self.skip_geometry_frames = 0;
 
-        self.container_layout.initialized = false;
-        self.container_drag_state = DragState::default();
-        self.category_layouts.clear();
-        self.category_drag_states.clear();
+        self.reset_container_state();
 
         for card in service.cards() {
             self.mark_card_pending(card.id, card.geometry);
