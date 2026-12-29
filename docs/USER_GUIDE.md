@@ -338,7 +338,7 @@ and keeps its current display mode.
 
 Open Settings with `Ctrl+S` or **Edit → Settings**. Choose **Save** to apply
 your preferences. **Cancel**, **Esc** and the dialog’s **×** discard unsaved
-edits and undo the ribbon preview. Signing in, managing a calendar source
+edits and undo the scale and ribbon previews. Signing in, managing a calendar source
 and starting a sync are separate actions that take effect immediately.
 
 ### Calendar
@@ -361,6 +361,21 @@ fall entirely on hidden days take up no space above the time grid.
 - **Default event start time** — HH:MM
 
 ### View
+
+Use **Interface scale** to resize text, buttons, menus, calendar views and
+countdowns together. Pick a percentage or use **−** and **+** to adjust
+it in 5% steps from 80% to 150%. **Reset to 100%** returns to the desktop's
+normal scale. Changes appear immediately. **Save** keeps the percentage
+for this calendar across restarts. **Cancel** restores the previous scale.
+
+Scaling leaves the main window's size alone. Countdown windows grow or
+shrink with their contents. If you quit with the calendar maximised, it
+opens maximised next time. **Restore** returns to the previous window
+size. Quit at that size to keep it for the next launch.
+
+Native Wayland lets the desktop choose where windows open. See
+[XWayland](#use-xwayland-for-this-calendar) for saved window positions
+on Linux.
 
 - **Default view** — which view to show on startup
 - **Show sidebar** and sidebar position
@@ -450,6 +465,9 @@ you want to keep the local event without its Google link.
 - `Ctrl+F` — search events
 - `Ctrl+T` — go to today
 - `Ctrl+S` — open settings
+- `Ctrl++` or `Ctrl+=` — increase interface scale by 5%
+- `Ctrl+-` — decrease interface scale by 5%
+- `Ctrl+0` — reset interface scale to 100%
 - `Ctrl+B` — backup database
 - `Ctrl+Z` — undo
 - `Ctrl+Y` or `Ctrl+Shift+Z` — redo
@@ -461,6 +479,9 @@ you want to keep the local event without its Google link.
 - `Left` / `Right` — previous / next period
 - `Up` / `Down` — navigate up / down (contextual)
 - `Escape` — close the current dialog
+
+The scale shortcuts save immediately in the main window. While Settings
+is open, they change the preview until you choose **Save** or **Cancel**.
 
 Single-key shortcuts (`D`, `W`, `K`, `M`, arrows) are only active when no
 dialog is open and you are not typing in a text field.

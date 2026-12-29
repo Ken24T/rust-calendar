@@ -152,6 +152,20 @@ try:
     assert all(abs(a-b) <= 1 for a, b in zip(dimensions, saved_size)), dimensions
     conn.close()
     print("A smaller display temporarily fitted the calendar and preserved its saved size")
+    # The user can scale the interface independently of the monitor's DPI.
+    # Reopen the same saved window twice and compare the actual desktop frame.
+    frames = []
+    for percent in (100, 125):
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE settings SET ui_scale_percent=?", (percent,))
+        proc = sp.Popen([app])
+        wait_for_calendar_size(proc, lambda w, h: abs(w-1275) <= 2 and abs(h-880) <= 2)
+        row, = wait_for(proc, 1)
+        frames.append(tuple(map(int, row[3:7])))
+        close(proc)
+        conn.close()
+    assert all(abs(a-b) <= 2 for a, b in zip(*frames)), frames
+    print("Interface scaling restored the same calendar position and size", frames)
     with sqlite3.connect(db) as conn:
         conn.execute("UPDATE settings SET minimize_to_tray=0, show_countdown_cards=1")
         conn.execute("""INSERT INTO countdown_cards(event_title,start_at,geometry_x,geometry_y)

@@ -7,7 +7,7 @@ use crate::services::database::Database;
 pub use draft::SettingsDialogState;
 use egui::{Color32, RichText};
 
-use super::settings_calendar_sync;
+use super::{interface_scale, settings_calendar_sync};
 
 const MIN_CARD_DIMENSION: f32 = 20.0;
 const MAX_CARD_DIMENSION: f32 = 600.0;
@@ -31,6 +31,10 @@ pub fn render_settings_dialog(
         .get_or_insert_with(|| draft::Draft::new(committed));
     draft.refresh(committed);
     let settings = &mut draft.values;
+    let previous_scale = settings.ui_scale_percent;
+    if let Some(percent) = interface_scale::shortcut(ctx, previous_scale) {
+        settings.ui_scale_percent = percent;
+    }
     let sync = &mut dialog_state.sync;
     let mut dialog_open = *show_dialog;
 
@@ -39,6 +43,7 @@ pub fn render_settings_dialog(
         .collapsible(false)
         .resizable(true)
         .default_width(550.0)
+        .max_width((ctx.screen_rect().width() - 24.0).max(320.0))
         .default_height(720.0)
         .min_height(220.0)
         .max_height((ctx.screen_rect().height() - 48.0).max(220.0))
@@ -49,7 +54,7 @@ pub fn render_settings_dialog(
             }
             super::dialogs::scroll_form(ui, |ui| {
                 // Two-column layout with right-aligned labels and left-aligned values
-                let label_width = 180.0;
+                let label_width = (ui.available_width() - 265.0).clamp(130.0, 180.0);
 
                 // Calendar Settings Section
                 ui.heading("Calendar");
@@ -279,6 +284,15 @@ pub fn render_settings_dialog(
                 ui.heading("View");
                 ui.add_space(4.0);
 
+                let scale = interface_scale::control(ui, label_width, &mut settings.ui_scale_percent);
+                // The new zoom takes effect on the following frame. Keep the
+                // controls reachable if the preview shortened the form.
+                if draft.reveal_scale {
+                    ui.scroll_to_rect(scale.rect.expand2(egui::vec2(0.0, 12.0)), None);
+                }
+                draft.reveal_scale = previous_scale != settings.ui_scale_percent;
+                ui.add_space(4.0);
+
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(
                         egui::Vec2::new(label_width, 20.0),
@@ -487,12 +501,19 @@ pub fn render_settings_dialog(
         *show_dialog = false;
         dialog_state.discard();
     }
-    // Preview the ribbon while editing without changing saved settings.
-    let show_ribbon = dialog_state
+    // Preview the draft while editing. Cancel and the title-bar close restore
+    // the committed values, even after Reset to Defaults.
+    let preview = dialog_state
         .draft
         .as_ref()
-        .map_or(committed.show_ribbon, |draft| draft.values.show_ribbon);
-    SettingsDialogResponse { saved, show_ribbon }
+        .map_or(&*committed, |draft| &draft.values);
+    if previous_scale != preview.ui_scale_percent {
+        interface_scale::apply(ctx, preview.ui_scale_percent);
+    }
+    SettingsDialogResponse {
+        saved,
+        show_ribbon: preview.show_ribbon,
+    }
 }
 
 /// Convert weekday number to name

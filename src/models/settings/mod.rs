@@ -3,6 +3,18 @@
 
 use serde::{Deserialize, Serialize};
 
+pub const MIN_UI_SCALE: u16 = 80;
+pub const MAX_UI_SCALE: u16 = 150;
+pub const UI_SCALE_STEP: u16 = 5;
+
+pub const fn default_ui_scale() -> u16 {
+    100
+}
+
+pub fn valid_ui_scale(percent: u16) -> bool {
+    (MIN_UI_SCALE..=MAX_UI_SCALE).contains(&percent) && percent.is_multiple_of(UI_SCALE_STEP)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub id: Option<i64>,
@@ -26,6 +38,9 @@ pub struct Settings {
     pub auto_create_countdown_on_import: bool,
     pub edit_before_import: bool,
     pub sidebar_width: f32,
+    /// Relative to the operating system's display scale.
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale_percent: u16,
     pub sync_startup_delay_minutes: i64,
     pub minimize_to_tray: bool,
     pub show_countdown_cards: bool,
@@ -58,6 +73,7 @@ impl Default for Settings {
             auto_create_countdown_on_import: false,
             edit_before_import: false,
             sidebar_width: 180.0,
+            ui_scale_percent: default_ui_scale(),
             sync_startup_delay_minutes: 15,
             minimize_to_tray: false,
             show_countdown_cards: true,
@@ -75,64 +91,7 @@ impl Settings {
             return Err(format!("Invalid theme: {}", self.theme));
         }
 
-        // Validate first_day_of_week (0-6, Sunday to Saturday)
-        if self.first_day_of_week > 6 {
-            return Err(format!(
-                "Invalid first_day_of_week: {}",
-                self.first_day_of_week
-            ));
-        }
-
-        // Validate work week days (1-5 for Monday to Friday)
-        if self.first_day_of_work_week < 1 || self.first_day_of_work_week > 5 {
-            return Err(format!(
-                "Invalid first_day_of_work_week: {}",
-                self.first_day_of_work_week
-            ));
-        }
-        if self.last_day_of_work_week < 1 || self.last_day_of_work_week > 5 {
-            return Err(format!(
-                "Invalid last_day_of_work_week: {}",
-                self.last_day_of_work_week
-            ));
-        }
-        if self.first_day_of_work_week > self.last_day_of_work_week {
-            return Err("first_day_of_work_week cannot be after last_day_of_work_week".to_string());
-        }
-
-        // Validate time_format
-        if !["12h", "24h"].contains(&self.time_format.as_str()) {
-            return Err(format!("Invalid time_format: {}", self.time_format));
-        }
-
-        // Validate current_view
-        if !["Day", "WorkWeek", "Week", "Month", "Quarter"].contains(&self.current_view.as_str()) {
-            return Err(format!("Invalid current_view: {}", self.current_view));
-        }
-
-        // Validate default_event_duration (15, 30, 45, 60, 90, 120 minutes)
-        if ![15, 30, 45, 60, 90, 120].contains(&self.default_event_duration) {
-            return Err(format!(
-                "Invalid default_event_duration: {}",
-                self.default_event_duration
-            ));
-        }
-
-        // Validate default_event_start_time format (HH:MM)
-        if !self.default_event_start_time.contains(':') {
-            return Err("Invalid default_event_start_time format".to_string());
-        }
-
-        if !(0..=1440).contains(&self.sync_startup_delay_minutes) {
-            return Err(format!(
-                "Invalid sync_startup_delay_minutes: {}",
-                self.sync_startup_delay_minutes
-            ));
-        }
-
-        Self::validate_card_dimensions(self.default_card_width, self.default_card_height)?;
-
-        Ok(())
+        self.validate_without_theme()
     }
 
     /// Validate settings values without checking theme (theme validated by app.rs)
@@ -192,6 +151,12 @@ impl Settings {
             ));
         }
 
+        if !valid_ui_scale(self.ui_scale_percent) {
+            return Err(format!(
+                "Invalid interface scale: {}%",
+                self.ui_scale_percent
+            ));
+        }
         Self::validate_card_dimensions(self.default_card_width, self.default_card_height)?;
 
         Ok(())

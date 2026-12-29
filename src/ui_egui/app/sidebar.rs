@@ -216,6 +216,9 @@ impl CalendarApp {
             .min_col_width(0.0) // Let columns be as small as needed
             .max_col_width(available / 7.0) // Distribute available width
             .show(ui, |ui| {
+                // Narrow sidebars still need two digits on one line at fractional scales.
+                ui.spacing_mut().button_padding.x = 1.5;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 // Header row
                 for name in &day_names {
                     ui.label(RichText::new(*name).small().weak());

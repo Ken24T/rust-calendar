@@ -4,7 +4,7 @@
 // Hide console window on Windows in release builds
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use rust_calendar::ui_egui::CalendarApp;
+use rust_calendar::ui_egui::{calendar_viewport, CalendarApp};
 
 use eframe::egui;
 
@@ -92,7 +92,7 @@ fn run_calendar(check: bool, args: &[std::ffi::OsString]) -> eframe::Result<()> 
         Err(err) => return Err(eframe::Error::AppCreation(err.into())),
     };
 
-    let mut viewport = egui::ViewportBuilder::default()
+    let mut viewport = calendar_viewport()
         .with_inner_size([1200.0, 800.0])
         // A scaled laptop panel may have less than 600 logical points
         // between the title bar and desktop panel.

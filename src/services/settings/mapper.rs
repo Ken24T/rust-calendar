@@ -1,4 +1,4 @@
-use crate::models::settings::Settings;
+use crate::models::settings::{default_ui_scale, valid_ui_scale, Settings};
 use anyhow::Result;
 use rusqlite::Row;
 
@@ -29,5 +29,11 @@ pub fn row_to_settings(row: &Row) -> Result<Settings, rusqlite::Error> {
         minimize_to_tray: row.get::<_, i32>(22).unwrap_or(0) != 0,
         show_countdown_cards: row.get::<_, i32>(23).unwrap_or(1) != 0,
         prefer_xwayland: row.get(24)?,
+        // A damaged preference must not make the calendar inaccessible.
+        ui_scale_percent: row
+            .get::<_, u16>("ui_scale_percent")
+            .ok()
+            .filter(|&value| valid_ui_scale(value))
+            .unwrap_or_else(default_ui_scale),
     })
 }

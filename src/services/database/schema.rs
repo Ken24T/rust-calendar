@@ -170,6 +170,14 @@ fn run_settings_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE settings ADD COLUMN prefer_xwayland INTEGER NOT NULL DEFAULT 0",
     )?;
 
+    // Applied to new calendars, upgrades and restored backups alike.
+    migrations::ensure_column(
+        conn,
+        "settings",
+        "ui_scale_percent",
+        "ALTER TABLE settings ADD COLUMN ui_scale_percent INTEGER NOT NULL DEFAULT 100",
+    )?;
+
     let had_time_slot = migrations::column_exists(conn, "settings", "time_slot_interval")?;
     let has_default_duration =
         migrations::column_exists(conn, "settings", "default_event_duration")?;

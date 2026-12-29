@@ -63,6 +63,7 @@ pub fn render_event_dialog(
     .collapsible(false)
     .resizable(true)
     .default_width(600.0)
+    .max_width((ctx.screen_rect().width() - 24.0).max(320.0))
     .default_height(750.0)
     .min_height(220.0)
     .max_height((ctx.screen_rect().height() - 48.0).max(220.0))

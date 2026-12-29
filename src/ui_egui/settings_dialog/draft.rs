@@ -16,6 +16,7 @@ pub struct SettingsDialogState {
 
 pub(super) struct Draft {
     pub(super) values: Settings,
+    pub(super) reveal_scale: bool,
     last_committed: Settings,
 }
 
@@ -23,6 +24,7 @@ impl Draft {
     pub(super) fn new(settings: &Settings) -> Self {
         Self {
             values: settings.clone(),
+            reveal_scale: false,
             last_committed: settings.clone(),
         }
     }

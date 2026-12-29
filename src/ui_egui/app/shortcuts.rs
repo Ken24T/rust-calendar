@@ -1,5 +1,6 @@
 use super::state::ViewType;
 use super::CalendarApp;
+use crate::ui_egui::interface_scale;
 use egui::{Key, Modifiers};
 
 impl CalendarApp {
@@ -8,8 +9,25 @@ impl CalendarApp {
         // This prevents view shortcuts from firing while typing
         let is_typing = ctx.wants_keyboard_input();
 
+        if !self.show_settings_dialog {
+            if let Some(percent) = interface_scale::shortcut(ctx, self.settings.ui_scale_percent) {
+                let mut next = self.settings.clone();
+                next.ui_scale_percent = percent;
+                match self.context.settings_service().update(&next) {
+                    Ok(()) => {
+                        self.settings = next;
+                        interface_scale::apply(ctx, percent);
+                    }
+                    Err(error) => self
+                        .toast_manager
+                        .error(format!("Cannot save interface scale. {error}")),
+                }
+            }
+        }
+
         // A fast press and release can both arrive in one frame. Use the
         // modifiers attached to each key event, even if Ctrl is now up.
+        let mut cancel_preview = false;
         ctx.input_mut(|i| {
             if i.key_pressed(Key::Escape) {
                 if self.show_event_dialog {
@@ -21,6 +39,7 @@ impl CalendarApp {
                     self.event_to_edit = None;
                 } else if self.show_settings_dialog {
                     self.state.settings_dialog_state.discard();
+                    cancel_preview = true;
                     self.show_ribbon = self.settings.show_ribbon;
                     self.show_settings_dialog = false;
                 } else if self.state.show_search_dialog {
@@ -124,5 +143,8 @@ impl CalendarApp {
                 }
             }
         });
+        if cancel_preview {
+            interface_scale::apply(ctx, self.settings.ui_scale_percent);
+        }
     }
 }

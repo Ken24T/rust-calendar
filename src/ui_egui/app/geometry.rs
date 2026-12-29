@@ -8,14 +8,58 @@ const MIN_ROOT_HEIGHT: f32 = 220.0;
 #[derive(Default)]
 pub(super) struct RootPlacement {
     display: Option<(f32, Option<egui::Vec2>)>,
+    zoom: Option<f32>,
     temporary: Option<CountdownCardGeometry>,
     settling: u8,
+    maximization: Maximization,
+}
+
+#[derive(Default)]
+enum Maximization {
+    #[default]
+    Initial,
+    Requested(f64),
+    Tracking,
+}
+
+// Desktop coordinates ignore app zoom. Countdown dimensions follow the UI,
+// while the calendar's frame keeps its desktop size as the user zooms.
+pub(super) fn scale_origin(mut g: CountdownCardGeometry, factor: f32) -> CountdownCardGeometry {
+    g.x *= factor;
+    g.y *= factor;
+    g
+}
+
+fn scale_rect(mut g: CountdownCardGeometry, factor: f32) -> CountdownCardGeometry {
+    g.width *= factor;
+    g.height *= factor;
+    scale_origin(g, factor)
 }
 
 impl CalendarApp {
     pub(super) fn apply_pending_root_geometry(&mut self, ctx: &egui::Context) {
-        let display = ctx.input(|i| (i.pixels_per_point(), i.viewport().monitor_size));
+        if ctx.input(|i| {
+            let v = i.viewport();
+            v.maximized == Some(true) || v.minimized == Some(true) || v.fullscreen == Some(true)
+        }) {
+            return;
+        }
+        let zoom = ctx.zoom_factor();
         let placement = &mut self.state.root_placement;
+        // On a zoom change egui updates screen_rect one frame before the
+        // native viewport reports its bounds in the new units.
+        if placement.zoom.replace(zoom).is_some_and(|old| old != zoom) {
+            placement.settling = placement.settling.max(1);
+            ctx.request_repaint();
+            return;
+        }
+        let display = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.native_pixels_per_point.unwrap_or(1.0),
+                v.monitor_size.map(|s| (s * zoom).round()),
+            )
+        });
         let previous_display = placement.display.replace(display);
         let pending = self.state.pending_root_geometry.take();
         if pending.is_none() && previous_display == Some(display) {
@@ -30,25 +74,29 @@ impl CalendarApp {
                 // When dragging across monitors keep the user's new location.
                 pending
             };
-        let saved = requested.unwrap_or_else(|| {
-            ctx.input(|i| {
-                geometry_from_viewport_info(i.viewport()).unwrap_or_else(|| {
-                    let size = i.screen_rect.size();
-                    CountdownCardGeometry {
-                        width: size.x,
-                        height: size.y,
-                        ..Default::default()
-                    }
+        let saved = requested
+            .map(|g| scale_rect(g, zoom.recip()))
+            .unwrap_or_else(|| {
+                ctx.input(|i| {
+                    geometry_from_viewport_info(i.viewport()).unwrap_or_else(|| {
+                        let size = i.screen_rect.size();
+                        CountdownCardGeometry {
+                            width: size.x,
+                            height: size.y,
+                            ..Default::default()
+                        }
+                    })
                 })
-            })
-        });
-        if !Self::is_plausible_root_geometry(&saved) {
+            });
+        if !Self::is_plausible_root_geometry(&scale_rect(saved, zoom)) {
             return;
         }
         let target = self.state.displays.root_target(ctx, saved);
         // Only suppress writes for a recovery we actually requested. A later
         // drag through a monitor edge must not lock out future geometry saves.
-        placement.temporary = requested.filter(|&g| g != target).map(|_| target);
+        placement.temporary = requested
+            .filter(|_| saved != target)
+            .map(|_| scale_rect(target, zoom));
         if requested.is_none() && target == saved {
             return;
         }
@@ -66,9 +114,16 @@ impl CalendarApp {
     }
 
     pub(super) fn capture_root_geometry(&mut self, ctx: &egui::Context) {
+        if !self.track_window_state(ctx) {
+            return;
+        }
         let previous = self.context.countdown_service().app_window_geometry();
         let placement = &mut self.state.root_placement;
-        let target = placement.temporary.or(previous);
+        let zoom = ctx.zoom_factor();
+        let target = placement
+            .temporary
+            .or(previous)
+            .map(|g| scale_rect(g, zoom.recip()));
         let Some(geometry) = self.window_backend.measure(ctx, target) else {
             return;
         };
@@ -88,8 +143,9 @@ impl CalendarApp {
             ctx.request_repaint();
             return;
         }
+        let geometry = scale_rect(geometry, zoom);
         if let Some(saved) = previous {
-            if target != previous || !geometry_changed(saved, geometry) {
+            if placement.temporary.is_some() || !geometry_changed(saved, geometry) {
                 return;
             }
         }
@@ -98,6 +154,44 @@ impl CalendarApp {
                 .countdown_service_mut()
                 .update_app_window_geometry(geometry);
         }
+    }
+
+    /// Restore once, after the normal bounds have been sent. Only measure
+    /// those bounds when the compositor reports a normal window again.
+    fn track_window_state(&mut self, ctx: &egui::Context) -> bool {
+        let (maximized, skip, now) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.maximized,
+                v.minimized == Some(true) || v.fullscreen == Some(true),
+                i.time,
+            )
+        });
+        if skip {
+            return false;
+        }
+        let placement = &mut self.state.root_placement;
+        let service = self.context.countdown_service_mut();
+        if maximized != Some(true) {
+            match placement.maximization {
+                Maximization::Initial if service.app_window_maximized() => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    placement.maximization = Maximization::Requested(now);
+                    return false;
+                }
+                // The request is asynchronous. Ignore stale normal frames
+                // without repeatedly forcing a state the desktop may decline.
+                Maximization::Requested(start) if now - start < 2.0 => return false,
+                _ => {}
+            }
+        }
+        placement.maximization = Maximization::Tracking;
+        if let Some(maximized) = maximized {
+            service.set_app_window_maximized(maximized);
+        }
+        // Some backends can omit the state on a frame. Preserve the last
+        // known state and never record maximised dimensions as normal bounds.
+        !service.app_window_maximized()
     }
 
     pub(super) fn is_plausible_root_geometry(geometry: &CountdownCardGeometry) -> bool {

@@ -6,6 +6,7 @@ use crate::services::countdown::{
     CountdownCardGeometry, CountdownCardState, CountdownCardVisuals, CountdownCategoryId,
     CountdownNotificationConfig, MAX_DAYS_FONT_SIZE,
 };
+use crate::ui_egui::calendar_viewport;
 use chrono::{DateTime, Local};
 use egui::{self, ViewportClass, ViewportId};
 use std::time::Duration as StdDuration;
@@ -40,7 +41,7 @@ pub(super) fn viewport_builder_for_card(
     card: &CountdownCardState,
     backend: WindowBackend,
 ) -> egui::ViewportBuilder {
-    let mut builder = egui::ViewportBuilder::default()
+    let mut builder = calendar_viewport()
         .with_title(card.event_title.clone())
         .with_resizable(true)
         .with_transparent(false)
@@ -72,7 +73,7 @@ pub(super) fn viewport_builder_for_settings(
     card: &CountdownCardState,
     backend: WindowBackend,
 ) -> egui::ViewportBuilder {
-    let mut builder = egui::ViewportBuilder::default()
+    let mut builder = calendar_viewport()
         .with_title(format!("Settings: {}", card.effective_title()))
         .with_resizable(true)
         .with_min_inner_size(egui::vec2(COUNTDOWN_SETTINGS_MIN_WIDTH, 400.0));

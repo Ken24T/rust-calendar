@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Settings → View → Interface scale** previews the whole calendar and
+  countdowns at 80–150%. The saved scale survives a restart. Changing it
+  keeps the calendar window size and saved desktop positions intact.
+- The calendar reopens maximised if you quit while maximised. Restore
+  returns to the previous window size.
 - Calendar subscriptions can be paused and resumed without losing queued
   edits. Removing a source now asks for confirmation, keeps local events
   and discards that source's unsent edits and conflicts.
@@ -39,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Cinnamon Wayland with window grouping enabled, the calendar and
+  countdown windows share the pinned Rust Calendar icon. Opening the
+  calendar no longer adds a separate cog to the taskbar.
 - Countdown cards no longer keep the calendar redrawing continuously after
   reaching zero. The green alert pulses for ten seconds, then stays solid
   in individual windows, the combined window and category windows.

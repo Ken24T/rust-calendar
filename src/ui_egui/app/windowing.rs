@@ -42,6 +42,38 @@ impl WindowBackend {
         }
     }
 
+    /// Existing child windows need a new physical size when their contents
+    /// scale. Ignore the compositor's old measurements during that resize.
+    pub(super) fn measure_countdown(
+        self,
+        ctx: &egui::Context,
+        target: CountdownCardGeometry,
+    ) -> Option<CountdownCardGeometry> {
+        let zoom = ctx.zoom_factor();
+        let frame = ctx.frame_nr();
+        let key = ctx.viewport_id().0.with("countdown_zoom");
+        let (previous, resume) = ctx
+            .data(|data| data.get_temp::<(f32, u64)>(key))
+            .filter(|_| frame != 0)
+            .unwrap_or((zoom, 0));
+        if previous != zoom {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                target.width,
+                target.height,
+            )));
+            ctx.data_mut(|data| data.insert_temp(key, (zoom, frame + 3)));
+            ctx.request_repaint();
+            return None;
+        }
+        if frame == 0 {
+            ctx.data_mut(|data| data.insert_temp(key, (zoom, 0_u64)));
+        } else if frame < resume {
+            ctx.request_repaint();
+            return None;
+        }
+        self.measure(ctx, Some(target))
+    }
+
     /// Wayland supplies a client size, but no global origin. Retain the last
     /// coordinates from a desktop where window placement was supported.
     pub(super) fn measure(

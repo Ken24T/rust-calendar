@@ -66,6 +66,17 @@ impl CountdownService {
         self.app_window_geometry
     }
 
+    pub fn app_window_maximized(&self) -> bool {
+        self.app_window_maximized
+    }
+
+    pub fn set_app_window_maximized(&mut self, maximized: bool) {
+        if self.app_window_maximized != maximized {
+            self.app_window_maximized = maximized;
+            self.dirty = true;
+        }
+    }
+
     pub fn update_app_window_geometry(&mut self, geometry: CountdownCardGeometry) {
         if self.app_window_geometry != Some(geometry) {
             self.app_window_geometry = Some(geometry);

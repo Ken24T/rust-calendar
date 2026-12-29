@@ -172,6 +172,7 @@ impl CalendarApp {
         }
         app.apply_theme_from_db(ctx);
         Self::configure_fonts(ctx);
+        crate::ui_egui::interface_scale::initialise(ctx, app.settings.ui_scale_percent);
         app.focus_on_current_time_if_visible();
 
         // Tray icon is created lazily when the window is first hidden

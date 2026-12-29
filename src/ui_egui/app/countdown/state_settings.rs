@@ -4,7 +4,7 @@ use super::state::{CountdownUiState, DeleteCardRequest};
 use crate::services::countdown::{CountdownCardGeometry, CountdownCardState, CountdownService};
 use egui::Context;
 
-use super::super::geometry::viewport_info;
+use super::super::geometry::{scale_origin, viewport_info};
 
 impl CountdownUiState {
     pub(in crate::ui_egui) fn render_settings_dialogs(
@@ -33,7 +33,13 @@ impl CountdownUiState {
                     *entry
                 };
                 let viewport_id = egui::ViewportId::from_hash_of(("countdown_settings", card.id.0));
-                let geometry_copy = displays.place(ctx, viewport_id, geometry_copy, 0);
+                let zoom = ctx.zoom_factor();
+                let geometry_copy = displays.place(
+                    ctx,
+                    viewport_id,
+                    scale_origin(geometry_copy, zoom.recip()),
+                    0,
+                );
                 let apply_layout = self.settings_needs_layout.remove(&id);
                 let backend = self.window_backend;
                 let builder = viewport_builder_for_settings(
@@ -50,7 +56,7 @@ impl CountdownUiState {
                 let defaults_clone = defaults_snapshot.clone();
                 let (result, measured) =
                     ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                        let measured = backend.measure(child_ctx, Some(geometry_copy));
+                        let measured = backend.measure_countdown(child_ctx, geometry_copy);
                         (
                             render_countdown_settings_ui(
                                 child_ctx,
@@ -90,7 +96,8 @@ impl CountdownUiState {
                 }
 
                 if let Some(geometry) = measured {
-                    self.settings_geometry.insert(id, geometry);
+                    self.settings_geometry
+                        .insert(id, scale_origin(geometry, zoom));
                 }
 
                 if should_cancel && !should_apply {

@@ -4,6 +4,82 @@ use rust_calendar::services::settings::SettingsService;
 use tempfile::tempdir;
 
 #[test]
+fn maximization_survives_reopening_without_replacing_the_normal_bounds() {
+    use rust_calendar::services::countdown::{CountdownCardGeometry, CountdownService};
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("calendar.db");
+    let bounds = CountdownCardGeometry {
+        x: -1200.0,
+        y: 40.0,
+        width: 950.0,
+        height: 700.0,
+    };
+    {
+        let db = Database::open_calendar(&path).unwrap().unwrap();
+        db.connection()
+            .execute_batch(
+                "ALTER TABLE countdown_settings DROP COLUMN app_window_maximized;
+             UPDATE countdown_settings SET app_window_x=-1200,app_window_y=40,
+             app_window_width=950,app_window_height=700;
+             UPDATE settings SET ui_scale_percent=150;",
+            )
+            .unwrap();
+    }
+    for (expected, next) in [(false, true), (true, false), (false, false)] {
+        let db = Database::open_calendar(&path).unwrap().unwrap();
+        let mut layout = CountdownService::load_from_database(db.connection()).unwrap();
+        assert_eq!(layout.app_window_geometry(), Some(bounds));
+        assert_eq!(layout.app_window_maximized(), expected);
+        assert_eq!(
+            SettingsService::new(&db).get().unwrap().ui_scale_percent,
+            150
+        );
+        layout.set_app_window_maximized(next);
+        assert_eq!(layout.is_dirty(), expected != next);
+        if layout.is_dirty() {
+            layout.save_to_database(db.connection()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn interface_scale_migrates_and_survives_a_restart() {
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("calendar.db");
+    {
+        let db = Database::open_calendar(&path).unwrap().unwrap();
+        db.connection()
+            .execute_batch(
+                "ALTER TABLE settings DROP COLUMN ui_scale_percent;
+                 UPDATE settings SET prefer_xwayland=1, minimize_to_tray=1 WHERE id=1;",
+            )
+            .unwrap();
+        db.initialize_schema().unwrap();
+        let service = SettingsService::new(&db);
+        let mut settings = service.get().unwrap();
+        assert_eq!(settings.ui_scale_percent, 100);
+        for invalid in [0, 75, 101, 155, u16::MAX] {
+            settings.ui_scale_percent = invalid;
+            assert!(service.update(&settings).is_err());
+        }
+        for valid in [80, 150, 125] {
+            settings.ui_scale_percent = valid;
+            service.update(&settings).unwrap();
+            assert_eq!(service.get().unwrap(), settings);
+        }
+    }
+    let db = Database::open_calendar(&path).unwrap().unwrap();
+    let service = SettingsService::new(&db);
+    let settings = service.get().unwrap();
+    assert_eq!(settings.ui_scale_percent, 125);
+    assert!(settings.prefer_xwayland && settings.minimize_to_tray);
+    db.connection()
+        .execute("UPDATE settings SET ui_scale_percent=-1", [])
+        .unwrap();
+    assert_eq!(service.get().unwrap().ui_scale_percent, 100);
+}
+
+#[test]
 fn xwayland_is_opt_in_after_migration_and_persists_on_restart() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("calendar.db");

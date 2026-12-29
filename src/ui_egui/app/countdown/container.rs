@@ -2,7 +2,7 @@
 mod cards;
 mod interaction;
 
-use super::super::{displays::Displays, windowing::WindowBackend};
+use super::super::{displays::Displays, geometry::scale_origin, windowing::WindowBackend};
 pub use super::card_rendering::format_card_tooltip;
 use super::card_rendering::CardStyle;
 use super::container_layout::{
@@ -12,7 +12,8 @@ use crate::services::countdown::{
     ContainerSortMode, CountdownCardGeometry, CountdownCardId, CountdownCardState,
     CountdownCategory, CountdownCategoryId, LayoutOrientation,
 };
-use egui::{vec2, Context, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use crate::ui_egui::calendar_viewport;
+use egui::{vec2, Context, Vec2, ViewportCommand, ViewportId};
 
 /// Actions that can result from container UI interactions
 #[derive(Debug, PartialEq)]
@@ -103,10 +104,12 @@ impl ContainerWindow<'_> {
             ),
         };
         let frame = self.layout();
-        let plan = frame.plan(state.previous.replace(frame), self.saved);
+        let zoom = ctx.zoom_factor();
+        let saved = self.saved.map(|g| scale_origin(g, zoom.recip()));
+        let plan = frame.plan(state.previous.replace(frame), saved);
         let placed = displays.place(ctx, id, plan.expanded, index);
         let size = plan.visible_size(placed);
-        let mut builder = ViewportBuilder::default()
+        let mut builder = calendar_viewport()
             .with_title(title)
             .with_resizable(true)
             .with_min_inner_size(vec2(CONTAINER_MIN_WIDTH, CONTAINER_MIN_HEIGHT));
@@ -137,7 +140,7 @@ impl ContainerWindow<'_> {
                 height: size.y,
                 ..placed
             };
-            let measured = backend.measure(child, Some(target)).filter(|_| {
+            let measured = backend.measure_countdown(child, target).filter(|_| {
                 if state.skip_measurements == 0 {
                     return true;
                 }
@@ -145,8 +148,8 @@ impl ContainerWindow<'_> {
                 child.request_repaint();
                 false
             });
-            if let Some(change) = plan.geometry_change(self.saved, placed, measured) {
-                actions.push(ContainerAction::GeometryChanged(change));
+            if let Some(change) = plan.geometry_change(saved, placed, measured) {
+                actions.push(ContainerAction::GeometryChanged(scale_origin(change, zoom)));
             }
             self.paint(
                 child,

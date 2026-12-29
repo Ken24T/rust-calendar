@@ -59,7 +59,7 @@ impl Displays {
 
     pub(super) fn primary_origin(&self, ctx: &Context) -> (f32, f32) {
         self.monitors.first().map_or((0.0, 0.0), |m| {
-            let scale = ctx.pixels_per_point();
+            let scale = ctx.native_pixels_per_point().unwrap_or(1.0);
             (m.x / scale, m.y / scale)
         })
     }
@@ -67,6 +67,7 @@ impl Displays {
     /// The main window needs its controls and status bar on screen. A saved
     /// origin can be valid even when its previous size no longer fits.
     pub(super) fn root_target(&self, ctx: &Context, saved: Geometry) -> Geometry {
+        let zoom = ctx.zoom_factor();
         let (scale, screen, frame) = ctx.input(|i| {
             let v = i.viewport();
             let frame = v
@@ -75,7 +76,7 @@ impl Displays {
                 .map(|(outer, inner)| outer.size() - inner.size())
                 .filter(|size| size.is_finite() && size.x >= 0.0 && size.y > 0.0)
                 // Before the first configure, frame extents may be missing.
-                .unwrap_or(egui::vec2(16.0, 48.0));
+                .unwrap_or(egui::vec2(16.0, 48.0) / zoom);
             (i.pixels_per_point(), v.monitor_size, frame)
         });
         fit_root(&self.monitors, scale, screen, frame, saved)

@@ -11,7 +11,7 @@ use chrono::Local;
 use egui::{self, Context};
 use std::collections::{HashMap, HashSet};
 
-use super::super::geometry::{geometry_changed, viewport_info};
+use super::super::geometry::{geometry_changed, scale_origin, viewport_info};
 use super::super::windowing::WindowBackend;
 use super::state_settings::default_settings_geometry_for;
 
@@ -222,15 +222,16 @@ impl CountdownUiState {
 
         let mut category_changes: Vec<(CountdownCardId, CountdownCategoryId)> = Vec::new();
 
+        let zoom = ctx.zoom_factor();
         for (index, mut card) in cards.into_iter().enumerate() {
             let viewport_id = egui::ViewportId::from_hash_of(("countdown_card", card.id.0));
-            let saved = card.geometry;
+            let saved = scale_origin(card.geometry, zoom.recip());
             card.geometry = displays.place(ctx, viewport_id, saved, index + 1);
             let temporary = saved != card.geometry;
             // Both the builder and the retry loop must use the same recovered point.
-            let target_geometry = self
-                .pending_geometry_target(card.id)
-                .map(|g| displays.place(ctx, viewport_id, g, index + 1));
+            let target_geometry = self.pending_geometry_target(card.id).map(|g| {
+                displays.place(ctx, viewport_id, scale_origin(g, zoom.recip()), index + 1)
+            });
             let waiting_on_geometry = target_geometry.is_some();
             let snapshot = CountdownRenderSnapshot {
                 waiting_on_geometry,
@@ -263,7 +264,7 @@ impl CountdownUiState {
                 .unwrap_or_else(|| service.visual_defaults().clone());
             let (action, measured) =
                 ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                    let measured = backend.measure(child_ctx, Some(card_clone.geometry));
+                    let measured = backend.measure_countdown(child_ctx, card_clone.geometry);
                     let action = render_countdown_card_ui(
                         child_ctx,
                         class,
@@ -344,7 +345,7 @@ impl CountdownUiState {
                     if self.record_geometry_sample(card.id, current)
                         && geometry_changed(card.geometry, current)
                     {
-                        service.queue_geometry_update(card.id, current);
+                        service.queue_geometry_update(card.id, scale_origin(current, zoom));
                     }
                 }
             }

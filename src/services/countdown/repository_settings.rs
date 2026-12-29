@@ -16,6 +16,7 @@ use super::repository::CountdownRepository;
 pub struct CountdownGlobalSettings {
     pub next_card_id: u64,
     pub app_window_geometry: Option<CountdownCardGeometry>,
+    pub app_window_maximized: bool,
     pub visual_defaults: CountdownCardVisuals,
     pub notification_config: CountdownNotificationConfig,
     pub auto_dismiss_defaults: CountdownAutoDismissConfig,
@@ -29,6 +30,7 @@ impl Default for CountdownGlobalSettings {
         Self {
             next_card_id: 1,
             app_window_geometry: None,
+            app_window_maximized: false,
             visual_defaults: CountdownCardVisuals::default(),
             notification_config: CountdownNotificationConfig::default(),
             auto_dismiss_defaults: CountdownAutoDismissConfig::default(),
@@ -57,7 +59,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_delay_seconds,
                     display_mode,
                     container_geometry_x, container_geometry_y, container_geometry_width, container_geometry_height,
-                    card_order
+                    card_order, app_window_maximized
              FROM countdown_settings WHERE id = 1",
         )?;
 
@@ -124,6 +126,7 @@ impl<'a> CountdownRepository<'a> {
                 Ok(CountdownGlobalSettings {
                     next_card_id: row.get::<_, i64>(0)? as u64,
                     app_window_geometry,
+                    app_window_maximized: row.get("app_window_maximized")?,
                     visual_defaults: CountdownCardVisuals {
                         accent_color: None,
                         always_on_top: false,
@@ -227,6 +230,7 @@ impl<'a> CountdownRepository<'a> {
                 display_mode = ?34,
                 container_geometry_x = ?35, container_geometry_y = ?36, container_geometry_width = ?37, container_geometry_height = ?38,
                 card_order = ?39,
+                app_window_maximized = ?40,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -269,6 +273,7 @@ impl<'a> CountdownRepository<'a> {
                 cont_w,
                 cont_h,
                 card_order_str,
+                settings.app_window_maximized,
             ],
         )
         .context("Failed to update countdown settings")?;

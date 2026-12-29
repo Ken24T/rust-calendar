@@ -55,6 +55,8 @@ with local-first data storage and no cloud dependencies.
 
 ### Customisation
 
+- [Interface scale](docs/USER_GUIDE.md#view) from 80% to 150% for the
+  calendar, menus, dialogs and countdowns
 - Light and dark themes with TOML-based theme definitions
 - Custom theme creation
 - Adjustable column widths (drag to resize)
@@ -88,6 +90,7 @@ with local-first data storage and no cloud dependencies.
 - `Ctrl+N` — new event
 - `Ctrl+T` — go to today
 - `Ctrl+S` — open settings
+- `Ctrl++` or `Ctrl+-` — adjust interface scale, with `Ctrl+0` to reset
 - `Ctrl+B` — backup database
 - `Left` / `Right` — navigate previous/next period
 - `Up` / `Down` — navigate vertically (contextual)

@@ -53,7 +53,7 @@ impl CalendarApp {
             .inner_margin(egui::Margin::same(PANEL_MARGIN));
 
         let panel = egui::CentralPanel::default().frame(panel_frame);
-        panel.show(ctx, |ui| {
+        let mut render_calendar = |ui: &mut egui::Ui| {
             let mut enabled_synced_sources: Vec<(i64, String)> =
                 CalendarSourceService::new(self.context.database().connection())
                     .list_all()
@@ -193,6 +193,21 @@ impl CalendarApp {
                 ),
             }
             self.pending_focus = focus_request;
+        };
+        panel.show(ctx, |ui| {
+            // The minimum native window can be smaller than the seven-column
+            // grid at high interface scales. Keep every day reachable.
+            let minimum = egui::vec2(MIN_CALENDAR_WIDTH - 2.0 * PANEL_MARGIN, 320.0);
+            if ui.available_width() < minimum.x || ui.available_height() < minimum.y {
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_min_size(minimum);
+                        render_calendar(ui);
+                    });
+            } else {
+                render_calendar(ui);
+            }
         });
     }
 
