@@ -47,12 +47,17 @@ impl CalendarApp {
         egui::TopBottomPanel::bottom("status_bar")
             .exact_height(24.0)
             .show(ctx, |ui| {
+                // Use a size between small print and menu text for this panel
+                // alone. The calendar zoom also scales these logical points.
+                ui.style_mut()
+                    .text_styles
+                    .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
                 ui.horizontal_centered(|ui| {
-                    let compact = ui.available_width() < 840.0;
-                    if compact {
+                    let width = ui.available_width();
+                    if width < 840.0 {
                         ui.spacing_mut().item_spacing.x = 4.0;
                     }
-                    self.render_status_left(ui, is_dark, compact);
+                    self.render_status_left(ui, is_dark, width);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.render_status_right(ui, is_dark);
@@ -62,7 +67,7 @@ impl CalendarApp {
     }
 
     /// Render left side of status bar: view indicator, date, event counts
-    fn render_status_left(&mut self, ui: &mut egui::Ui, is_dark: bool, compact: bool) {
+    fn render_status_left(&mut self, ui: &mut egui::Ui, is_dark: bool, width: f32) {
         let secondary_color = secondary_text_color(is_dark);
         let sep_color = separator_color(is_dark);
 
@@ -78,7 +83,9 @@ impl CalendarApp {
         ui.separator();
 
         // Current date - clickable to open date picker
-        let format = if compact {
+        let format = if width < 520.0 {
+            "%d %b %Y"
+        } else if width < 840.0 {
             "%a %d %b %Y"
         } else {
             "%A, %B %d, %Y"
@@ -111,11 +118,7 @@ impl CalendarApp {
         let visible_count = self.frame_events.visible.len();
 
         // Today's events (always shown)
-        let today_text = if today_count == 1 {
-            "1 today".to_string()
-        } else {
-            format!("{} today", today_count)
-        };
+        let today_text = format!("{today_count} today");
         let today_response =
             ui.add(egui::Label::new(RichText::new(&today_text).small()).sense(Sense::click()));
         if today_response.clicked() {
@@ -124,17 +127,16 @@ impl CalendarApp {
         if today_response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        today_response.on_hover_text("Click to search events");
-
-        // Visible period events (if different from today)
-        if self.current_view != ViewType::Day {
-            ui.label(RichText::new(" · ").small().color(sep_color));
-            let visible_text = if visible_count == 1 {
-                "1 in view".to_string()
-            } else {
-                format!("{} in view", visible_count)
-            };
-            ui.label(RichText::new(&visible_text).small());
+        // Leave room for sync, save and zoom even in a narrow Work Week.
+        if self.current_view != ViewType::Day && ui.available_width() < 240.0 {
+            today_response
+                .on_hover_text(format!("{visible_count} in view\nClick to search events"));
+        } else {
+            today_response.on_hover_text("Click to search events");
+            if self.current_view != ViewType::Day {
+                ui.label(RichText::new(" · ").small().color(sep_color));
+                ui.label(RichText::new(format!("{visible_count} in view")).small());
+            }
         }
     }
 
@@ -209,7 +211,7 @@ impl CalendarApp {
             response.on_hover_text("There are unsaved changes");
         } else {
             // All saved
-            let response = ui.label(RichText::new("✓ Saved").small().color(saved_color));
+            let response = ui.label(RichText::new("✔ Saved").small().color(saved_color));
             response.on_hover_text("All changes saved");
         }
     }
@@ -248,6 +250,8 @@ impl CalendarApp {
             (with_countdown, color)
         } else if let Some(wait) = countdown_text {
             (format!("↻ Calendar sync in {}", wait), neutral_color)
+        } else if ui.available_width() < 110.0 {
+            ("↻ Sync idle".to_string(), neutral_color)
         } else {
             ("↻ Calendar sync idle".to_string(), neutral_color)
         };

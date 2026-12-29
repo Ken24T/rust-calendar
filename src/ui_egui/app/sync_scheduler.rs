@@ -187,7 +187,7 @@ impl CalendarApp {
                 let deleted: usize = result.successful.iter().map(|item| item.deleted).sum();
                 self.calendar_sync_status_is_error = false;
                 self.calendar_sync_status_message = Some(format!(
-                    "✓ Calendar sync: {} source(s) (+{} ~{} -{})",
+                    "✔ Calendar sync: {} source(s) (+{} ~{} -{})",
                     result.successful.len(),
                     created,
                     updated,

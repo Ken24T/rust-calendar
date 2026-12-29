@@ -388,9 +388,11 @@ fall entirely on hidden days take up no space above the time grid.
 
 Choose two independent percentages in **Edit → Settings → View**.
 
-- **Calendar scale** changes the calendar, menus and settings dialogs.
-  The right end of the status bar shows the current percentage, including
-  previews. Hover over it for the keyboard shortcuts.
+- **Calendar scale** changes the calendar, menus, dialogs and status bar.
+  Status bar text stays slightly smaller than the menus. Hover over the
+  percentage on the right for zoom shortcuts. In narrow windows, hover
+  over today's event count to see how many events are in the current
+  view when that count no longer fits.
 - **Countdown scale** changes the size of individual cards, shared windows
   and category windows, including the text and controls. It starts at 100%.
   For example, set the calendar to 150% and keep countdowns at 100% to

@@ -237,13 +237,44 @@ fn selecting_a_long_source_does_not_resize_the_grid() {
 }
 
 #[test]
+fn status_text_is_larger_than_small_print_and_smaller_than_menus() {
+    let ctx = Context::default();
+    let mut app = calendar(&ctx);
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 525.));
+    for zoom in [0.8, 1.0, 1.35, 1.5] {
+        ctx.set_zoom_factor(zoom);
+        frame(&ctx, &mut app, bounds, vec![]);
+        let output = frame(&ctx, &mut app, bounds, vec![]);
+        let small = egui::TextStyle::Small.resolve(&ctx.style()).size;
+        let mut menu = None;
+        let mut sizes = Vec::new();
+        for shape in output.shapes {
+            if let Shape::Text(text) = shape.shape {
+                let size = text.galley.job.sections[0].format.font_id.size;
+                if text.galley.text() == "File" {
+                    menu = Some(size);
+                } else if text.visual_bounding_rect().center().y > bounds.bottom() - 24. {
+                    sizes.push(size);
+                }
+            }
+        }
+        assert!(sizes.len() >= 7);
+        let menu = menu.expect("File menu");
+        assert!(
+            sizes.iter().all(|&size| small < size && size < menu),
+            "{sizes:?}"
+        );
+    }
+}
+
+#[test]
 fn status_bar_tracks_live_calendar_zoom_on_scaled_displays() {
     let ctx = Context::default();
     let mut app = calendar(&ctx);
     app.current_view = ViewType::WorkWeek;
     app.settings.countdown_scale_percent = 125;
     // A settings preview changes the live zoom before Save. Cancel restores it.
-    for percent in [100, 105, 150, 80, 100] {
+    for percent in [100, 105, 130, 135, 150, 80, 100] {
         let zoom = percent as f32 / 100.;
         ctx.set_zoom_factor(zoom);
         let expected = format!("{percent}%");
@@ -255,10 +286,13 @@ fn status_bar_tracks_live_calendar_zoom_on_scaled_displays() {
                 .collect();
             row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
             assert_eq!(row.last().unwrap().0, expected, "{width}: {row:?}");
-            assert!(
-                row.iter().any(|(text, _)| text.contains("Saved")),
-                "{row:?}"
-            );
+            for label in ["May", "today", "Saved"] {
+                assert!(row.iter().any(|(text, _)| text.contains(label)), "{row:?}");
+            }
+            if width == 640. && percent == 150 {
+                assert!(!row.iter().any(|(text, _)| text.ends_with("in view")));
+                assert!(row.iter().any(|(text, _)| text.contains("Sync idle")));
+            }
             for pair in row.windows(2) {
                 assert!(!pair[0].1.intersects(pair[1].1), "{pair:?}");
             }
