@@ -1,8 +1,9 @@
 //! Rendering logic for individual countdown cards within the container.
 
+use super::colors::CardColors;
 use crate::services::countdown::{
     CountdownCardState, CountdownCardVisuals, CountdownCategoryId, CountdownNotificationConfig,
-    CountdownService, CountdownWarningState, RgbaColor, MAX_DAYS_FONT_SIZE,
+    CountdownService, MAX_DAYS_FONT_SIZE,
 };
 use chrono::{DateTime, Local};
 
@@ -81,103 +82,6 @@ pub enum CardUiAction {
     ChangeCategory(CountdownCategoryId),
 }
 
-/// Convert an RGBA color to egui Color32
-fn rgba_to_color32(color: RgbaColor) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
-}
-
-/// Resolve effective color: use default if flag is set, otherwise use card's value
-fn resolve_color(card_color: RgbaColor, default_color: RgbaColor, use_default: bool) -> RgbaColor {
-    if use_default {
-        default_color
-    } else {
-        card_color
-    }
-}
-
-/// Calculate warning colors for a card based on its state
-fn calculate_card_colors(
-    card: &CountdownCardState,
-    visual_defaults: &CountdownCardVisuals,
-    warning_state: CountdownWarningState,
-    notification_config: &CountdownNotificationConfig,
-    ctx: &egui::Context,
-) -> (
-    egui::Color32,
-    egui::Color32,
-    egui::Color32,
-    egui::Color32,
-    f32,
-) {
-    // Resolve effective colors using defaults when flags are set
-    let effective_title_bg = resolve_color(
-        card.visuals.title_bg_color,
-        visual_defaults.title_bg_color,
-        card.visuals.use_default_title_bg,
-    );
-    let effective_title_fg = resolve_color(
-        card.visuals.title_fg_color,
-        visual_defaults.title_fg_color,
-        card.visuals.use_default_title_fg,
-    );
-    let effective_body_bg = resolve_color(
-        card.visuals.body_bg_color,
-        visual_defaults.body_bg_color,
-        card.visuals.use_default_body_bg,
-    );
-    let effective_days_fg = resolve_color(
-        card.visuals.days_fg_color,
-        visual_defaults.days_fg_color,
-        card.visuals.use_default_days_fg,
-    );
-
-    let title_bg = rgba_to_color32(effective_title_bg);
-    let title_fg = rgba_to_color32(effective_title_fg);
-
-    if !notification_config.enabled || !notification_config.use_visual_warnings {
-        let body_bg = rgba_to_color32(effective_body_bg);
-        let days_fg = rgba_to_color32(effective_days_fg);
-        return (title_bg, title_fg, body_bg, days_fg, 1.0);
-    }
-
-    let (body_bg, days_fg, stroke_width) = match warning_state {
-        CountdownWarningState::Critical => {
-            let pulse_phase = (ctx.input(|i| i.time) * 2.0) % 1.0;
-            let pulse_alpha = (pulse_phase * 255.0) as u8;
-            let body_bg =
-                egui::Color32::from_rgba_unmultiplied(255, 100, 100, 255 - pulse_alpha / 2);
-            let days_fg = egui::Color32::from_rgb(139, 0, 0);
-            ctx.request_repaint();
-            (body_bg, days_fg, 4.0)
-        }
-        CountdownWarningState::Imminent => {
-            let body_bg = egui::Color32::from_rgb(255, 165, 0);
-            let days_fg = egui::Color32::from_rgb(139, 69, 0);
-            (body_bg, days_fg, 3.0)
-        }
-        CountdownWarningState::Starting => {
-            let pulse_phase = (ctx.input(|i| i.time) * 3.0) % 1.0;
-            let pulse_alpha = (pulse_phase * 255.0) as u8;
-            let body_bg = egui::Color32::from_rgba_unmultiplied(0, 255, 100, 255 - pulse_alpha / 3);
-            let days_fg = egui::Color32::from_rgb(0, 100, 0);
-            ctx.request_repaint();
-            (body_bg, days_fg, 5.0)
-        }
-        CountdownWarningState::Approaching => {
-            let body_bg = rgba_to_color32(effective_body_bg);
-            let days_fg = rgba_to_color32(effective_days_fg);
-            (body_bg, days_fg, 2.0)
-        }
-        CountdownWarningState::Normal => {
-            let body_bg = rgba_to_color32(effective_body_bg);
-            let days_fg = rgba_to_color32(effective_days_fg);
-            (body_bg, days_fg, 1.0)
-        }
-    };
-
-    (title_bg, title_fg, body_bg, days_fg, stroke_width)
-}
-
 /// Shared once per frame across all visible containers.
 pub(super) struct CardStyle<'a> {
     now: DateTime<Local>,
@@ -217,43 +121,16 @@ pub(super) fn render_card_content(
         .defaults
         .get(&card.category_id)
         .unwrap_or(style.fallback);
-    let notification_config = style.notifications;
     let categories = &style.categories;
     let mut action = CardUiAction::None;
 
-    // Calculate warning state
-    let warning_state = if notification_config.enabled && notification_config.use_visual_warnings {
-        card.warning_state(now, &notification_config.warning_thresholds)
-    } else {
-        CountdownWarningState::Normal
-    };
-
-    // Get colors (resolving defaults as needed)
-    let (title_bg, title_fg, body_bg, days_fg, stroke_width) = calculate_card_colors(
-        card,
-        visual_defaults,
-        warning_state,
-        notification_config,
-        ui.ctx(),
-    );
-
+    let mut colors =
+        CardColors::for_card(ui.ctx(), card, visual_defaults, now, style.notifications);
+    if is_being_dragged {
+        colors.stroke = egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(100, 149, 237));
+    }
     let title_font_size = card.visuals.title_font_size.max(12.0);
     let font_size = card.visuals.days_font_size.clamp(32.0, MAX_DAYS_FONT_SIZE);
-
-    // Calculate stroke color based on warning state
-    let stroke_color = if is_being_dragged {
-        egui::Color32::from_rgb(100, 149, 237) // Cornflower blue for drag indicator
-    } else {
-        match warning_state {
-            CountdownWarningState::Critical => egui::Color32::from_rgb(200, 0, 0),
-            CountdownWarningState::Imminent => egui::Color32::from_rgb(255, 140, 0),
-            CountdownWarningState::Starting => egui::Color32::from_rgb(0, 200, 0),
-            CountdownWarningState::Approaching => egui::Color32::from_rgb(255, 200, 0),
-            CountdownWarningState::Normal => egui::Color32::from_gray(40),
-        }
-    };
-
-    let actual_stroke_width = if is_being_dragged { 3.0 } else { stroke_width };
 
     // Allocate the rect for this card
     let mut child_ui = ui.child_ui(rect, egui::Layout::top_down(egui::Align::LEFT), None);
@@ -262,9 +139,9 @@ pub(super) fn render_card_content(
 
     let rounding = egui::Rounding::from(CARD_ROUNDING);
     let frame = egui::Frame::none()
-        .fill(body_bg)
+        .fill(colors.body_bg)
         .rounding(rounding)
-        .stroke(egui::Stroke::new(actual_stroke_width, stroke_color));
+        .stroke(colors.stroke);
 
     frame.show(&mut child_ui, |ui| {
         let width = rect.width();
@@ -283,7 +160,7 @@ pub(super) fn render_card_content(
             egui::Layout::centered_and_justified(egui::Direction::TopDown),
             |title_ui| {
                 egui::Frame::none()
-                    .fill(title_bg)
+                    .fill(colors.title_bg)
                     .rounding(egui::Rounding {
                         nw: rounding.nw,
                         ne: rounding.ne,
@@ -295,7 +172,7 @@ pub(super) fn render_card_content(
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(card.effective_title())
-                                        .color(title_fg)
+                                        .color(colors.title_fg)
                                         .size(title_font_size)
                                         .strong(),
                                 )
@@ -349,7 +226,7 @@ pub(super) fn render_card_content(
                 let countdown_response = countdown_ui.label(
                     egui::RichText::new(countdown_text)
                         .size(adjusted_font_size)
-                        .color(days_fg),
+                        .color(colors.days_fg),
                 );
 
                 // Enhanced tooltip with event details and countdown

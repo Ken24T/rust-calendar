@@ -147,11 +147,6 @@ pub fn render_cell_context_menu(
         ui.memory_mut(|mem| mem.open_popup(popup_id));
     }
 
-    // Load templates for context menu
-    let templates: Vec<EventTemplate> = TemplateService::new(database.connection())
-        .list_all()
-        .unwrap_or_default();
-
     egui::popup::popup_above_or_below_widget(
         ui,
         popup_id,
@@ -349,7 +344,10 @@ pub fn render_cell_context_menu(
                     ui.memory_mut(|mem| mem.close_popup());
                 }
 
-                // Template submenu
+                // Only the open creation menu needs templates. Each day renders this cell.
+                let templates: Vec<EventTemplate> = TemplateService::new(database.connection())
+                    .list_all()
+                    .unwrap_or_default();
                 if !templates.is_empty() {
                     ui.separator();
                     ui.menu_button("📋 From Template", |ui| {

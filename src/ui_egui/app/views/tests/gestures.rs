@@ -14,6 +14,10 @@ struct Grid {
 
 impl Grid {
     fn new(view: ViewType) -> Self {
+        Self::at(view, 2, 0)
+    }
+
+    fn at(view: ViewType, hour: u32, minute: u32) -> Self {
         let ctx = Context::default();
         let mut app = calendar(&ctx);
         app.current_view = view;
@@ -25,7 +29,7 @@ impl Grid {
             today + Duration::days(15 - i64::from(today.weekday().num_days_from_monday()));
         let start = app
             .current_date
-            .and_hms_opt(2, 0, 0)
+            .and_hms_opt(hour, minute, 0)
             .unwrap()
             .and_local_timezone(Local)
             .unwrap();
@@ -44,7 +48,7 @@ impl Grid {
         )
     }
 
-    fn bar(&mut self) -> Rect {
+    fn painted_bar(&mut self) -> Option<Rect> {
         for _ in 0..3 {
             self.draw(vec![]);
         }
@@ -59,7 +63,10 @@ impl Grid {
                 }
                 _ => None,
             })
-            .expect("visible test appointment")
+    }
+
+    fn bar(&mut self) -> Rect {
+        self.painted_bar().expect("visible test appointment")
     }
 
     fn slot(&self) -> f32 {
@@ -154,6 +161,67 @@ impl Grid {
                 row.get(0)
             })
             .unwrap()
+    }
+}
+
+#[test]
+fn offscreen_appointment_is_skipped_until_focused_and_can_then_be_moved() {
+    for view in VIEWS {
+        let mut grid = Grid::at(view, 21, 0);
+
+        // Inspect the shapes before clipping. The 21:00 bar should cost no paint work.
+        assert!(grid.painted_bar().is_none(), "{view:?}");
+        grid.app.focus_on_event(&grid.original);
+        // Advance past egui's scroll animation at the synthetic 60 Hz frame rate.
+        for _ in 0..20 {
+            grid.draw(vec![]);
+        }
+        assert!(grid.app.pending_focus.is_none(), "{view:?}");
+        let pos = grid.bar().center();
+        grid.start(pos);
+        grid.drop_at(pos + vec2(0., grid.slot() * 2.));
+        assert_eq!(
+            grid.current().start,
+            grid.original.start + Duration::minutes(30),
+            "{view:?}"
+        );
+    }
+}
+
+#[test]
+fn scrolling_to_the_last_slot_keeps_its_overnight_event_menu_attached() {
+    for view in VIEWS {
+        let mut grid = Grid::at(view, 23, 45);
+        grid.draw(vec![]);
+        let bounds = grid.ctx.screen_rect();
+        grid.draw(vec![
+            Input::PointerMoved(bounds.center()),
+            Input::MouseWheel {
+                unit: egui::MouseWheelUnit::Page,
+                delta: vec2(0., -6.),
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let pos = grid.bar().center();
+        assert!(bounds.contains(pos), "{view:?}");
+        // Opening a popup switches from clipped rows to the full grid. The slot
+        // must retain its widget ID for the menu to work on subsequent frames.
+        click_at(
+            &grid.ctx,
+            &mut grid.app,
+            bounds,
+            pos,
+            PointerButton::Secondary,
+        );
+        click_label(
+            &grid.ctx,
+            &mut grid.app,
+            bounds,
+            "✏ Edit",
+            PointerButton::Primary,
+        );
+        assert!(grid.app.show_event_dialog, "{view:?}");
+        assert_eq!(grid.app.event_to_edit, grid.original.id, "{view:?}");
     }
 }
 

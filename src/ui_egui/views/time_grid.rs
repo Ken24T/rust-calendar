@@ -1,7 +1,4 @@
-//! Time grid rendering for week-based calendar views.
-//!
-//! Contains the outer grid loop that iterates over hours × day columns,
-//! the current time indicator, and delegates cell rendering to `time_grid_cell`.
+//! Time rows shared by Day, Week and Work Week, and the week column painter.
 
 use chrono::{Local, NaiveTime, Timelike};
 use egui::{Align2, Color32, FontId};
@@ -13,6 +10,33 @@ use super::week_columns::WeekColumns;
 use super::week_shared::{EventInteractionResult, SLOT_HEIGHT, SLOT_INTERVAL};
 
 use crate::models::event::Event;
+
+/// Each row occupies one horizontal layout, even when its cells are off screen.
+pub(super) fn render_time_rows(
+    ui: &mut egui::Ui,
+    height: f32,
+    interactions: &mut SlotInteractions<'_>,
+    mut row: impl FnMut(&mut egui::Ui, NaiveTime, &mut SlotInteractions<'_>),
+) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // Focus can target any time. A drag or popup can still own a scrolled-away cell.
+    let render_all = interactions.focus_request.is_some()
+        || interactions.gesture.dragging()
+        || ui.memory(|memory| memory.any_popup_open());
+    // Keep one extra row at either edge for labels and strokes crossing a boundary.
+    let clip = ui.clip_rect().expand(height);
+    for minute in (0..24 * 60).step_by(SLOT_INTERVAL as usize) {
+        let top = ui.next_widget_position().y;
+        if !render_all && (top + height < clip.top() || top > clip.bottom()) {
+            // Reserve the same height and one auto ID as ui.horizontal. This keeps
+            // the scroll range and the identities of subsequent cells stable.
+            ui.allocate_space(egui::vec2(0.0, height));
+            continue;
+        }
+        let time = NaiveTime::from_num_seconds_from_midnight_opt(minute * 60, 0).unwrap();
+        row(ui, time, interactions);
+    }
+}
 
 /// Draw the current time indicator line across a day column.
 fn draw_current_time_indicator(ui: &mut egui::Ui, columns: &WeekColumns<'_>) {
@@ -60,37 +84,29 @@ pub(super) fn render_time_grid(
 ) -> EventInteractionResult {
     let mut result = EventInteractionResult::default();
 
-    // Remove vertical spacing between slots so time calculations are accurate
-    ui.spacing_mut().item_spacing.y = 0.0;
-
-    // Draw 24 hours with 4 slots each
-    for hour in 0..24 {
-        for slot in 0..4 {
-            let minute = slot * SLOT_INTERVAL;
-            let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap();
-            let gutter = columns.row(ui, SLOT_HEIGHT, |ui, _, date| {
-                let slot = super::time_slots::TimeSlot::new(date, time);
-                result.merge(render_time_cell(
-                    ui,
-                    columns.width,
-                    slot,
-                    events,
-                    palette,
-                    check_weekend,
-                    interactions,
-                ));
-            });
-            if slot == 0 {
-                ui.painter().text(
-                    gutter.right_center() - egui::vec2(5.0, 0.0),
-                    Align2::RIGHT_CENTER,
-                    format!("{hour:02}:00"),
-                    FontId::proportional(12.0),
-                    Color32::GRAY,
-                );
-            }
+    render_time_rows(ui, SLOT_HEIGHT, interactions, |ui, time, interactions| {
+        let gutter = columns.row(ui, SLOT_HEIGHT, |ui, _, date| {
+            let slot = super::time_slots::TimeSlot::new(date, time);
+            result.merge(render_time_cell(
+                ui,
+                columns.width,
+                slot,
+                events,
+                palette,
+                check_weekend,
+                interactions,
+            ));
+        });
+        if time.minute() == 0 {
+            ui.painter().text(
+                gutter.right_center() - egui::vec2(5.0, 0.0),
+                Align2::RIGHT_CENTER,
+                format!("{:02}:00", time.hour()),
+                FontId::proportional(12.0),
+                Color32::GRAY,
+            );
         }
-    }
+    });
 
     draw_current_time_indicator(ui, columns);
     result

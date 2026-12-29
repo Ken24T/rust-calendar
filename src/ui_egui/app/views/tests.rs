@@ -1,14 +1,19 @@
-//! Exercise the whole window: a wide toolbar must not enlarge the calendar below it.
+//! Whole-window calendar tests and shared input helpers.
 use super::super::{windowing::WindowBackend, CalendarApp, ViewType};
 use crate::services::database::Database;
 use chrono::NaiveDate;
-use egui::{vec2, Context, Event as Input, FullOutput, Pos2, RawInput, Rect, Shape};
+use egui::{vec2, Context, Event as Input, FullOutput, PointerButton, Pos2, RawInput, Rect, Shape};
 
 mod gestures;
+mod month_templates;
 mod weeks;
 
 fn calendar(ctx: &Context) -> CalendarApp {
-    let db = Box::leak(Box::new(Database::new(":memory:").unwrap()));
+    calendar_with_database(ctx, Database::new(":memory:").unwrap())
+}
+
+fn calendar_with_database(ctx: &Context, db: Database) -> CalendarApp {
+    let db = Box::leak(Box::new(db));
     db.initialize_schema().unwrap();
     let mut app = CalendarApp::load_ui(ctx, db, WindowBackend::Wayland).unwrap();
     app.settings.show_sidebar = true;
@@ -137,6 +142,39 @@ fn add_calendar(app: &CalendarApp, name: &str) {
         .unwrap();
 }
 
+fn click_label(
+    ctx: &Context,
+    app: &mut CalendarApp,
+    bounds: Rect,
+    label: &str,
+    button: PointerButton,
+) {
+    // The mini calendar also shows dates. Pick the one furthest right.
+    let pos = labels(ctx, app, bounds.width(), bounds.height())
+        .into_iter()
+        .filter(|(text, _)| text == label)
+        .map(|(_, r)| r.center())
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap_or_else(|| panic!("{label} is outside the visible window"));
+    click_at(ctx, app, bounds, pos, button);
+}
+
+fn click_at(ctx: &Context, app: &mut CalendarApp, bounds: Rect, pos: Pos2, button: PointerButton) {
+    let pointer = |pressed| Input::PointerButton {
+        pos,
+        pressed,
+        button,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(
+        ctx,
+        app,
+        bounds,
+        vec![Input::PointerMoved(pos), pointer(true)],
+    );
+    frame(ctx, app, bounds, vec![pointer(false)]);
+}
+
 #[test]
 fn small_window_accepts_clicks_on_calendar_filter_and_last_day_column() {
     let ctx = Context::default();
@@ -146,26 +184,7 @@ fn small_window_accepts_clicks_on_calendar_filter_and_last_day_column() {
     add_calendar(&app, "Garden days");
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(640., 400.));
     let click = |app: &mut CalendarApp, label: &str| {
-        // The mini calendar also shows dates. Pick the one furthest right.
-        let pos = labels(&ctx, app, bounds.width(), bounds.height())
-            .into_iter()
-            .filter(|(text, _)| text == label)
-            .map(|(_, r)| r.center())
-            .max_by(|a, b| a.x.total_cmp(&b.x))
-            .unwrap_or_else(|| panic!("{label} is outside the visible window"));
-        let pointer = |pressed| Input::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(
-            &ctx,
-            app,
-            bounds,
-            vec![Input::PointerMoved(pos), pointer(true)],
-        );
-        frame(&ctx, app, bounds, vec![pointer(false)]);
+        click_label(&ctx, app, bounds, label, PointerButton::Primary);
     };
     click(&mut app, "All synced");
     click(&mut app, "Garden days");

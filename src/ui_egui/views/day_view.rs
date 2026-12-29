@@ -5,9 +5,8 @@ use std::collections::HashSet;
 use super::event_gesture::GestureFrame;
 use super::palette::{DayStripPalette, TimeGridPalette};
 use super::slot_interactions::SlotInteractions;
-use super::week_shared::{
-    render_ribbon_event, EventInteractionResult, SLOT_INTERVAL, TIME_LABEL_WIDTH,
-};
+use super::time_grid::render_time_rows;
+use super::week_shared::{render_ribbon_event, EventInteractionResult, TIME_LABEL_WIDTH};
 use super::{
     filter_events_by_category, filter_events_by_sync_scope, is_ribbon_event,
     load_read_only_synced_event_ids, AutoFocusRequest, CountdownRequest,
@@ -22,6 +21,8 @@ use crate::ui_egui::theme::CalendarTheme;
 pub struct DayView;
 
 impl DayView {
+    pub(super) const SLOT_HEIGHT: f32 = 40.0;
+
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         ui: &mut egui::Ui,
@@ -197,20 +198,21 @@ impl DayView {
     ) -> EventInteractionResult {
         let mut result = EventInteractionResult::default();
 
-        // Remove vertical spacing between slots so time calculations are accurate
-        ui.spacing_mut().item_spacing.y = 0.0;
-
-        // Draw 24 hours with 4 slots each
-        for hour in 0..24 {
-            for slot in 0..4 {
-                let minute = slot * SLOT_INTERVAL;
-                let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap();
-
+        render_time_rows(
+            ui,
+            Self::SLOT_HEIGHT,
+            interactions,
+            |ui, time, interactions| {
                 let slot = super::time_slots::TimeSlot::new(date, time);
-                let slot_result = Self::render_time_slot(ui, slot, events, palette, interactions);
-                result.merge(slot_result);
-            }
-        }
+                result.merge(Self::render_time_slot(
+                    ui,
+                    slot,
+                    events,
+                    palette,
+                    interactions,
+                ));
+            },
+        );
 
         // Draw current time indicator if viewing today
         let now = Local::now();
@@ -219,12 +221,10 @@ impl DayView {
 
         if date == now_date {
             // Calculate Y position based on time
-            // Each hour has 4 slots (15 minutes each), each slot is 40 pixels high
-            const SLOT_HEIGHT: f32 = 40.0;
             const SLOTS_PER_HOUR: f32 = 4.0;
 
             let hours_since_midnight = now_time.hour() as f32 + (now_time.minute() as f32 / 60.0);
-            let relative_y = hours_since_midnight * SLOTS_PER_HOUR * SLOT_HEIGHT;
+            let relative_y = hours_since_midnight * SLOTS_PER_HOUR * Self::SLOT_HEIGHT;
 
             // Get the UI's current position to calculate absolute coordinates
             let ui_top = ui.min_rect().top();

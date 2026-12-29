@@ -30,7 +30,7 @@ impl DayView {
         ui.horizontal(|ui| {
             // Time label with fixed width (only on hour starts)
             ui.allocate_ui_with_layout(
-                Vec2::new(50.0, 40.0),
+                Vec2::new(50.0, Self::SLOT_HEIGHT),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     if is_hour_start {
@@ -46,7 +46,7 @@ impl DayView {
             );
 
             // Time slot area
-            let desired_size = Vec2::new(ui.available_width(), 40.0);
+            let desired_size = Vec2::new(ui.available_width(), Self::SLOT_HEIGHT);
             let drag_sense = Sense::click_and_drag().union(Sense::hover());
             let (rect, response) = ui.allocate_exact_size(desired_size, drag_sense);
 

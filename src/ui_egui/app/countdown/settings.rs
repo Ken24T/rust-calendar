@@ -1,4 +1,5 @@
-use super::render::{color32_to_rgba, rgba_to_color32, COUNTDOWN_SETTINGS_MIN_WIDTH};
+use super::colors::{color32_to_rgba, rgba_to_color32};
+use super::render::COUNTDOWN_SETTINGS_MIN_WIDTH;
 use crate::services::countdown::{
     CountdownCardId, CountdownCardState, CountdownCardVisuals, RgbaColor,
 };

@@ -1,8 +1,11 @@
 mod card_rendering;
+mod colors;
 mod container;
 mod container_layout;
 mod refresh;
 mod render;
+#[cfg(test)]
+mod repaint_tests;
 mod settings;
 mod state;
 mod state_settings;

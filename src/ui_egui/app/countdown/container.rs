@@ -13,7 +13,6 @@ use crate::services::countdown::{
     CountdownCategory, CountdownCategoryId, LayoutOrientation,
 };
 use egui::{vec2, Context, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
-use std::time::Duration;
 
 /// Actions that can result from container UI interactions
 #[derive(Debug, PartialEq)]
@@ -118,7 +117,6 @@ impl ContainerWindow<'_> {
             // Desktop size reports can lag behind a collapse or an expansion.
             state.skip_measurements = state.skip_measurements.max(2);
         }
-        ctx.request_repaint_after(Duration::from_secs(1));
         let mut actions = Vec::new();
         ctx.show_viewport_immediate(id, builder, |child, _| {
             if child.input(|input| input.viewport().close_requested()) {

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   within each frame. Distant dates use separate queries. Long-running weekly,
   monthly and yearly series without an occurrence count skip earlier periods
   while keeping events in progress at the start of the view.
+- Day, Week and Work Week skip drawing rows far outside the visible area.
+  Month loads saved templates only when the event creation menu is open.
 
 ### Security
 
@@ -37,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Countdown cards no longer keep the calendar redrawing continuously after
+  reaching zero. The green alert pulses for ten seconds, then stays solid
+  in individual windows, the combined window and category windows.
 - Google Calendar sync can read times given with a named time zone and
   no numeric offset. It also recognises timed recurrence exclusions marked
   `VALUE=DATE-TIME`. An unknown exclusion zone stops the incoming batch.

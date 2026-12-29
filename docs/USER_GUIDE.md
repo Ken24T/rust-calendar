@@ -156,6 +156,10 @@ until an event starts. You can:
   cards, the shared container and category containers. Native Wayland
   controls window placement, so this command is unavailable there.
 
+With visual warnings enabled, the card pulses red as the target approaches.
+At zero it pulses green for ten seconds, then stays green until you dismiss
+it or auto-dismiss removes it. Reopening an old card does not restart the pulse.
+
 ### Creating from a Context Menu
 
 Right-click any future event in a calendar view and choose **⏱ Create
