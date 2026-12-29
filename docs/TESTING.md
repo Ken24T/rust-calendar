@@ -569,16 +569,17 @@ tests/wayland_launch.sh target/release/rust-calendar --xwayland
 The lifecycle test also needs Python 3, `xdotool`, `xwininfo` and `busctl`.
 It opens a disposable calendar inside the nested compositor and sends close
 requests from the private virtual display. It checks ordinary exit with the
-tray disabled. At 150% interface scale, it maximises the calendar, exits
+tray disabled. At 150% calendar scale, it maximises the calendar, exits
 through the tray while minimised and checks that only the calendar receives
 a minimise request on restart. It brings the window back, checks its
 maximised width and restores the normal size. Quitting while visible and
 restarting again must keep the original dimensions and visibility.
 It then minimises twice with countdown windows open. It restores
 the calendar through the tray and a second launch, checks tray exit and
-verifies the saved window positions and sizes. It changes interface scale
+verifies the saved window positions and sizes. It changes calendar scale
 from 125% to 130%, restarts with the saved percentage and returns to 125%
-with the keyboard. It checks the Wayland app ID on the
+with the keyboard. The countdown percentage stays at 110% and the
+measured card widths stay the same. It checks the Wayland app ID on the
 main window, individual cards and shared container against the installed
 launcher name (`rust-calendar`). The temporary profile is removed on exit.
 
@@ -606,7 +607,7 @@ D-Bus session and test calendar. It first simulates an X11 login with a
 stale Wayland socket and verifies that startup succeeds. It then opens
 a saved calendar window on a smaller display and checks that the window
 fits. Enlarging the display must restore its original size without a restart.
-Two launches at 100% and 125% interface scale must report the same window
+Two launches at 100% and 125% calendar scale must report the same window
 position and dimensions at the chosen monitor scale.
 The test also adds and removes a second display and checks the saved
 positions after exit. It exercises one and two individual
@@ -626,11 +627,14 @@ file and display backend in **Help → About**. Check that the file belongs
 to the test profile before changing settings. Use a disposable subscription
 and record the time of the last sync run.
 
-- **Interface scale** — With a countdown open, press `Ctrl+S` and choose
-  **View → Interface scale**. Try 150% on a small window. Check that the
-  buttons and two-digit dates stay readable. Cancel and check the original
-  scale. Save 125%, fully exit, then verify the calendar and countdown
-  scale on reopening. Press `Ctrl+0` and reopen to check 100%.
+- **Independent scales** — With a countdown open, press `Ctrl+S`. In **View**,
+  set **Calendar scale** to 150% and **Countdown scale** to 100%. Check
+  both rows are reachable on a small window. Preview 125% for countdowns
+  and check that only the card window grows. Cancel and check its size.
+  Repeat, save, fully exit and reopen. Verify both values. Press `Ctrl+0`
+  and check the calendar returns to 100% while countdowns stay at 125%.
+  Repeat with individual, shared and category windows. Test the category
+  toolbar and drag a card to check the pointer still hits the right target.
 
 - **Cinnamon Wayland** — Sign in to a Wayland session with the panel and
   tray enabled. Pin Rust Calendar and enable window grouping. Launch it

@@ -284,11 +284,12 @@ pub fn render_settings_dialog(
                 ui.heading("View");
                 ui.add_space(4.0);
 
-                let scale = interface_scale::control(ui, label_width, &mut settings.ui_scale_percent);
+                let calendar = interface_scale::control(ui, "Calendar scale:", label_width, &mut settings.ui_scale_percent);
+                let countdowns = interface_scale::control(ui, "Countdown scale:", label_width, &mut settings.countdown_scale_percent);
                 // The new zoom takes effect on the following frame. Keep the
                 // controls reachable if the preview shortened the form.
                 if draft.reveal_scale {
-                    ui.scroll_to_rect(scale.rect.expand2(egui::vec2(0.0, 12.0)), None);
+                    ui.scroll_to_rect(calendar.rect.union(countdowns.rect).expand2(egui::vec2(0.0, 12.0)), None);
                 }
                 draft.reveal_scale = previous_scale != settings.ui_scale_percent;
                 ui.add_space(4.0);

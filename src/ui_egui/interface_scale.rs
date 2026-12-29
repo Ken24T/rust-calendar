@@ -1,4 +1,4 @@
-//! One zoom factor shared by the calendar and every native countdown viewport.
+//! Calendar zoom, keyboard shortcuts and the two scale controls.
 use crate::models::settings::{default_ui_scale, MAX_UI_SCALE, MIN_UI_SCALE, UI_SCALE_STEP};
 use egui::{Context, Key, Modifiers, Ui};
 
@@ -44,22 +44,27 @@ pub(super) fn shortcut(ctx: &Context, current: u16) -> Option<u16> {
     })
 }
 
-pub(super) fn control(ui: &mut Ui, label_width: f32, percent: &mut u16) -> egui::Response {
+pub(super) fn control(
+    ui: &mut Ui,
+    label: &str,
+    label_width: f32,
+    percent: &mut u16,
+) -> egui::Response {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             egui::vec2(label_width, 20.0),
             egui::Layout::right_to_left(egui::Align::Center),
-            |ui| ui.label("Interface scale:"),
+            |ui| ui.label(label),
         );
         if ui
             .add_enabled(*percent > MIN_UI_SCALE, egui::Button::new("−"))
-            .on_hover_text("Decrease interface scale by 5%")
+            .on_hover_text("Decrease by 5%")
             .clicked()
         {
             *percent -= UI_SCALE_STEP;
         }
         // A menu stays accurate when live scaling would move a slider under the pointer.
-        egui::ComboBox::from_id_source("interface_scale")
+        egui::ComboBox::from_id_source(label)
             .width(68.0)
             .selected_text(format!("{percent}%"))
             .show_ui(ui, |ui| {
@@ -69,7 +74,7 @@ pub(super) fn control(ui: &mut Ui, label_width: f32, percent: &mut u16) -> egui:
             });
         if ui
             .add_enabled(*percent < MAX_UI_SCALE, egui::Button::new("+"))
-            .on_hover_text("Increase interface scale by 5%")
+            .on_hover_text("Increase by 5%")
             .clicked()
         {
             *percent += UI_SCALE_STEP;

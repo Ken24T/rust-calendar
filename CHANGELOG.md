@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Settings → View → Interface scale** previews the whole calendar and
-  countdowns at 80–150%. The saved scale survives a restart. Changing it
-  keeps the calendar window size and saved desktop positions intact.
+- **Settings → View** has separate **Calendar scale** and **Countdown scale**
+  controls. Preview and save each percentage from 80% to 150%. Countdowns
+  start at 100% and keep their own scale when you zoom the calendar.
 - The calendar reopens maximised if you quit while maximised. Restore
   returns to the previous window size.
 - On Cinnamon Wayland, quitting with the calendar minimised starts the next

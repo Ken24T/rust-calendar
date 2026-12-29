@@ -62,6 +62,10 @@ impl Editor {
 
     // Use the rendered label so a button outside the visible clip cannot pass.
     fn button(&mut self, label: &str) -> Pos2 {
+        self.button_on_row(label, None)
+    }
+
+    fn button_on_row(&mut self, label: &str, row: Option<f32>) -> Pos2 {
         for _ in 0..4 {
             self.frame(vec![]);
         }
@@ -76,6 +80,7 @@ impl Editor {
                     let rect = text.visual_bounding_rect();
                     // The source's Cancel and the Settings footer's ✖ Cancel are distinct.
                     if text.galley.text() == label
+                        && row.is_none_or(|y| (y - rect.center().y).abs() < 8.0)
                         && s.clip_rect.intersect(screen).contains_rect(rect)
                     {
                         return Some(rect.center());
@@ -88,6 +93,10 @@ impl Editor {
 
     fn click(&mut self, label: &str) {
         let pos = self.button(label);
+        self.click_at(pos);
+    }
+
+    fn click_at(&mut self, pos: Pos2) {
         let pointer = |pressed| Input::PointerButton {
             pos,
             pressed,

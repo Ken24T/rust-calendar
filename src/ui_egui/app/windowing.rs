@@ -48,12 +48,13 @@ impl WindowBackend {
         self,
         ctx: &egui::Context,
         target: CountdownCardGeometry,
+        content_zoom: f32,
     ) -> Option<CountdownCardGeometry> {
-        let zoom = ctx.zoom_factor();
+        let zoom = (ctx.zoom_factor(), content_zoom);
         let frame = ctx.frame_nr();
         let key = ctx.viewport_id().0.with("countdown_zoom");
         let (previous, resume) = ctx
-            .data(|data| data.get_temp::<(f32, u64)>(key))
+            .data(|data| data.get_temp::<((f32, f32), u64)>(key))
             .filter(|_| frame != 0)
             .unwrap_or((zoom, 0));
         if previous != zoom {

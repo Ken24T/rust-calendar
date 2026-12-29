@@ -357,6 +357,9 @@ impl CalendarApp {
             self.context.countdown_service_mut(),
             self.settings.default_card_width,
             self.settings.default_card_height,
+            self.state
+                .settings_dialog_state
+                .countdown_scale(&self.settings),
         );
 
         // Handle requests to open event dialog from countdown cards

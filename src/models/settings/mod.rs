@@ -41,6 +41,9 @@ pub struct Settings {
     /// Relative to the operating system's display scale.
     #[serde(default = "default_ui_scale")]
     pub ui_scale_percent: u16,
+    /// Absolute card scale relative to the desktop, independent of calendar zoom.
+    #[serde(default = "default_ui_scale")]
+    pub countdown_scale_percent: u16,
     pub sync_startup_delay_minutes: i64,
     pub minimize_to_tray: bool,
     pub show_countdown_cards: bool,
@@ -74,6 +77,7 @@ impl Default for Settings {
             edit_before_import: false,
             sidebar_width: 180.0,
             ui_scale_percent: default_ui_scale(),
+            countdown_scale_percent: default_ui_scale(),
             sync_startup_delay_minutes: 15,
             minimize_to_tray: false,
             show_countdown_cards: true,
@@ -155,6 +159,12 @@ impl Settings {
             return Err(format!(
                 "Invalid interface scale: {}%",
                 self.ui_scale_percent
+            ));
+        }
+        if !valid_ui_scale(self.countdown_scale_percent) {
+            return Err(format!(
+                "Invalid countdown scale: {}%",
+                self.countdown_scale_percent
             ));
         }
         Self::validate_card_dimensions(self.default_card_width, self.default_card_height)?;

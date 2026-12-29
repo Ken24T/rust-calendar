@@ -374,11 +374,19 @@ fall entirely on hidden days take up no space above the time grid.
 
 ### View
 
-Use **Interface scale** to resize text, buttons, menus, calendar views and
-countdowns together. Pick a percentage or use **−** and **+** to adjust
-it in 5% steps from 80% to 150%. **Reset to 100%** returns to the desktop's
-normal scale. Changes appear immediately. **Save** keeps the percentage
-for this calendar across restarts. **Cancel** restores the previous scale.
+Choose two independent percentages in **Edit → Settings → View**.
+
+- **Calendar scale** changes the calendar, menus and settings dialogs.
+  The keyboard zoom shortcuts change this value only.
+- **Countdown scale** changes the size of individual cards, shared windows
+  and category windows, including the text and controls. It starts at 100%.
+  For example, set the calendar to 150% and keep countdowns at 100% to
+  enlarge the calendar without taking up more space with the cards.
+
+Pick a percentage or use **−** and **+** in either row to adjust by 5%
+from 80% to 150%. **Reset to 100%** resets just that row. Changes preview
+immediately. **Save** keeps both percentages across restarts. **Cancel**
+and **Esc** restore the previous values.
 
 Scaling leaves the main window's size alone. Countdown windows grow or
 shrink with their contents. If you quit with the calendar maximised, it
@@ -477,9 +485,9 @@ you want to keep the local event without its Google link.
 - `Ctrl+F` — search events
 - `Ctrl+T` — go to today
 - `Ctrl+S` — open settings
-- `Ctrl++` or `Ctrl+=` — increase interface scale by 5%
-- `Ctrl+-` — decrease interface scale by 5%
-- `Ctrl+0` — reset interface scale to 100%
+- `Ctrl++` or `Ctrl+=` — increase calendar scale by 5%
+- `Ctrl+-` — decrease calendar scale by 5%
+- `Ctrl+0` — reset calendar scale to 100%
 - `Ctrl+B` — backup database
 - `Ctrl+Z` — undo
 - `Ctrl+Y` or `Ctrl+Shift+Z` — redo

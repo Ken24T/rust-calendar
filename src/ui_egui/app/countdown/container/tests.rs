@@ -82,7 +82,10 @@ impl Fixture {
             saved: None,
             card_size: vec2(120., 110.),
         };
-        let style = CardStyle::new(&self.service);
+        let style = CardStyle::new(
+            &self.service,
+            super::super::scale::CardScale::new(&self.ctx, 100),
+        );
         let mut actions = Vec::new();
         let output = self.ctx.run(input, |ctx| {
             window.paint(
@@ -160,6 +163,29 @@ fn release_position_drives_one_manual_drop_even_from_text() {
             [ContainerAction::ReorderCards(vec![c, a, b])]
         );
     }
+}
+
+#[test]
+fn category_buttons_and_drop_targets_stay_under_the_pointer_at_separate_scales() {
+    let mut f = Fixture::new(Some(ContainerSortMode::Date), LayoutOrientation::Portrait);
+    f.ctx.options_mut(|options| options.zoom_factor = 1.5);
+    f.size /= 1.5;
+    for _ in 0..3 {
+        f.frame(vec![]);
+    }
+    let category = f.category.unwrap();
+    let collapse = f.labels["▼"];
+    f.button(collapse, true);
+    assert_eq!(
+        f.button(collapse, false),
+        [ContainerAction::ToggleCollapse(category)]
+    );
+    let other = f.service.categories()[1].id;
+    f.start(0, false);
+    assert_eq!(
+        f.button(pos2(130. / 1.5, 450. / 1.5), false),
+        [ContainerAction::ChangeCategory(f.ids[0], other)]
+    );
 }
 
 #[test]

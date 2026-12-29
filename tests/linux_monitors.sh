@@ -50,7 +50,15 @@ def monitor(connected):
 
 def windows(proc):
     assert proc.poll() is None
-    rows = (line.split(None, 8) for line in command("wmctrl", "-lpG").splitlines())
+    result = sp.run(["wmctrl", "-lpG"], text=True, capture_output=True, timeout=5)
+    # Metacity can answer -m before publishing its first client list.
+    # Let the bounded window waits retry only this startup condition.
+    if result.returncode == 1 and "_NET_CLIENT_LIST" in result.stderr and wm.poll() is None:
+        return []
+    if result.returncode:
+        sys.stderr.write(result.stderr)
+        result.check_returncode()
+    rows = (line.split(None, 8) for line in result.stdout.splitlines())
     return [r for r in rows if len(r) == 9 and r[2] == str(proc.pid)]
 
 def wait_for(proc, count, on_right=False):

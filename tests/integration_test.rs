@@ -65,6 +65,7 @@ fn interface_scale_migrates_and_survives_a_restart() {
         db.connection()
             .execute_batch(
                 "ALTER TABLE settings DROP COLUMN ui_scale_percent;
+                 ALTER TABLE settings DROP COLUMN countdown_scale_percent;
                  UPDATE settings SET prefer_xwayland=1, minimize_to_tray=1 WHERE id=1;",
             )
             .unwrap();
@@ -72,10 +73,15 @@ fn interface_scale_migrates_and_survives_a_restart() {
         let service = SettingsService::new(&db);
         let mut settings = service.get().unwrap();
         assert_eq!(settings.ui_scale_percent, 100);
+        assert_eq!(settings.countdown_scale_percent, 100);
         for invalid in [0, 75, 101, 155, u16::MAX] {
             settings.ui_scale_percent = invalid;
             assert!(service.update(&settings).is_err());
+            settings.ui_scale_percent = 150;
+            settings.countdown_scale_percent = invalid;
+            assert!(service.update(&settings).is_err());
         }
+        settings.countdown_scale_percent = 85;
         for valid in [80, 150, 125] {
             settings.ui_scale_percent = valid;
             service.update(&settings).unwrap();
@@ -86,11 +92,24 @@ fn interface_scale_migrates_and_survives_a_restart() {
     let service = SettingsService::new(&db);
     let settings = service.get().unwrap();
     assert_eq!(settings.ui_scale_percent, 125);
+    assert_eq!(settings.countdown_scale_percent, 85);
     assert!(settings.prefer_xwayland && settings.minimize_to_tray);
     db.connection()
         .execute("UPDATE settings SET ui_scale_percent=-1", [])
         .unwrap();
     assert_eq!(service.get().unwrap().ui_scale_percent, 100);
+    assert_eq!(service.get().unwrap().countdown_scale_percent, 85);
+    db.connection()
+        .execute(
+            "UPDATE settings SET ui_scale_percent=150, countdown_scale_percent=121",
+            [],
+        )
+        .unwrap();
+    let repaired = service.get().unwrap();
+    assert_eq!(
+        (repaired.ui_scale_percent, repaired.countdown_scale_percent),
+        (150, 100)
+    );
 }
 
 #[test]

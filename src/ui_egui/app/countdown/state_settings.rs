@@ -39,6 +39,7 @@ impl CountdownUiState {
                     viewport_id,
                     scale_origin(geometry_copy, zoom.recip()),
                     0,
+                    zoom,
                 );
                 let apply_layout = self.settings_needs_layout.remove(&id);
                 let backend = self.window_backend;
@@ -56,7 +57,7 @@ impl CountdownUiState {
                 let defaults_clone = defaults_snapshot.clone();
                 let (result, measured) =
                     ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                        let measured = backend.measure_countdown(child_ctx, geometry_copy);
+                        let measured = backend.measure_countdown(child_ctx, geometry_copy, zoom);
                         (
                             render_countdown_settings_ui(
                                 child_ctx,

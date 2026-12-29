@@ -1,5 +1,6 @@
 //! Calculate one target for the live indicator and for the final drop.
 //! Only the card identity survives across frames, never an old insertion index.
+use super::super::card_rendering::CardStyle;
 use super::super::container_layout::{calculate_insertion_indicator_rect, ContainerLayout};
 use super::ContainerAction;
 use crate::services::countdown::{
@@ -39,7 +40,7 @@ impl DragState {
         order: &[CardId],
         available: Rect,
         category: Option<&CountdownCategory>,
-        categories: &[(CategoryId, String)],
+        style: &CardStyle,
     ) -> Option<ContainerAction> {
         let card = self.card?;
         let (pos, released, cancel) = ui.input(|input| {
@@ -70,7 +71,9 @@ impl DragState {
         if released {
             self.cancel();
         }
-        let strip = category.and_then(|cat| DropStrip::new(available, cat.id, categories));
+        let ratio = style.scale.ratio;
+        let strip =
+            category.and_then(|cat| DropStrip::new(available, cat.id, &style.categories, ratio));
         let hovered = pos.and_then(|p| strip.as_ref()?.target(p));
         let manual = category.is_none_or(|cat| cat.sort_mode == ContainerSortMode::Manual);
         let insertion = pos
@@ -96,16 +99,16 @@ impl DragState {
         // the insertion line above it without shifting any card hit boxes.
         let mut indicator_area = available;
         if let Some(strip) = &strip {
-            indicator_area.max.y = strip.bounds.top() - 2.0;
+            indicator_area.max.y = strip.bounds.top() - 2.0 * ratio;
         }
         if let Some(rect) = insertion.and_then(|index| {
             calculate_insertion_indicator_rect(layout, order, index, indicator_area)
         }) {
             ui.painter()
-                .rect_filled(rect, 2.0, Color32::from_rgb(100, 149, 237));
+                .rect_filled(rect, 2.0 * ratio, Color32::from_rgb(100, 149, 237));
         }
         if let Some(strip) = strip {
-            strip.paint(ui, hovered);
+            strip.paint(ui, hovered, ratio);
         }
         None
     }
@@ -121,12 +124,15 @@ impl<'a> DropStrip<'a> {
         area: Rect,
         current: CategoryId,
         categories: &'a [(CategoryId, String)],
+        ratio: f32,
     ) -> Option<Self> {
         let others = categories.iter().filter(|(id, _)| *id != current);
         let count = others.clone().count() as f32;
         if count == 0.0 {
             return None;
         }
+        let to_ui = egui::emath::TSTransform::from_scaling(ratio);
+        let area = to_ui.inverse().mul_rect(area);
         let bounds = Rect::from_min_size(
             pos2(area.left() + 4.0, area.bottom() - 36.0),
             vec2(area.width() - 8.0, 32.0),
@@ -142,10 +148,13 @@ impl<'a> DropStrip<'a> {
                     pos2(left + i as f32 * (width + gap), bounds.top() + 4.0),
                     vec2(width, 24.0),
                 );
-                (*id, name.as_str(), rect)
+                (*id, name.as_str(), to_ui.mul_rect(rect))
             })
             .collect();
-        Some(Self { bounds, buttons })
+        Some(Self {
+            bounds: to_ui.mul_rect(bounds),
+            buttons,
+        })
     }
 
     fn target(&self, pos: Pos2) -> Option<CategoryId> {
@@ -155,10 +164,10 @@ impl<'a> DropStrip<'a> {
             .map(|(id, _, _)| *id)
     }
 
-    fn paint(&self, ui: &Ui, hovered: Option<CategoryId>) {
+    fn paint(&self, ui: &Ui, hovered: Option<CategoryId>, ratio: f32) {
         ui.painter().rect_filled(
             self.bounds,
-            6.0,
+            6.0 * ratio,
             Color32::from_rgba_unmultiplied(40, 40, 60, 210),
         );
         for &(id, name, rect) in &self.buttons {
@@ -168,17 +177,17 @@ impl<'a> DropStrip<'a> {
                 Color32::from_rgb(60, 60, 80)
             };
             let painter = ui.painter().with_clip_rect(rect);
-            painter.rect_filled(rect, 4.0, bg);
+            painter.rect_filled(rect, 4.0 * ratio, bg);
             painter.rect_stroke(
                 rect,
-                4.0,
-                egui::Stroke::new(1.0_f32, Color32::from_gray(120)),
+                4.0 * ratio,
+                egui::Stroke::new(1.0_f32 * ratio, Color32::from_gray(120)),
             );
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 format!("> {name}"),
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(12.0 * ratio),
                 Color32::WHITE,
             );
         }

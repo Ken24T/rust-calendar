@@ -56,6 +56,13 @@ impl Draft {
 }
 
 impl SettingsDialogState {
+    pub(in crate::ui_egui) fn countdown_scale(&self, committed: &Settings) -> u16 {
+        self.draft
+            .as_ref()
+            .map_or(committed, |draft| &draft.values)
+            .countdown_scale_percent
+    }
+
     pub fn new() -> Self {
         Self {
             sync: CalendarSyncState::new(),

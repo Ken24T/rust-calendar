@@ -75,6 +75,12 @@ fn press(editor: &mut Editor, key: Key, modifiers: Modifiers) {
     });
 }
 
+fn scale_button(editor: &mut Editor, row: &str, label: &str) {
+    let y = editor.button(row).y;
+    let pos = editor.button_on_row(label, Some(y));
+    editor.click_at(pos);
+}
+
 fn check(editor: &mut Editor, shown: u16, saved: u16) {
     editor.frame(vec![]);
     assert_eq!(editor.ctx.zoom_factor(), f32::from(shown) / 100.0);
@@ -87,16 +93,16 @@ fn check(editor: &mut Editor, shown: u16, saved: u16) {
 fn interface_scale_previews_saves_and_restores() {
     let mut editor = Editor::new(vec2(1050., 850.));
     editor.app.show_settings_dialog = true;
-    editor.click("+");
+    scale_button(&mut editor, "Calendar scale:", "+");
     check(&mut editor, 105, 100);
-    editor.click("−");
+    scale_button(&mut editor, "Calendar scale:", "−");
     check(&mut editor, 100, 100);
-    editor.click("+");
+    scale_button(&mut editor, "Calendar scale:", "+");
     editor.click("✖ Cancel");
     check(&mut editor, 100, 100);
 
     editor.app.show_settings_dialog = true;
-    editor.click("100%");
+    scale_button(&mut editor, "Calendar scale:", "100%");
     editor.click("125%");
     check(&mut editor, 125, 100);
     editor.click("💾 Save");
@@ -107,10 +113,60 @@ fn interface_scale_previews_saves_and_restores() {
     editor.ctx = ctx;
     assert_eq!(editor.ctx.zoom_factor(), 1.25);
     editor.app.show_settings_dialog = true;
-    editor.click("Reset to 100%");
+    scale_button(&mut editor, "Calendar scale:", "Reset to 100%");
     check(&mut editor, 100, 125);
     press(&mut editor, Key::Escape, Modifiers::NONE);
     check(&mut editor, 125, 125);
+}
+
+#[test]
+fn countdown_zoom_is_previewed_saved_and_cancelled_independently() {
+    let mut editor = Editor::new(vec2(1100., 880.));
+    let cards = |editor: &Editor| {
+        editor
+            .app
+            .state
+            .settings_dialog_state
+            .countdown_scale(&editor.app.settings)
+    };
+    editor.app.show_settings_dialog = true;
+    for _ in 0..10 {
+        press(&mut editor, Key::Plus, Modifiers::CTRL);
+    }
+    check(&mut editor, 150, 100);
+    scale_button(&mut editor, "Countdown scale:", "+");
+    assert_eq!(cards(&editor), 105);
+    check(&mut editor, 150, 100);
+    editor.click("✖ Cancel");
+    check(&mut editor, 100, 100);
+    assert_eq!(cards(&editor), 100);
+    editor.app.show_settings_dialog = true;
+    scale_button(&mut editor, "Countdown scale:", "100%");
+    editor.click("125%");
+    editor.click("💾 Save");
+    let ctx = Context::default();
+    editor.app =
+        CalendarApp::load_ui(&ctx, editor.app.context.database(), WindowBackend::Wayland).unwrap();
+    editor.ctx = ctx;
+    check(&mut editor, 100, 100);
+    assert_eq!(cards(&editor), 125);
+    press(&mut editor, Key::Plus, Modifiers::CTRL);
+    check(&mut editor, 105, 105);
+    assert_eq!(
+        editor
+            .app
+            .context
+            .settings_service()
+            .get()
+            .unwrap()
+            .countdown_scale_percent,
+        125
+    );
+    editor.app.show_settings_dialog = true;
+    scale_button(&mut editor, "Countdown scale:", "Reset to 100%");
+    assert_eq!(cards(&editor), 100);
+    press(&mut editor, Key::Escape, Modifiers::NONE);
+    assert_eq!(cards(&editor), 125);
 }
 
 #[test]
@@ -119,7 +175,7 @@ fn interface_scale_stays_in_view_as_the_form_shrinks() {
     let mut editor = Editor::new(window);
     editor.app.show_settings_dialog = true;
     for percent in (105..=150).step_by(5) {
-        editor.click("+");
+        scale_button(&mut editor, "Calendar scale:", "+");
         editor.size = window / (f32::from(percent) / 100.0);
         check(&mut editor, percent, 100);
         // Allow egui to finish any automatic scroll in the resized form.
@@ -128,7 +184,7 @@ fn interface_scale_stays_in_view_as_the_form_shrinks() {
         }
         editor.button("Reset to 100%");
     }
-    editor.click("Reset to 100%");
+    scale_button(&mut editor, "Calendar scale:", "Reset to 100%");
     check(&mut editor, 100, 100);
 }
 

@@ -79,8 +79,8 @@ A summary of the features available in Rust Calendar.
 
 ## Settings
 
-- [Interface scale](USER_GUIDE.md#view) with live preview and a saved
-  percentage for all calendar and countdown windows
+- [Calendar and countdown scales](USER_GUIDE.md#view) with independent
+  live previews and saved percentages for the calendar and card windows
 - First day of week and work week boundaries
 - 12-hour or 24-hour time format
 - Date format (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD)

@@ -3,6 +3,7 @@
 use super::super::{
     card_rendering::CardStyle,
     container::{ContainerAction, ContainerWindow},
+    scale::CardScale,
 };
 use super::{
     CountdownRenderResult, CountdownUiState, DeleteCardRequest, GoToDateRequest,
@@ -23,6 +24,7 @@ impl CountdownUiState {
         displays: &Displays,
         service: &mut CountdownService,
         card_size: Vec2,
+        scale: CardScale,
     ) -> CountdownRenderResult {
         let mut result = CountdownRenderResult::default();
         if service.cards().is_empty() {
@@ -31,7 +33,7 @@ impl CountdownUiState {
         }
         let mut actions = Vec::new();
         let mut visible = HashSet::new();
-        let style = CardStyle::new(service);
+        let style = CardStyle::new(service, scale);
         let cards = service.ordered_cards();
         let backend = self.window_backend;
         let mut show = |window: ContainerWindow<'_>| {

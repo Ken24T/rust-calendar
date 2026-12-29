@@ -1,6 +1,7 @@
-//! Rendering logic for individual countdown cards within the container.
+//! Shared painting and actions for standalone and grouped countdown cards.
 
 use super::colors::CardColors;
+use super::scale::CardScale;
 use crate::services::countdown::{
     CountdownCardState, CountdownCardVisuals, CountdownCategoryId, CountdownNotificationConfig,
     CountdownService, MAX_DAYS_FONT_SIZE,
@@ -83,21 +84,23 @@ pub enum CardUiAction {
 }
 
 /// Shared once per frame across all visible containers.
-pub(super) struct CardStyle<'a> {
+pub(super) struct CardStyle {
+    pub scale: CardScale,
     now: DateTime<Local>,
-    notifications: &'a CountdownNotificationConfig,
+    notifications: CountdownNotificationConfig,
     defaults: std::collections::HashMap<CountdownCategoryId, CountdownCardVisuals>,
-    fallback: &'a CountdownCardVisuals,
+    fallback: CountdownCardVisuals,
     pub categories: Vec<(CountdownCategoryId, String)>,
 }
 
-impl<'a> CardStyle<'a> {
-    pub fn new(service: &'a CountdownService) -> Self {
+impl CardStyle {
+    pub fn new(service: &CountdownService, scale: CardScale) -> Self {
         Self {
+            scale,
             now: Local::now(),
-            notifications: service.notification_config(),
+            notifications: service.notification_config().clone(),
             defaults: service.effective_visual_defaults_map(),
-            fallback: service.visual_defaults(),
+            fallback: service.visual_defaults().clone(),
             categories: service
                 .categories()
                 .iter()
@@ -112,23 +115,25 @@ pub(super) fn render_card_content(
     ui: &mut egui::Ui,
     card: &CountdownCardState,
     response: &egui::Response,
-    style: &CardStyle<'_>,
+    style: &CardStyle,
     is_being_dragged: bool,
 ) -> CardUiAction {
+    let ratio = style.scale.ratio;
     let rect = response.rect;
     let now = style.now;
     let visual_defaults = style
         .defaults
         .get(&card.category_id)
-        .unwrap_or(style.fallback);
+        .unwrap_or(&style.fallback);
     let categories = &style.categories;
     let mut action = CardUiAction::None;
 
     let mut colors =
-        CardColors::for_card(ui.ctx(), card, visual_defaults, now, style.notifications);
+        CardColors::for_card(ui.ctx(), card, visual_defaults, now, &style.notifications);
     if is_being_dragged {
         colors.stroke = egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(100, 149, 237));
     }
+    colors.stroke.width *= ratio;
     let title_font_size = card.visuals.title_font_size.max(12.0);
     let font_size = card.visuals.days_font_size.clamp(32.0, MAX_DAYS_FONT_SIZE);
 
@@ -137,15 +142,15 @@ pub(super) fn render_card_content(
     // A selectable title or number would steal the card's drag gesture.
     child_ui.style_mut().interaction.selectable_labels = false;
 
-    let rounding = egui::Rounding::from(CARD_ROUNDING);
+    let rounding = egui::Rounding::from(CARD_ROUNDING * ratio);
     let frame = egui::Frame::none()
         .fill(colors.body_bg)
         .rounding(rounding)
         .stroke(colors.stroke);
 
     frame.show(&mut child_ui, |ui| {
-        let width = rect.width();
-        let total_height = rect.height().max(60.0);
+        let width = rect.width() / ratio;
+        let total_height = (rect.height() / ratio).max(60.0);
 
         let desired_title_height = (title_font_size * 1.4).clamp(22.0, 48.0);
         let max_title_height = (total_height - CARD_MIN_COUNTDOWN_HEIGHT - CARD_SPACING).max(20.0);
@@ -154,7 +159,7 @@ pub(super) fn render_card_content(
             (total_height - title_height - CARD_SPACING).max(CARD_MIN_COUNTDOWN_HEIGHT);
 
         // Title bar
-        let title_size = egui::vec2(width, title_height);
+        let title_size = egui::vec2(width, title_height) * ratio;
         ui.allocate_ui_with_layout(
             title_size,
             egui::Layout::centered_and_justified(egui::Direction::TopDown),
@@ -173,7 +178,7 @@ pub(super) fn render_card_content(
                                 egui::Label::new(
                                     egui::RichText::new(card.effective_title())
                                         .color(colors.title_fg)
-                                        .size(title_font_size)
+                                        .size(title_font_size * ratio)
                                         .strong(),
                                 )
                                 .truncate()
@@ -184,10 +189,10 @@ pub(super) fn render_card_content(
             },
         );
 
-        ui.add_space(CARD_SPACING);
+        ui.add_space(CARD_SPACING * ratio);
 
         // Countdown number
-        let countdown_size = egui::vec2(width, countdown_height);
+        let countdown_size = egui::vec2(width, countdown_height) * ratio;
         ui.allocate_ui_with_layout(
             countdown_size,
             egui::Layout::centered_and_justified(egui::Direction::TopDown),
@@ -225,12 +230,13 @@ pub(super) fn render_card_content(
 
                 let countdown_response = countdown_ui.label(
                     egui::RichText::new(countdown_text)
-                        .size(adjusted_font_size)
+                        .size(adjusted_font_size * ratio)
                         .color(colors.days_fg),
                 );
 
                 // Enhanced tooltip with event details and countdown
                 countdown_response.on_hover_ui(|ui| {
+                    style.scale.style(ui);
                     ui.label(format_card_tooltip(card, now));
                 });
             },
@@ -239,6 +245,7 @@ pub(super) fn render_card_content(
 
     // Context menu for the card
     response.context_menu(|ui| {
+        style.scale.style(ui);
         if card.event_id.is_some() && ui.button("📝 Edit event...").clicked() {
             action = CardUiAction::OpenEventDialog;
             ui.close_menu();

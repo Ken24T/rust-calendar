@@ -89,18 +89,19 @@ impl Displays {
         id: ViewportId,
         saved: Geometry,
         index: usize,
+        zoom: f32,
     ) -> Geometry {
         if self.monitors.is_empty() {
             return saved;
         }
-        let zoom = ctx.zoom_factor();
         let scale = ctx.input(|i| {
             i.raw
                 .viewports
                 .get(&id)
                 .and_then(|v| v.native_pixels_per_point)
-                .map(|native| native * zoom)
-                .unwrap_or(i.pixels_per_point())
+                .or(i.viewport().native_pixels_per_point)
+                .unwrap_or(1.0)
+                * zoom
         });
         place(&self.monitors, scale, saved, index)
     }

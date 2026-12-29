@@ -30,7 +30,7 @@ pub(super) fn scale_origin(mut g: CountdownCardGeometry, factor: f32) -> Countdo
     g
 }
 
-fn scale_rect(mut g: CountdownCardGeometry, factor: f32) -> CountdownCardGeometry {
+pub(super) fn scale_rect(mut g: CountdownCardGeometry, factor: f32) -> CountdownCardGeometry {
     g.width *= factor;
     g.height *= factor;
     scale_origin(g, factor)

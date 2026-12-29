@@ -26,7 +26,7 @@ impl<'a> SettingsService<'a> {
                     default_event_start_time, default_card_width, default_card_height,
                     auto_create_countdown_on_import, edit_before_import, sidebar_width,
                     sync_startup_delay_minutes, minimize_to_tray, show_countdown_cards, prefer_xwayland,
-                    ui_scale_percent
+                    ui_scale_percent, countdown_scale_percent
              FROM settings WHERE id = 1",
                 [],
                 row_to_settings,
@@ -72,6 +72,7 @@ impl<'a> SettingsService<'a> {
                  show_countdown_cards = ?23, \
                  prefer_xwayland = ?24, \
                  ui_scale_percent = ?25, \
+                 countdown_scale_percent = ?26, \
                  updated_at = CURRENT_TIMESTAMP \
              WHERE id = 1",
                 params![
@@ -100,6 +101,7 @@ impl<'a> SettingsService<'a> {
                     settings.show_countdown_cards as i32,
                     settings.prefer_xwayland,
                     settings.ui_scale_percent,
+                    settings.countdown_scale_percent,
                 ],
             )
             .context("Failed to update settings")?;

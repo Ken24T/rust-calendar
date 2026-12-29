@@ -177,6 +177,12 @@ fn run_settings_migrations(conn: &Connection) -> Result<()> {
         "ui_scale_percent",
         "ALTER TABLE settings ADD COLUMN ui_scale_percent INTEGER NOT NULL DEFAULT 100",
     )?;
+    migrations::ensure_column(
+        conn,
+        "settings",
+        "countdown_scale_percent",
+        "ALTER TABLE settings ADD COLUMN countdown_scale_percent INTEGER NOT NULL DEFAULT 100",
+    )?;
 
     let had_time_slot = migrations::column_exists(conn, "settings", "time_slot_interval")?;
     let has_default_duration =

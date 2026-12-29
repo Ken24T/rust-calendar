@@ -60,17 +60,32 @@ def close_window():
     output("xdotool", "key", "--clearmodifiers", "alt+F4")
 
 
+def countdown_widths(log):
+    text = log.read_text()
+    titles = dict(re.findall(r'(xdg_toplevel[#@]\d+)\.set_title\("([^"]+)"\)', text))
+    widths = dict(re.findall(r"(xdg_surface[#@]\d+)\.set_window_geometry\(-?\d+, -?\d+, (\d+),", text))
+    surfaces = re.findall(r"(xdg_surface[#@]\d+)\.get_toplevel\(new id (xdg_toplevel[#@]\d+)\)", text)
+    return {titles[window]: int(widths[surface]) for surface, window in surfaces
+            if surface in widths and window in titles and titles[window] != "Rust Calendar"}
+
+
 def change_scale(proc, profile, key, expected):
     db, = profile.rglob("calendar.db")
     focus_calendar()
+    log = profile / "run.log"
+    before = countdown_widths(log)
+    assert before, "Missing countdown window measurements"
     output("xdotool", "key", "--clearmodifiers", key)
     with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
         wait_for(proc, f"saved scale {expected}%", lambda:
                  conn.execute("SELECT ui_scale_percent FROM settings").fetchone() == (expected,))
+        assert conn.execute("SELECT countdown_scale_percent FROM settings").fetchone() == (110,)
     conn.close()
-    # Let the compositor finish resizing the countdowns before closing.
+    # Allow the compositor to process any resize commands before comparing.
     time.sleep(0.5)
-    print(f"Verified {key} saved {expected}%")
+    after = countdown_widths(log)
+    assert before.keys() == after.keys() and all(abs(w - after[k]) <= 1 for k, w in before.items()), (before, after)
+    print(f"Verified {key} saved {expected}% and kept countdown widths at 110%")
 
 
 def check_taskbar_ids(text, expected_windows):
@@ -206,7 +221,8 @@ def main():
             print(f"Verified Wayland {action} at 150% with normal dimensions intact")
         conn.close()
         with sqlite3.connect(db) as conn:
-            conn.execute("UPDATE settings SET minimize_to_tray=1,show_countdown_cards=1,ui_scale_percent=125")
+            conn.execute("""UPDATE settings SET minimize_to_tray=1,show_countdown_cards=1,
+                            ui_scale_percent=125,countdown_scale_percent=110""")
             conn.execute("""UPDATE countdown_settings SET app_window_x=30,app_window_y=40,
                             app_window_width=1000,app_window_height=720""")
             conn.executemany("""INSERT INTO countdown_cards(event_title,start_at,geometry_x,geometry_y,

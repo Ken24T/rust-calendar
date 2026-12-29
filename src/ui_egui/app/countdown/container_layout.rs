@@ -184,8 +184,8 @@ pub fn calculate_insertion_indicator_rect(
     insert_index: usize,
     available_rect: egui::Rect,
 ) -> Option<egui::Rect> {
-    let indicator_thickness = 4.0;
-    let indicator_margin = 2.0;
+    let indicator_thickness = layout.padding * 0.5;
+    let indicator_margin = layout.padding * 0.25;
 
     match layout.orientation {
         ResolvedOrientation::Vertical => {

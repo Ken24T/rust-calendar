@@ -1,6 +1,8 @@
 //! Paint the category toolbar and cards within the current viewport.
 use super::super::card_rendering::{render_card_content, CardStyle, CardUiAction};
-use super::super::container_layout::ContainerLayout;
+use super::super::container_layout::{
+    ContainerLayout, CARD_PADDING, MIN_CARD_HEIGHT, MIN_CARD_WIDTH,
+};
 use super::interaction::DragState;
 use super::{ContainerAction, ContainerWindow};
 use crate::services::countdown::{ContainerSortMode, CountdownCardState, CountdownCategory};
@@ -11,14 +13,26 @@ impl ContainerWindow<'_> {
         ctx: &egui::Context,
         layout: &mut ContainerLayout,
         drag: &mut DragState,
-        style: &CardStyle<'_>,
+        style: &CardStyle,
         actions: &mut Vec<ContainerAction>,
     ) {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(egui::Color32::from_gray(30)))
             .show(ctx, |ui| {
+                let ratio = style.scale.ratio;
+                style.scale.style(ui);
+                layout.padding = CARD_PADDING * ratio;
+                layout.min_card_width = MIN_CARD_WIDTH * ratio;
+                layout.min_card_height = MIN_CARD_HEIGHT * ratio;
                 if let Some(cat) = self.category {
-                    render_container_header(ui, cat, self.cards.len(), drag.dragging(), actions);
+                    render_container_header(
+                        ui,
+                        cat,
+                        self.cards.len(),
+                        drag.dragging(),
+                        actions,
+                        ratio,
+                    );
                     if cat.is_collapsed {
                         drag.cancel();
                         return;
@@ -44,14 +58,9 @@ impl ContainerWindow<'_> {
                         actions.push(action);
                     }
                 }
-                if let Some(action) = drag.resolve(
-                    ui,
-                    layout,
-                    &ids,
-                    available,
-                    self.category,
-                    &style.categories,
-                ) {
+                if let Some(action) =
+                    drag.resolve(ui, layout, &ids, available, self.category, style)
+                {
                     actions.push(action);
                 }
             });
@@ -72,22 +81,26 @@ fn card_action(card: &CountdownCardState, action: CardUiAction) -> Option<Contai
 }
 
 /// Paint the stopwatch here so the native window title needs no emoji font.
-fn stopwatch(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(15., 16.), egui::Sense::hover());
-    let center = rect.center() + egui::vec2(0., 1.5);
-    let stroke = egui::Stroke::new(1.4_f32, egui::Color32::from_gray(210));
+fn stopwatch(ui: &mut egui::Ui, ratio: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(15., 16.) * ratio, egui::Sense::hover());
+    let center = rect.center() + egui::vec2(0., 1.5) * ratio;
+    let stroke = egui::Stroke::new(1.4_f32 * ratio, egui::Color32::from_gray(210));
     let painter = ui.painter();
-    painter.circle_stroke(center, 5.6, stroke);
-    let point = |x, y| center + egui::vec2(x, y);
+    painter.circle_stroke(center, 5.6 * ratio, stroke);
+    let point = |x, y| center + egui::vec2(x, y) * ratio;
     painter.line_segment([point(-1.8, -8.), point(1.8, -8.)], stroke);
     painter.line_segment([point(0., -8.), point(0., -6.)], stroke);
     painter.line_segment([point(4., -4.), point(5.5, -5.5)], stroke);
     painter.line_segment([center, point(1.6, -3.2)], stroke);
 }
 
-fn sort_controls(ui: &mut egui::Ui, mode: ContainerSortMode) -> Option<ContainerSortMode> {
+fn sort_controls(
+    ui: &mut egui::Ui,
+    mode: ContainerSortMode,
+    ratio: f32,
+) -> Option<ContainerSortMode> {
     use ContainerSortMode::{Date, Manual};
-    let width = ui.available_width();
+    let width = ui.available_width() / ratio;
     if width < 100. {
         let (label, icon, next, tip) = match mode {
             Date => (
@@ -142,9 +155,10 @@ fn render_container_header(
     card_count: usize,
     dragging: bool,
     actions: &mut Vec<ContainerAction>,
+    ratio: f32,
 ) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 4.0 * ratio;
 
         // Collapse/expand toggle
         let arrow = if category.is_collapsed { "▶" } else { "▼" };
@@ -160,9 +174,9 @@ fn render_container_header(
             actions.push(ContainerAction::ToggleCollapse(category.id));
         }
 
-        let remaining = ui.available_width();
+        let remaining = ui.available_width() / ratio;
         if remaining >= 105. {
-            stopwatch(ui);
+            stopwatch(ui, ratio);
         }
         let hint = dragging && card_count > 1 && category.sort_mode == ContainerSortMode::Date;
         if hint && remaining >= 205. {
@@ -173,7 +187,7 @@ fn render_container_header(
             };
             ui.label(
                 egui::RichText::new(message)
-                    .size(11.)
+                    .size(11. * ratio)
                     .color(egui::Color32::WHITE),
             );
         } else if remaining >= 135. {
@@ -188,7 +202,7 @@ fn render_container_header(
             };
             ui.label(
                 egui::RichText::new(count)
-                    .size(11.)
+                    .size(11. * ratio)
                     .color(egui::Color32::from_gray(190)),
             );
         }
@@ -203,11 +217,11 @@ fn render_container_header(
                 actions.push(ContainerAction::QuickAddCard(category.id));
             }
 
-            if let Some(new_mode) = sort_controls(ui, category.sort_mode) {
+            if let Some(new_mode) = sort_controls(ui, category.sort_mode, ratio) {
                 actions.push(ContainerAction::SetSortMode(category.id, new_mode));
             }
         });
     });
 
-    ui.add_space(2.0);
+    ui.add_space(2.0 * ratio);
 }

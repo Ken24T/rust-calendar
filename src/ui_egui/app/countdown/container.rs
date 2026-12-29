@@ -3,7 +3,6 @@ mod cards;
 mod interaction;
 
 use super::super::{displays::Displays, geometry::scale_origin, windowing::WindowBackend};
-pub use super::card_rendering::format_card_tooltip;
 use super::card_rendering::CardStyle;
 use super::container_layout::{
     placement::WindowLayout, ContainerLayout, CONTAINER_MIN_HEIGHT, CONTAINER_MIN_WIDTH,
@@ -87,7 +86,7 @@ impl ContainerWindow<'_> {
         displays: &Displays,
         backend: WindowBackend,
         state: &mut ContainerState,
-        style: &CardStyle<'_>,
+        style: &CardStyle,
     ) -> Vec<ContainerAction> {
         let (id, title, index) = match self.category {
             Some(cat) => (
@@ -104,17 +103,20 @@ impl ContainerWindow<'_> {
             ),
         };
         let frame = self.layout();
-        let zoom = ctx.zoom_factor();
+        let scale = style.scale;
+        let zoom = scale.zoom;
         let saved = self.saved.map(|g| scale_origin(g, zoom.recip()));
         let plan = frame.plan(state.previous.replace(frame), saved);
-        let placed = displays.place(ctx, id, plan.expanded, index);
+        let placed = displays.place(ctx, id, plan.expanded, index, zoom);
         let size = plan.visible_size(placed);
         let mut builder = calendar_viewport()
             .with_title(title)
             .with_resizable(true)
-            .with_min_inner_size(vec2(CONTAINER_MIN_WIDTH, CONTAINER_MIN_HEIGHT));
+            .with_min_inner_size(vec2(CONTAINER_MIN_WIDTH, CONTAINER_MIN_HEIGHT) * scale.ratio);
         if plan.first {
-            builder = backend.position(builder, placed).with_inner_size(size);
+            builder = backend
+                .position(builder, scale.viewport(placed))
+                .with_inner_size(size * scale.ratio);
         }
         if plan.resize {
             // Desktop size reports can lag behind a collapse or an expansion.
@@ -128,9 +130,10 @@ impl ContainerWindow<'_> {
             }
             if plan.first && backend != WindowBackend::Wayland {
                 child.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
-                    placed.x, placed.y,
+                    placed.x * scale.ratio,
+                    placed.y * scale.ratio,
                 )));
-                child.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                child.send_viewport_cmd(ViewportCommand::InnerSize(size * scale.ratio));
             }
 
             // Keep the compositor in charge of Wayland positions. During
@@ -140,7 +143,7 @@ impl ContainerWindow<'_> {
                 height: size.y,
                 ..placed
             };
-            let measured = backend.measure_countdown(child, target).filter(|_| {
+            let measured = scale.measure(child, backend, target).filter(|_| {
                 if state.skip_measurements == 0 {
                     return true;
                 }
@@ -162,7 +165,7 @@ impl ContainerWindow<'_> {
 
         // Existing immediate viewports honour resizes sent from their parent.
         if plan.resize && !plan.first && !actions.contains(&ContainerAction::Closed) {
-            ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(size * scale.ratio));
         }
         actions
     }

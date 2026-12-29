@@ -35,7 +35,7 @@ fn repaint_delay(mode: CountdownDisplayMode, until_start: i64, warnings: bool) -
     let mut draw = |ctx: &Context| {
         // The main application already wakes once per second for timers.
         ctx.request_repaint_after(Duration::from_secs(1));
-        cards.render_cards(ctx, &displays, &mut service, 200., 120.);
+        cards.render_cards(ctx, &displays, &mut service, 200., 120., 100);
     };
     // Let window placement, text layout and opening animations settle.
     for index in 0..8 {

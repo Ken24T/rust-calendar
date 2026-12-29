@@ -6,6 +6,7 @@ mod refresh;
 mod render;
 #[cfg(test)]
 mod repaint_tests;
+mod scale;
 mod settings;
 mod state;
 mod state_settings;

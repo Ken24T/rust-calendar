@@ -1,12 +1,15 @@
 mod containers;
 
 use super::super::displays::Displays;
+use super::card_rendering::{CardStyle, CardUiAction};
 use super::container::ContainerState;
-use super::render::{render_countdown_card_ui, viewport_builder_for_card, CountdownCardUiAction};
+use super::render::{render_countdown_card_ui, viewport_builder_for_card};
+use super::scale::CardScale;
 use crate::services::countdown::{
     CardSettingsSnapshot, CountdownCardGeometry, CountdownCardId, CountdownCardState,
     CountdownCardVisuals, CountdownCategoryId, CountdownDisplayMode, CountdownService,
 };
+#[cfg(test)]
 use chrono::Local;
 use egui::{self, Context};
 use std::collections::{HashMap, HashSet};
@@ -170,10 +173,12 @@ impl CountdownUiState {
         service: &mut CountdownService,
         default_card_width: f32,
         default_card_height: f32,
+        countdown_percent: u16,
     ) -> CountdownRenderResult {
+        let scale = CardScale::new(ctx, countdown_percent);
         match service.display_mode() {
             CountdownDisplayMode::IndividualWindows => {
-                self.render_individual_windows(ctx, displays, service)
+                self.render_individual_windows(ctx, displays, service, scale)
             }
             CountdownDisplayMode::Container | CountdownDisplayMode::CategoryContainers => self
                 .render_containers(
@@ -181,6 +186,7 @@ impl CountdownUiState {
                     displays,
                     service,
                     egui::vec2(default_card_width, default_card_height),
+                    scale,
                 ),
         }
     }
@@ -191,6 +197,7 @@ impl CountdownUiState {
         ctx: &Context,
         displays: &Displays,
         service: &mut CountdownService,
+        scale: CardScale,
     ) -> CountdownRenderResult {
         let cards = service.cards().to_vec();
 
@@ -204,33 +211,29 @@ impl CountdownUiState {
             self.skip_geometry_frames -= 1;
         }
 
-        let now = Local::now();
+        let style = CardStyle::new(service, scale);
         let mut removals = Vec::new();
         let mut event_dialog_requests = Vec::new();
         let mut go_to_date_requests = Vec::new();
         let mut delete_card_requests = Vec::new();
 
-        // Build category list for context menus
-        let categories: Vec<(CountdownCategoryId, String)> = service
-            .categories()
-            .iter()
-            .map(|c| (c.id, c.name.clone()))
-            .collect();
-
-        // Pre-compute effective visual defaults per category for three-tier inheritance
-        let effective_defaults_map = service.effective_visual_defaults_map();
-
         let mut category_changes: Vec<(CountdownCardId, CountdownCategoryId)> = Vec::new();
 
-        let zoom = ctx.zoom_factor();
+        let zoom = scale.zoom;
         for (index, mut card) in cards.into_iter().enumerate() {
             let viewport_id = egui::ViewportId::from_hash_of(("countdown_card", card.id.0));
             let saved = scale_origin(card.geometry, zoom.recip());
-            card.geometry = displays.place(ctx, viewport_id, saved, index + 1);
+            card.geometry = displays.place(ctx, viewport_id, saved, index + 1, zoom);
             let temporary = saved != card.geometry;
             // Both the builder and the retry loop must use the same recovered point.
             let target_geometry = self.pending_geometry_target(card.id).map(|g| {
-                displays.place(ctx, viewport_id, scale_origin(g, zoom.recip()), index + 1)
+                displays.place(
+                    ctx,
+                    viewport_id,
+                    scale_origin(g, zoom.recip()),
+                    index + 1,
+                    zoom,
+                )
             });
             let waiting_on_geometry = target_geometry.is_some();
             let snapshot = CountdownRenderSnapshot {
@@ -254,30 +257,23 @@ impl CountdownUiState {
             }
 
             let backend = self.window_backend;
-            let builder = viewport_builder_for_card(&card, backend);
-            let card_clone = card.clone();
-            let notification_config = service.notification_config().clone();
-            let categories_clone = categories.clone();
-            let card_effective_defaults = effective_defaults_map
-                .get(&card.category_id)
-                .cloned()
-                .unwrap_or_else(|| service.visual_defaults().clone());
-            let (action, measured) =
-                ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                    let measured = backend.measure_countdown(child_ctx, card_clone.geometry);
-                    let action = render_countdown_card_ui(
+            let builder = viewport_builder_for_card(&card, backend, scale);
+            let ((action, settled), measured) =
+                ctx.show_viewport_immediate(viewport_id, builder, |child_ctx, class| {
+                    let measured = scale.measure(child_ctx, backend, card.geometry);
+                    let result = render_countdown_card_ui(
                         child_ctx,
                         class,
                         viewport_id,
-                        &card_clone,
-                        now,
+                        &card,
                         target_geometry,
-                        &notification_config,
-                        &categories_clone,
-                        &card_effective_defaults,
+                        &style,
                     );
-                    (action, measured)
+                    (result, measured)
                 });
+            if settled {
+                self.clear_geometry_wait_state(&card.id);
+            }
 
             let viewport_info = viewport_info(ctx, viewport_id);
             let close_via_window = viewport_info
@@ -287,8 +283,8 @@ impl CountdownUiState {
             let queued_close = close_via_window;
 
             match action {
-                CountdownCardUiAction::None => {}
-                CountdownCardUiAction::Delete => {
+                CardUiAction::None => {}
+                CardUiAction::Delete => {
                     log::info!(
                         "Delete confirmation requested for card {:?} (event {:?})",
                         card.id,
@@ -299,10 +295,10 @@ impl CountdownUiState {
                         card_title: card.event_title.clone(),
                     });
                 }
-                CountdownCardUiAction::OpenSettings => {
+                CardUiAction::OpenSettings => {
                     self.open_settings_dialog(&card, service);
                 }
-                CountdownCardUiAction::OpenEventDialog => {
+                CardUiAction::OpenEventDialog => {
                     if let Some(event_id) = card.event_id {
                         event_dialog_requests.push(OpenEventDialogRequest {
                             event_id,
@@ -314,20 +310,16 @@ impl CountdownUiState {
                         self.open_settings_dialog(&card, service);
                     }
                 }
-                CountdownCardUiAction::GeometrySettled => {
-                    self.clear_geometry_wait_state(&card.id);
-                    log::debug!("card {:?} geometry settled", card.id);
-                }
-                CountdownCardUiAction::GoToDate => {
+                CardUiAction::GoToDate => {
                     go_to_date_requests.push(GoToDateRequest {
                         date: card.start_at.date_naive(),
                     });
                 }
-                CountdownCardUiAction::Refresh => {
+                CardUiAction::Refresh => {
                     log::info!("Refresh action triggered for card {:?}", card.id);
                     ctx.request_repaint();
                 }
-                CountdownCardUiAction::ChangeCategory(cat_id) => {
+                CardUiAction::ChangeCategory(cat_id) => {
                     log::info!("Change category for card {:?} to {:?}", card.id, cat_id);
                     category_changes.push((card.id, cat_id));
                 }
@@ -536,7 +528,11 @@ mod tests {
         assert!(wayland.pending_geometry.is_empty());
 
         let mut x11 = CountdownUiState::new(&service, WindowBackend::X11);
-        let builder = viewport_builder_for_card(&service.cards()[0], WindowBackend::X11);
+        let builder = viewport_builder_for_card(
+            &service.cards()[0],
+            WindowBackend::X11,
+            CardScale::new(&Context::default(), 100),
+        );
         assert_ne!(builder.visible, Some(false));
         for _ in 1..MAX_PENDING_GEOMETRY_FRAMES {
             assert_eq!(x11.pending_geometry_target(id), Some(geometry));

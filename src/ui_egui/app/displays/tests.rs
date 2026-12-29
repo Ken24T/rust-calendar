@@ -88,7 +88,7 @@ fn native_wayland_leaves_placement_to_the_compositor() {
     assert!(displays.checked.is_none());
     let saved = card(-800.0, 350.0);
     assert_eq!(
-        displays.place(&Context::default(), ViewportId::ROOT, saved, 0),
+        displays.place(&Context::default(), ViewportId::ROOT, saved, 0, 1.0),
         saved
     );
 }
