@@ -1,10 +1,4 @@
-//! Shared utilities and rendering logic for week-based views (Week and WorkWeek).
-//!
-//! This module extracts common code to reduce duplication between week_view.rs and workweek_view.rs.
-//!
-//! Sibling modules (re-exported for API compatibility):
-//! - `event_rendering` — individual event block painting, colours, tooltips
-//! - `time_grid` — interactive time-slot grid with cells, drag/drop, resize, context menus
+//! Shared time slots, interaction results and all-day bars for Day and both week views.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Align, Color32, CursorIcon, Rect, Sense, Vec2};
@@ -22,12 +16,10 @@ use crate::ui_egui::resize::{draw_handles, HandleRects};
 
 // Re-export items from extracted modules so existing consumers compile unchanged.
 pub use super::event_rendering::{format_event_tooltip, parse_color};
-pub(super) use super::time_grid::render_time_grid;
 
 /// Constants for time grid rendering
 pub const SLOT_INTERVAL: i64 = 15;
 pub const TIME_LABEL_WIDTH: f32 = 50.0;
-pub const COLUMN_SPACING: f32 = 1.0;
 pub const SLOT_HEIGHT: f32 = 30.0;
 
 /// Request for delete confirmation (event_id, event_title, is_occurrence_only)
@@ -96,7 +88,8 @@ pub fn maybe_focus_slot(
     }
 }
 
-/// Render a single-day event with both resize handles in a week strip.
+/// A week column exposes a handle only at an actual endpoint of the event.
+/// Day view has no adjacent date columns and passes no column date.
 pub(super) fn render_ribbon_event(
     ui: &mut egui::Ui,
     event: &Event,
@@ -104,36 +97,10 @@ pub(super) fn render_ribbon_event(
     active_countdown_events: &HashSet<i64>,
     gesture: &mut GestureFrame,
     synced_event_ids: &HashSet<i64>,
-) -> EventInteractionResult {
-    render_ribbon_event_with_handles(
-        ui,
-        event,
-        countdown_requests,
-        active_countdown_events,
-        gesture,
-        synced_event_ids,
-        true,
-        true,
-        None,
-    )
-    .0
-}
-
-/// Render an all-day event, returning its interactions and bounding box.
-/// In a multi-day strip, pass the column date and enable only the outer
-/// handles. For Day view, omit the column date and disable both handles.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_ribbon_event_with_handles(
-    ui: &mut egui::Ui,
-    event: &Event,
-    countdown_requests: &mut Vec<CountdownRequest>,
-    active_countdown_events: &HashSet<i64>,
-    gesture: &mut GestureFrame,
-    synced_event_ids: &HashSet<i64>,
-    show_left_handle: bool,
-    show_right_handle: bool,
     current_date: Option<NaiveDate>,
-) -> (EventInteractionResult, Option<Rect>) {
+) -> EventInteractionResult {
+    let show_left_handle = current_date == Some(event.start.date_naive());
+    let show_right_handle = current_date == Some(super::event_display_end_date(event));
     let mut result = EventInteractionResult::default();
     let is_synced = is_synced_event(event.id, synced_event_ids);
 
@@ -391,7 +358,7 @@ pub(super) fn render_ribbon_event_with_handles(
         ui.output_mut(|out| out.cursor_icon = CursorIcon::PointingHand);
     }
 
-    (result, Some(event_rect))
+    result
 }
 
 /// Get the start of the week containing the given date.

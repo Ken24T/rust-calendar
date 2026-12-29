@@ -5,7 +5,7 @@ A summary of the features available in Rust Calendar.
 ## Calendar Views
 
 - **Day** — hourly schedule for a single day with time grid
-- **Work Week** — Monday through Friday with time slots
+- **Work Week** — time slots for your chosen weekdays, Monday to Friday by default
 - **Week** — full 7-day view with time slots
 - **Month** — traditional monthly calendar grid
 

@@ -51,6 +51,22 @@ impl Database {
         &self.conn
     }
 
+    /// Observe executed statements in tests without expanding bound values.
+    #[cfg(test)]
+    pub(crate) fn trace_statements(&mut self, mut observe: impl FnMut(&str) + Send + 'static) {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        self.conn
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event {
+                        observe(sql);
+                    }
+                }),
+            )
+            .unwrap();
+    }
+
     /// Returns the source path used to open this database.
     pub fn path(&self) -> &str {
         &self.path

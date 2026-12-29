@@ -3,31 +3,24 @@
 //! Contains the outer grid loop that iterates over hours × day columns,
 //! the current time indicator, and delegates cell rendering to `time_grid_cell`.
 
-use chrono::{Local, NaiveDate, NaiveTime, Timelike};
-use egui::{Color32, Vec2};
+use chrono::{Local, NaiveTime, Timelike};
+use egui::{Align2, Color32, FontId};
 
 use super::palette::TimeGridPalette;
 use super::slot_interactions::SlotInteractions;
 use super::time_grid_cell::render_time_cell;
-use super::week_shared::{
-    EventInteractionResult, COLUMN_SPACING, SLOT_HEIGHT, SLOT_INTERVAL, TIME_LABEL_WIDTH,
-};
+use super::week_columns::WeekColumns;
+use super::week_shared::{EventInteractionResult, SLOT_HEIGHT, SLOT_INTERVAL};
 
 use crate::models::event::Event;
 
 /// Draw the current time indicator line across a day column.
-pub fn draw_current_time_indicator(
-    ui: &mut egui::Ui,
-    dates: &[NaiveDate],
-    col_width: f32,
-    time_label_width: f32,
-    spacing: f32,
-) {
+fn draw_current_time_indicator(ui: &mut egui::Ui, columns: &WeekColumns<'_>) {
     let now = Local::now();
     let now_date = now.date_naive();
     let now_time = now.time();
 
-    if let Some(day_index) = dates.iter().position(|d| *d == now_date) {
+    if let Some(offset) = columns.offset_for(now_date) {
         // Calculate Y position based on time
         // Each hour has 4 slots (15 minutes each), each slot is SLOT_HEIGHT pixels
         const SLOTS_PER_HOUR: f32 = 4.0;
@@ -38,10 +31,8 @@ pub fn draw_current_time_indicator(
         let ui_top = ui.min_rect().top();
         let y_position = ui_top + relative_y;
 
-        let ui_left = ui.min_rect().left();
-        let x_start =
-            ui_left + time_label_width + spacing + (day_index as f32 * (col_width + spacing));
-        let x_end = x_start + col_width;
+        let x_start = ui.min_rect().left() + offset;
+        let x_end = x_start + columns.width;
 
         let painter = ui.painter();
         let line_color = Color32::from_rgb(255, 100, 100);
@@ -61,8 +52,7 @@ pub fn draw_current_time_indicator(
 /// Render the full time grid for a set of dates.
 pub(super) fn render_time_grid(
     ui: &mut egui::Ui,
-    col_width: f32,
-    dates: &[NaiveDate],
+    columns: &WeekColumns<'_>,
     events: &[Event],
     palette: &TimeGridPalette,
     check_weekend: bool,
@@ -78,54 +68,30 @@ pub(super) fn render_time_grid(
         for slot in 0..4 {
             let minute = slot * SLOT_INTERVAL;
             let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap();
-            let is_hour_start = slot == 0;
-
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-
-                // Time label
-                ui.allocate_ui_with_layout(
-                    Vec2::new(TIME_LABEL_WIDTH, SLOT_HEIGHT),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        if is_hour_start {
-                            let time_str = format!("{:02}:00", hour);
-                            ui.add_space(5.0);
-                            ui.label(
-                                egui::RichText::new(time_str)
-                                    .size(12.0)
-                                    .color(Color32::GRAY),
-                            );
-                        }
-                    },
-                );
-
-                ui.add_space(COLUMN_SPACING);
-
-                // Day columns
-                for (day_idx, date) in dates.iter().enumerate() {
-                    let slot = super::time_slots::TimeSlot::new(*date, time);
-                    let cell_result = render_time_cell(
-                        ui,
-                        col_width,
-                        slot,
-                        events,
-                        palette,
-                        check_weekend,
-                        interactions,
-                    );
-                    result.merge(cell_result);
-
-                    if day_idx < dates.len() - 1 {
-                        ui.add_space(COLUMN_SPACING);
-                    }
-                }
+            let gutter = columns.row(ui, SLOT_HEIGHT, |ui, _, date| {
+                let slot = super::time_slots::TimeSlot::new(date, time);
+                result.merge(render_time_cell(
+                    ui,
+                    columns.width,
+                    slot,
+                    events,
+                    palette,
+                    check_weekend,
+                    interactions,
+                ));
             });
+            if slot == 0 {
+                ui.painter().text(
+                    gutter.right_center() - egui::vec2(5.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                    format!("{hour:02}:00"),
+                    FontId::proportional(12.0),
+                    Color32::GRAY,
+                );
+            }
         }
     }
 
-    // Draw current time indicator
-    draw_current_time_indicator(ui, dates, col_width, TIME_LABEL_WIDTH, COLUMN_SPACING);
-
+    draw_current_time_indicator(ui, columns);
     result
 }

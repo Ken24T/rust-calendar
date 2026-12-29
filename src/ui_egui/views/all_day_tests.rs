@@ -1,7 +1,9 @@
 //! Regression coverage for the calendar's all-day display rules.
 
 use super::{
-    day_view::DayView, palette::EventPalette, week_view::WeekView, workweek_view::WorkWeekView,
+    day_view::DayView,
+    palette::EventPalette,
+    week_view::{WeekKind, WeekView},
 };
 use crate::models::{event::Event, settings::Settings};
 use crate::services::{database::Database, event::EventService};
@@ -172,6 +174,21 @@ fn busy_ribbon_leaves_room_for_the_time_grid() {
 }
 
 #[test]
+fn week_ribbons_split_overlaps_and_reuse_a_row_after_midnight() {
+    let dates = [16, 17, 18].map(|day| midnight(day).date_naive());
+    let events = [
+        all_day("Event A", 16, 18),
+        all_day("Event B", 17, 18),
+        all_day("Event C", 18, 19),
+    ];
+    let lanes = super::week_view::ribbon_lanes(&dates, &events);
+    assert_eq!(lanes.len(), 2);
+    let [a, b, c] = events.each_ref().map(Some);
+    assert_eq!(lanes[0], [a, a, c]);
+    assert_eq!(lanes[1], [None, b, None]);
+}
+
+#[test]
 fn empty_days_keep_week_ribbons_under_the_correct_date() {
     let db = calendar();
     let events = [all_day("Holiday", 4, 5)]; // Wednesday after two empty columns
@@ -180,7 +197,7 @@ fn empty_days_keep_week_ribbons_under_the_correct_date() {
         show_ribbon: true,
         ..Settings::default()
     };
-    for show in [WeekView::show, WorkWeekView::show] {
+    for kind in [WeekKind::Full, WeekKind::Work] {
         let output = egui::Context::default().run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -191,25 +208,25 @@ fn empty_days_keep_week_ribbons_under_the_correct_date() {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    show(
-                        ui,
-                        &mut midnight(4).date_naive(),
-                        db,
-                        events.to_vec(),
-                        &settings,
-                        &CalendarTheme::light(),
-                        &mut false,
-                        &mut None,
-                        &mut None,
-                        &mut None,
-                        &mut Vec::new(),
-                        &Default::default(),
-                        true,
-                        &mut None,
-                        None,
-                        false,
-                        None,
-                    );
+                    WeekView {
+                        kind,
+                        date: midnight(4).date_naive(),
+                        database: db,
+                        settings: &settings,
+                        theme: &CalendarTheme::light(),
+                        show_ribbon: true,
+                        category_filter: None,
+                        synced_only: false,
+                        synced_source_id: None,
+                        show_event_dialog: &mut false,
+                        event_dialog_date: &mut None,
+                        event_dialog_time: &mut None,
+                        event_dialog_recurrence: &mut None,
+                        countdown_requests: &mut Vec::new(),
+                        active_countdown_events: &Default::default(),
+                        focus_request: &mut None,
+                    }
+                    .show(ui, events.to_vec());
                 });
             },
         );

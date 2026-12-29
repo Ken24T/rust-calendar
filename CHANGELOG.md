@@ -37,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Google Calendar sync can read times given with a named time zone and
+  no numeric offset. It also recognises timed recurrence exclusions marked
+  `VALUE=DATE-TIME`. An unknown exclusion zone stops the incoming batch.
+  A malformed exclusion in a queued edit stops that edit from being sent.
+- Work Week keeps the time grid in place when all-day events fall entirely
+  on hidden days. Events that overlap only on hidden days can share a row.
 - Countdown windows show a stopwatch beside the card count and highlight
   the active sort mode. Choose **Manual** to drag a card by its title or
   number onto another card. The new order survives a restart and leaves
@@ -1339,11 +1345,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reorganized Events menu to group Import and Export operations
 
-## [Unreleased]
+## Planning Phase
 
-### Planning Phase
-
-#### Added
+### Added
 
 - Initial project structure and build configuration
 - Comprehensive documentation:
@@ -1372,7 +1376,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - .gitignore configuration
 - Dual licensing (MIT OR Apache-2.0)
 
-#### Features (Planned)
+### Features (Planned)
 
 - Multiple calendar views:
   - Day view - Detailed hourly schedule

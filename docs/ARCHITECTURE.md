@@ -109,7 +109,8 @@ The presentation layer. Everything here is egui-specific.
   - `dialogs/` — app-level dialog triggers
   - `views/` — view dispatch and date picker
 - `views/` — calendar view implementations:
-  - `day_view.rs`, `week_view.rs`, `workweek_view.rs`, `month_view.rs`
+  - `day_view.rs`, `week_view.rs` (Week and Work Week), `month_view.rs`
+  - `week_columns.rs` — date headers and column positions for both week views
   - `quarter_view.rs` is outside the desktop view selector
   - `day_time_slot.rs`, `time_grid.rs`, `time_grid_cell.rs` — time axis and event bars
   - `slot_interactions.rs` — shared hit testing, resize handles and clicks
@@ -186,6 +187,59 @@ skips whole intervals from the original date. It looks back far enough to
 include events already in progress. Timed durations use elapsed time and
 all-day events use calendar dates. Counted rules still visit prior candidates
 so skipped dates and exclusions preserve the end of the series.
+
+### Week and Work Week
+
+`WeekKind::dates` selects dates in calendar order for the event query,
+automatic scrolling and rendering. Work Week filters that sequence to the
+configured workdays. The first visible date determines the header's ISO
+week. The status bar follows the selected date.
+
+One `WeekView` draws both views. `WeekColumns` keeps the same gutter,
+spacing and widths for the header, all-day bars, time slots and current
+time marker. The views keep distinct drag identities so switching views
+cancels a pending drag.
+
+The query spans the first through last visible dates, including any gaps.
+Ribbon placement belongs with the week view because a bar occupies only
+the columns it covers. Two events that overlap only on a hidden day can
+share a row. The shared event helpers still determine the last date of
+an event, including the exclusive midnight boundary.
+
+### Calendar sync in Settings
+
+Each time Settings draws a subscription, it reads up to three sync runs
+in descending ID order. The newest row supplies the duration and summary.
+Both displays agree if a worker saves another run during drawing. The next
+frame reads the changes without replacing the user's draft.
+
+`settings_calendar_sync.rs` controls the order of the form and diagnostics.
+`settings_calendar_sync/write_back.rs` handles the queue and conflict buttons
+for writable sources. These actions can fail independently of history reads.
+The sync services still own the database transactions.
+
+### Google Calendar event conversion
+
+`calendar_sync/google_api.rs` owns HTTP, pagination, retry delays and sync
+token checks. It returns changes only when every page has converted and
+the last page supplies a new token. The converters have no HTTP client,
+credentials or database connection.
+
+- `google_api/request.rs` builds query windows and maps queued edits to
+  event fields. It takes all-day dates from the saved offset, so changing
+  desktop time zones cannot move a queued edit to a different day.
+- `google_api/response.rs` converts pages and individual responses. A moved
+  occurrence keeps its original start as its identity. A deletion can carry
+  just the remote ID.
+- `google_api/dates.rs` resolves named time zones, offsets and recurrence
+  exclusions. It keeps all-day dates separate from timed occurrences.
+
+The sync engine owns the transaction boundary. It fetches and converts
+the incoming changes before committing them with the next token. For
+outgoing edits, the provider call runs between the queue claim and its
+acknowledgement. The engine tests exercise those database effects with
+the same converter as the HTTP client. Separate provider fixtures check
+the conversion rules without database setup.
 
 ### Countdown containers
 

@@ -86,6 +86,7 @@ test-case = "3.3"                # Parameterized tests
 
 # Test utilities
 pretty_assertions = "1.4"        # Better assertion output
+rusqlite = { version = "0.44", features = ["trace"] } # Count SQL statements during UI tests
 serial_test = "3.0"              # Sequential test execution
 
 # Benchmarking

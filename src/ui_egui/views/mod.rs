@@ -72,9 +72,9 @@ mod time_grid_cell;
 mod time_grid_context_menu;
 mod time_slots;
 pub mod utils;
+mod week_columns;
 pub mod week_shared;
 pub mod week_view;
-pub mod workweek_view;
 
 pub use event_helpers::*;
 

@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use egui::{vec2, Context, Event as Input, FullOutput, Pos2, RawInput, Rect, Shape};
 
 mod gestures;
+mod weeks;
 
 fn calendar(ctx: &Context) -> CalendarApp {
     let db = Box::leak(Box::new(Database::new(":memory:").unwrap()));
@@ -19,6 +20,16 @@ fn calendar(ctx: &Context) -> CalendarApp {
 }
 
 fn frame(ctx: &Context, app: &mut CalendarApp, bounds: Rect, events: Vec<Input>) -> FullOutput {
+    frame_at_scale(ctx, app, bounds, events, 1.25)
+}
+
+fn frame_at_scale(
+    ctx: &Context,
+    app: &mut CalendarApp,
+    bounds: Rect,
+    events: Vec<Input>,
+    scale: f32,
+) -> FullOutput {
     let mut input = RawInput {
         screen_rect: Some(bounds),
         events,
@@ -28,17 +39,27 @@ fn frame(ctx: &Context, app: &mut CalendarApp, bounds: Rect, events: Vec<Input>)
         .viewports
         .get_mut(&egui::ViewportId::ROOT)
         .unwrap()
-        .native_pixels_per_point = Some(1.25);
+        .native_pixels_per_point = Some(scale);
     ctx.run(input, |ctx| app.render_calendar_window(ctx))
 }
 
 fn labels(ctx: &Context, app: &mut CalendarApp, width: f32, height: f32) -> Vec<(String, Rect)> {
+    labels_at_scale(ctx, app, width, height, 1.25)
+}
+
+fn labels_at_scale(
+    ctx: &Context,
+    app: &mut CalendarApp,
+    width: f32,
+    height: f32,
+    scale: f32,
+) -> Vec<(String, Rect)> {
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
     // Wait for the panels and popups to settle after a resize or click.
     for _ in 0..3 {
-        frame(ctx, app, bounds, vec![]);
+        frame_at_scale(ctx, app, bounds, vec![], scale);
     }
-    frame(ctx, app, bounds, vec![])
+    frame_at_scale(ctx, app, bounds, vec![], scale)
         .shapes
         .into_iter()
         .filter_map(|shape| {
@@ -222,59 +243,6 @@ fn status_text_does_not_overlap_on_scaled_displays() {
                 !pair[0].1.intersects(pair[1].1),
                 "overlap at {width}: {pair:?}"
             );
-        }
-    }
-}
-
-#[test]
-fn week_headers_fit_and_stay_aligned_with_their_dates() {
-    let ctx = Context::default();
-    let mut app = calendar(&ctx);
-    app.current_view = ViewType::Week;
-    app.settings.sidebar_width = 300.;
-    app.settings.show_week_numbers = true;
-    for (width, first, format, names, dates) in [
-        (
-            640.,
-            0,
-            "DD/MM/YYYY",
-            ["Sun", "Wed", "Sat"],
-            ["24/05", "27/05", "30/05"],
-        ),
-        (
-            640.,
-            1,
-            "YYYY-MM-DD",
-            ["Mon", "Thu", "Sun"],
-            ["05/25", "05/28", "05/31"],
-        ),
-        (
-            1280.,
-            1,
-            "YYYY-MM-DD",
-            ["Monday", "Thursday", "Sunday"],
-            ["2026/05/25", "2026/05/28", "2026/05/31"],
-        ),
-    ] {
-        app.settings.first_day_of_week = first;
-        app.settings.date_format = format.into();
-        let visible = labels(&ctx, &mut app, width, 400.);
-        let find = |label: &str| {
-            visible
-                .iter()
-                .find(|(t, _)| t == label)
-                .unwrap_or_else(|| panic!("{label} missing at {width}"))
-                .1
-        };
-        for (name, date) in names.into_iter().zip(dates) {
-            let day = find(name);
-            let number = find(date);
-            assert!(
-                (day.center().x - number.center().x).abs() < 2.,
-                "{day:?} {number:?}"
-            );
-            assert!(day.bottom() < number.top());
-            assert!((number.center().y - find(dates[0]).center().y).abs() < 1.);
         }
     }
 }

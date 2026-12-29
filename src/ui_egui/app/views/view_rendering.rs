@@ -1,8 +1,4 @@
-//! Individual view rendering methods for `CalendarApp`.
-//!
-//! Contains the per-view render methods (`render_day_view`, `render_week_view`,
-//! `render_workweek_view`, `render_month_view`), the shared
-//! `handle_timed_view_result` helper, and `handle_delete_confirm_request`.
+//! Render the selected calendar view and apply its completed interactions.
 
 use super::super::confirm::ConfirmAction;
 use super::super::state::ViewType;
@@ -12,8 +8,7 @@ use crate::ui_egui::commands::Command;
 use crate::ui_egui::views::day_view::DayView;
 use crate::ui_egui::views::month_view::{MonthView, MonthViewAction};
 use crate::ui_egui::views::week_shared::{DeleteConfirmRequest, EventInteractionResult};
-use crate::ui_egui::views::week_view::WeekView;
-use crate::ui_egui::views::workweek_view::WorkWeekView;
+use crate::ui_egui::views::week_view::{WeekKind, WeekView};
 use crate::ui_egui::views::{AutoFocusRequest, CountdownRequest};
 use std::collections::HashSet;
 
@@ -154,62 +149,30 @@ impl CalendarApp {
         ui: &mut egui::Ui,
         countdown_requests: &mut Vec<CountdownRequest>,
         active_countdown_events: &HashSet<i64>,
-        show_ribbon: bool,
+        kind: WeekKind,
         focus_request: &mut Option<AutoFocusRequest>,
         synced_source_id: Option<i64>,
     ) {
         let events = self.visible_events();
-        let view_result = WeekView::show(
-            ui,
-            &mut self.current_date,
-            self.context.database(),
-            events,
-            &self.settings,
-            &self.active_theme,
-            &mut self.show_event_dialog,
-            &mut self.event_dialog_date,
-            &mut self.event_dialog_time,
-            &mut self.event_dialog_recurrence,
+        let view_result = WeekView {
+            kind,
+            date: self.current_date,
+            database: self.context.database(),
+            settings: &self.settings,
+            theme: &self.active_theme,
+            show_ribbon: self.show_ribbon,
+            category_filter: self.active_category_filter.as_deref(),
+            synced_only: self.show_synced_events_only,
+            synced_source_id,
+            show_event_dialog: &mut self.show_event_dialog,
+            event_dialog_date: &mut self.event_dialog_date,
+            event_dialog_time: &mut self.event_dialog_time,
+            event_dialog_recurrence: &mut self.event_dialog_recurrence,
             countdown_requests,
             active_countdown_events,
-            show_ribbon,
             focus_request,
-            self.active_category_filter.as_deref(),
-            self.show_synced_events_only,
-            synced_source_id,
-        );
-
-        self.handle_timed_view_result(view_result);
-    }
-
-    pub(super) fn render_workweek_view(
-        &mut self,
-        ui: &mut egui::Ui,
-        countdown_requests: &mut Vec<CountdownRequest>,
-        active_countdown_events: &HashSet<i64>,
-        focus_request: &mut Option<AutoFocusRequest>,
-        synced_source_id: Option<i64>,
-    ) {
-        let events = self.visible_events();
-        let view_result = WorkWeekView::show(
-            ui,
-            &mut self.current_date,
-            self.context.database(),
-            events,
-            &self.settings,
-            &self.active_theme,
-            &mut self.show_event_dialog,
-            &mut self.event_dialog_date,
-            &mut self.event_dialog_time,
-            &mut self.event_dialog_recurrence,
-            countdown_requests,
-            active_countdown_events,
-            self.show_ribbon,
-            focus_request,
-            self.active_category_filter.as_deref(),
-            self.show_synced_events_only,
-            synced_source_id,
-        );
+        }
+        .show(ui, events);
 
         self.handle_timed_view_result(view_result);
     }

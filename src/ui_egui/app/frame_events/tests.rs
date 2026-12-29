@@ -20,6 +20,46 @@ fn noon() -> DateTime<Local> {
 }
 
 #[test]
+fn week_queries_span_the_first_and_last_displayed_days() {
+    let selected = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let mut settings = settings();
+    for start in 0..7 {
+        settings.first_day_of_week = start;
+        let full: Vec<_> = WeekKind::Full.dates(selected, &settings).collect();
+        assert_eq!(full.len(), 7);
+        assert_eq!(full[0].weekday().num_days_from_sunday(), u32::from(start));
+        assert!(full.contains(&selected));
+        assert!(full
+            .windows(2)
+            .all(|pair| pair[0].succ_opt() == Some(pair[1])));
+        let week = Period::visible(ViewType::Week, selected, &settings).unwrap();
+        assert_eq!(
+            (week.start, week.end),
+            date_bounds(full[0], full[6]).unwrap()
+        );
+
+        for first in 1..=5 {
+            for last in first..=5 {
+                settings.first_day_of_work_week = first;
+                settings.last_day_of_work_week = last;
+                let days: Vec<_> = WeekKind::Work.dates(selected, &settings).collect();
+                assert_eq!(days.len(), usize::from(last - first + 1));
+                assert!(days.windows(2).all(|pair| pair[0] < pair[1]));
+                for date in &full {
+                    let weekday = date.weekday().number_from_monday() as u8;
+                    assert_eq!(days.contains(date), (first..=last).contains(&weekday));
+                }
+                let work = Period::visible(ViewType::WorkWeek, selected, &settings).unwrap();
+                assert_eq!(
+                    (work.start, work.end),
+                    date_bounds(days[0], *days.last().unwrap()).unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_single_expansion_matches_separate_day_week_and_month_queries() {
     let db = Database::new(":memory:").unwrap();
     db.initialize_schema().unwrap();

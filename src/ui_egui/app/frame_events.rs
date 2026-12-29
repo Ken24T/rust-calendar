@@ -3,9 +3,7 @@
 use super::{CalendarApp, ViewType};
 use crate::models::{event::Event, settings::Settings};
 use crate::services::event::{recurrence::date_bounds, EventService};
-use crate::ui_egui::views::{
-    utils::days_in_month, week_view::WeekView, workweek_view::WorkWeekView,
-};
+use crate::ui_egui::views::{utils::days_in_month, week_view::WeekKind};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
@@ -22,25 +20,18 @@ impl Period {
     }
 
     fn visible(view: ViewType, date: NaiveDate, settings: &Settings) -> Result<Self> {
-        match view {
-            ViewType::Day => Self::dates(date, date),
-            ViewType::Week => {
-                let start = WeekView::get_week_start(date, settings.first_day_of_week);
-                Self::dates(start, start + Duration::days(6))
-            }
-            ViewType::WorkWeek => {
-                let start = WorkWeekView::get_week_start(date, settings.first_day_of_week);
-                let days = WorkWeekView::get_work_week_dates(start, settings);
-                Self::dates(
-                    *days.first().context("Empty work week")?,
-                    *days.last().unwrap(),
-                )
-            }
+        let week = match view {
+            ViewType::Day => return Self::dates(date, date),
+            ViewType::Week => WeekKind::Full,
+            ViewType::WorkWeek => WeekKind::Work,
             ViewType::Month => {
                 let last = days_in_month(date.year(), date.month());
-                Self::dates(date.with_day(1).unwrap(), date.with_day(last).unwrap())
+                return Self::dates(date.with_day(1).unwrap(), date.with_day(last).unwrap());
             }
-        }
+        };
+        let mut days = week.dates(date, settings);
+        let first = days.next().context("No visible days in week")?;
+        Self::dates(first, days.next_back().unwrap_or(first))
     }
 
     fn includes(self, event: &Event) -> bool {

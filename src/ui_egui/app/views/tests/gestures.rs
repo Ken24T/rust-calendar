@@ -265,6 +265,41 @@ fn cross_day_moves_queue_one_writable_edit() {
 }
 
 #[test]
+fn adjacent_work_week_columns_can_move_an_appointment_from_friday_to_monday() {
+    let mut grid = Grid::new(ViewType::WorkWeek);
+    grid.app.settings.first_day_of_week = 3; // Wed, Thu, Fri, Mon, Tue
+    let friday = grid.app.current_date + Duration::days(3);
+    grid.app.current_date = friday;
+    let mut event = grid.original.clone();
+    event.start = friday
+        .and_time(event.start.time())
+        .and_local_timezone(Local)
+        .unwrap();
+    event.end = event.start + Duration::hours(1);
+    grid.app.context.event_service().update(&event).unwrap();
+    let bar = grid.bar();
+    let pos = bar.center() - vec2(55., 0.);
+    grid.start(pos);
+    grid.drop_at(pos + vec2(bar.width() + 3., 0.));
+    let moved = grid.current();
+    assert_eq!(moved.start.date_naive(), friday + Duration::days(3));
+    assert_eq!(moved.start.time(), event.start.time());
+    grid.app.perform_undo();
+    assert_eq!(grid.current().start, event.start);
+}
+
+#[test]
+fn switching_between_week_views_cancels_a_drag() {
+    let mut grid = Grid::new(ViewType::Week);
+    let pos = grid.bar().center();
+    grid.start(pos);
+    grid.app.current_view = ViewType::WorkWeek;
+    grid.drop_at(pos + vec2(0., 4. * grid.slot()));
+    assert_eq!(grid.current().start, grid.original.start);
+    assert!(!grid.app.undo_manager.can_undo());
+}
+
+#[test]
 fn read_only_and_recurring_bars_cannot_move_or_resize() {
     for recurring in [false, true] {
         let mut grid = Grid::new(ViewType::WorkWeek);

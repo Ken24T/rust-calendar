@@ -1029,7 +1029,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1073,7 +1073,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1096,7 +1096,7 @@ END:VCALENDAR"#;
             .unwrap();
 
         let delete_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1130,7 +1130,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1164,7 +1164,7 @@ END:VCALENDAR"#;
         assert_eq!(operation.operation_type, OUTBOUND_OPERATION_UPDATE);
 
         let remote_update_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1228,7 +1228,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1276,7 +1276,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1326,7 +1326,7 @@ END:VCALENDAR"#;
             .unwrap();
 
         let round_trip_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1382,7 +1382,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1426,7 +1426,7 @@ END:VCALENDAR"#;
             .unwrap();
 
         let round_trip_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1475,7 +1475,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1686,7 +1686,7 @@ END:VCALENDAR"#;
         .unwrap();
 
         let payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 &format!(
                     r#"{{
                 "items": [
@@ -1749,7 +1749,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1890,7 +1890,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -1962,7 +1962,7 @@ END:VCALENDAR"#;
         let engine = CalendarSyncEngine::new(conn).unwrap();
 
         let initial_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 r#"{
                 "items": [
                     {
@@ -2168,7 +2168,7 @@ END:VCALENDAR"#;
             .unwrap();
 
         let inbound_payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 &format!(
                     r#"{{
                 "items": [
@@ -2287,7 +2287,7 @@ END:VCALENDAR"#;
             .unwrap();
 
         let payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 &format!(
                     r#"{{
                 "items": [
@@ -2372,7 +2372,7 @@ END:VCALENDAR"#;
         .unwrap();
 
         let payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 &format!(
                     r#"{{
                 "items": [
@@ -2458,7 +2458,7 @@ END:VCALENDAR"#;
         event_service.delete_local(detached_id).unwrap();
 
         let payload =
-            super::super::google_api::GoogleCalendarApiClient::parse_events_response_body(
+            super::super::google_api::GoogleEventsSyncPayload::parse_events_response_body(
                 &format!(
                     r#"{{
                 "items": [

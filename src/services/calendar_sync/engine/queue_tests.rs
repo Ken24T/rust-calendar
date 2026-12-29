@@ -4,7 +4,7 @@ use crate::services::database::Database;
 use std::cell::Cell;
 
 fn payload() -> GoogleEventsSyncPayload {
-    GoogleCalendarApiClient::parse_events_response_body(
+    GoogleEventsSyncPayload::parse_events_response_body(
         r#"{
         "items":[{"id":"one","iCalUID":"test-id","etag":"initial","summary":"Original",
             "start":{"dateTime":"2026-12-20T09:00:00Z"},"end":{"dateTime":"2026-12-20T10:00:00Z"}}],

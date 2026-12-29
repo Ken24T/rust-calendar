@@ -289,3 +289,78 @@ fn conflict_buttons_commit_only_the_requested_queue_change() {
         assert!(!manual_worker_active(&editor));
     }
 }
+
+#[test]
+fn failed_settings_save_keeps_the_source_draft_until_cancel_even_when_history_changes() {
+    let (mut editor, id) = subscription(true);
+    let conn = editor.app.context.database().connection();
+    let sources = CalendarSourceService::new(conn);
+    show_sources(&mut editor);
+    editor.click("Enabled");
+
+    conn.pragma_update(None, "query_only", true).unwrap();
+    editor.click("💾 Save");
+    assert!(editor.app.show_settings_dialog);
+    conn.pragma_update(None, "query_only", false).unwrap();
+    conn.execute(
+        "INSERT INTO calendar_sync_runs (source_id, started_at, finished_at, status, duration_ms)
+         VALUES (?1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'success', 42)",
+        [id],
+    )
+    .unwrap();
+    show_sources(&mut editor);
+    editor.button("Last duration: 42 ms");
+    editor.button("Select Update to apply these changes before syncing.");
+    assert!(sources.get_by_id(id).unwrap().unwrap().enabled);
+    editor.click("✖ Cancel");
+    assert!(!editor.app.show_settings_dialog);
+
+    show_sources(&mut editor);
+    editor.click("Update");
+    assert!(sources.get_by_id(id).unwrap().unwrap().enabled);
+    editor.click("💾 Save");
+    assert!(!editor.app.show_settings_dialog);
+}
+
+#[test]
+fn bulk_retry_leaves_a_broken_mapping_for_explicit_disconnection() {
+    use crate::services::calendar_sync::mapping::EventSyncMapService;
+
+    let (mut editor, id) = subscription(true);
+    let conn = editor.app.context.database().connection();
+    let queue = OutboundSyncService::new(conn);
+    let mappings = EventSyncMapService::new(conn);
+    let op = queue
+        .active_operation_for_identity(id, "fixture")
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    queue
+        .mark_operation_failed(op, "Temporary failure")
+        .unwrap();
+    show_sources(&mut editor);
+    editor.click("Retry Failed Pushes");
+    assert_eq!(queue.queue_stats_for_source(id).unwrap().pending, 1);
+
+    queue
+        .mark_operation_failed(op, "missing remote_event_id")
+        .unwrap();
+    show_sources(&mut editor);
+    editor.click("Retry Failed Pushes");
+    assert_eq!(queue.queue_stats_for_source(id).unwrap().failed, 1);
+    assert!(mappings
+        .get_by_source_and_uid(id, "fixture")
+        .unwrap()
+        .is_some());
+    editor.click("Disconnect Broken Mapping");
+    assert!(mappings
+        .get_by_source_and_uid(id, "fixture")
+        .unwrap()
+        .is_none());
+    assert_eq!(queue.queue_stats_for_source(id).unwrap().completed, 1);
+    assert!(EventService::new(conn)
+        .get(editor.event.id.unwrap())
+        .unwrap()
+        .is_some());
+}

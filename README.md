@@ -11,7 +11,7 @@ with local-first data storage and no cloud dependencies.
 ### Calendar Views
 
 - **Day** — detailed hourly schedule
-- **Work Week** — Monday through Friday
+- **Work Week** — your chosen weekdays, Monday to Friday by default
 - **Week** — full 7-day view
 - **Month** — traditional calendar grid
 
@@ -134,7 +134,7 @@ a calendar.
 
 ### Local Installation
 
-**Linux**
+#### Linux
 
 ```bash
 ./packaging/install.sh
@@ -154,7 +154,9 @@ Exit the running calendar first and check compatibility before opening a
 newer database with an older build. Use `--uninstall` to remove the app,
 its rollback copy, icon and menu entry. Calendar data stays in place.
 
-**Windows** (current user, no admin rights required):
+#### Windows
+
+The installer runs for the current user without administrator rights.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\packaging\install-windows.ps1

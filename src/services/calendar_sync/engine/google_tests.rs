@@ -3,7 +3,7 @@ use super::safety_tests::database;
 use super::*;
 
 fn page(items: &str) -> GoogleEventsSyncPayload {
-    GoogleCalendarApiClient::parse_events_response_body(&format!(
+    GoogleEventsSyncPayload::parse_events_response_body(&format!(
         r#"{{"items":[{items}],"nextSyncToken":"token"}}"#
     ))
     .unwrap()
@@ -382,7 +382,7 @@ fn partial_google_identities_cannot_become_deletions_of_a_series() {
         r#"{"id":"a","start":{"date":"2027-01-04"},"end":{"date":"2027-01-05"}}"#,
     ] {
         assert!(
-            GoogleCalendarApiClient::parse_events_response_body(&format!(
+            GoogleEventsSyncPayload::parse_events_response_body(&format!(
                 r#"{{"items":[{event}],"nextSyncToken":"token"}}"#
             ))
             .is_err()

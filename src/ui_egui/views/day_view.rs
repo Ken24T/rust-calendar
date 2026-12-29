@@ -6,7 +6,7 @@ use super::event_gesture::GestureFrame;
 use super::palette::{DayStripPalette, TimeGridPalette};
 use super::slot_interactions::SlotInteractions;
 use super::week_shared::{
-    render_ribbon_event_with_handles, EventInteractionResult, SLOT_INTERVAL, TIME_LABEL_WIDTH,
+    render_ribbon_event, EventInteractionResult, SLOT_INTERVAL, TIME_LABEL_WIDTH,
 };
 use super::{
     filter_events_by_category, filter_events_by_sync_scope, is_ribbon_event,
@@ -127,15 +127,13 @@ impl DayView {
             Self::show_ribbon(ui, *current_date, |ui| {
                 for event in &all_day {
                     // Day has no adjacent date columns to resize into.
-                    let (interaction, _) = render_ribbon_event_with_handles(
+                    let interaction = render_ribbon_event(
                         ui,
                         event,
                         countdown_requests,
                         active_countdown_events,
                         &mut gesture,
                         &synced_event_ids,
-                        false,
-                        false,
                         None,
                     );
                     result.merge(interaction);

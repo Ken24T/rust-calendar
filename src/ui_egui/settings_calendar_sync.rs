@@ -1,23 +1,16 @@
-//! Calendar sync settings section for the settings dialog.
-//!
-//! Handles Google Calendar ICS source management: adding, editing,
-//! deleting sources and triggering manual sync operations.
+//! Google Calendar account, subscription and sync history controls in Settings.
 
-use crate::models::calendar_source::{CalendarSource, GOOGLE_ICS_SOURCE_TYPE};
-use crate::models::calendar_source::{SYNC_CAPABILITY_READ_ONLY, SYNC_CAPABILITY_READ_WRITE};
 mod account;
 mod source;
-use crate::models::settings::Settings;
-use crate::models::sync_conflict::{
-    SyncConflict, SYNC_CONFLICT_REASON_LOCAL_CREATE_PENDING,
-    SYNC_CONFLICT_REASON_LOCAL_DELETE_PENDING, SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING,
-    SYNC_CONFLICT_RESOLUTION_REMOTE_WINS, SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
+mod write_back;
+
+use crate::models::calendar_source::{
+    CalendarSource, GOOGLE_ICS_SOURCE_TYPE, SYNC_CAPABILITY_READ_ONLY, SYNC_CAPABILITY_READ_WRITE,
 };
+use crate::models::settings::Settings;
 use crate::services::calendar_sync::engine::SyncRunResult;
-use crate::services::calendar_sync::CalendarSourceService;
+use crate::services::calendar_sync::{CalendarSourceService, SyncRunDiagnostics};
 use crate::services::database::Database;
-use crate::services::outbound_sync::OutboundSyncService;
-use crate::services::sync_conflict::SyncConflictService;
 use egui::{Color32, RichText};
 use source::CalendarSourceDraft;
 use std::collections::BTreeMap;
@@ -192,8 +185,6 @@ fn render_sources(
     state: &mut CalendarSyncState,
 ) {
     let source_service = CalendarSourceService::new(database.connection());
-    let outbound_service = OutboundSyncService::new(database.connection());
-    let conflict_service = SyncConflictService::new(database.connection());
     let sources = match source_service.list_all() {
         Ok(list) => list,
         Err(err) => {
@@ -205,7 +196,52 @@ fn render_sources(
         }
     };
 
-    // Add new source form
+    render_add_source(ui, label_width, &source_service, state);
+    ui.add_space(8.0);
+    ui.label(RichText::new("Configured Sources").strong());
+
+    for source in &sources {
+        let Some(source_id) = source.id else {
+            continue;
+        };
+
+        ui.group(|ui| {
+            if state.render_source_actions(ui, database, source, source_id) {
+                return;
+            }
+            if let Some(status) = &source.last_sync_status {
+                ui.label(format!("Last status: {status}"));
+            }
+
+            // Newest first. Keep history and summary on the same read even if
+            // a worker commits another run while this source is being drawn.
+            let runs = source_service
+                .list_recent_sync_runs(source_id, 3)
+                .unwrap_or_else(|err| {
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!("Failed to load sync history: {err}"),
+                    );
+                    Vec::new()
+                });
+            render_recent_runs(ui, &runs);
+            ui.label(format!("Capability: {}", source.sync_capability));
+            if source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
+                write_back::render(ui, database, state, source_id);
+            }
+            render_last_sync(ui, source, runs.first());
+        });
+
+        ui.add_space(6.0);
+    }
+}
+
+fn render_add_source(
+    ui: &mut egui::Ui,
+    label_width: f32,
+    source_service: &CalendarSourceService<'_>,
+    state: &mut CalendarSyncState,
+) {
     ui.label(RichText::new("Add Source").strong());
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
@@ -334,305 +370,61 @@ fn render_sources(
             }
         }
     });
-
-    ui.add_space(8.0);
-    ui.label(RichText::new("Configured Sources").strong());
-
-    // Render each configured source
-    for source in &sources {
-        let Some(source_id) = source.id else {
-            continue;
-        };
-
-        ui.group(|ui| {
-            if state.render_source_actions(ui, database, source, source_id) {
-                return;
-            }
-            if let Some(status) = &source.last_sync_status {
-                ui.label(format!("Last status: {}", status));
-            }
-            match source_service.list_recent_sync_runs(source_id, 3) {
-                Ok(sync_runs) if !sync_runs.is_empty() => {
-                    ui.label("Recent sync runs:");
-                    for run in sync_runs {
-                        let mut summary = format!(
-                            "{} | {} ms | +{} ~{} -{} ={} skip {} err {}",
-                            run.status,
-                            run.duration_ms,
-                            run.created_count,
-                            run.updated_count,
-                            run.deleted_count,
-                            run.unchanged_count,
-                            run.skipped_count,
-                            run.error_count,
-                        );
-
-                        if let Some(error_message) = run.error_message.as_deref() {
-                            summary.push_str(&format!(" | {}", error_message));
-                        }
-
-                        ui.small(summary);
-                    }
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        format!("Failed to load sync history: {}", err),
-                    );
-                }
-            }
-            ui.label(format!("Capability: {}", source.sync_capability));
-            if source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
-                match outbound_service.queue_stats_for_source(source_id) {
-                    Ok(stats) => {
-                        ui.label(format!(
-                            "Outbound queue: pending {} processing {} failed {} completed {}",
-                            stats.pending, stats.processing, stats.failed, stats.completed
-                        ));
-
-                        if stats.failed > 0 {
-                            let failed_ops = outbound_service
-                                .list_failed_for_source(source_id, 1)
-                                .ok();
-
-                            if ui.button("Retry Failed Pushes").clicked() {
-                                match outbound_service.reset_failed_for_source(source_id) {
-                                    Ok(reset_count) => {
-                                        state.source_status_message = Some(if reset_count > 0 {
-                                            format!(
-                                                "Reset {} failed outbound operation(s) to pending",
-                                                reset_count
-                                            )
-                                        } else {
-                                            "No pushes to retry. Check for open conflicts or broken mappings."
-                                                .to_string()
-                                        });
-                                        state.source_error_message = None;
-                                    }
-                                    Err(err) => {
-                                        state.source_error_message = Some(format!(
-                                            "Failed to reset outbound queue: {}",
-                                            err
-                                        ));
-                                    }
-                                }
-                            }
-
-                            if let Some(failed_ops) = failed_ops.as_ref() {
-                                if let Some(last_failed) = failed_ops.first() {
-                                    if let Some(error) = &last_failed.last_error {
-                                        ui.colored_label(
-                                            Color32::LIGHT_RED,
-                                            format!("Last outbound error: {}", error),
-                                        );
-
-                                        if OutboundSyncService::is_broken_remote_metadata_error(error)
-                                        {
-                                            if let Some(operation_id) = last_failed.id {
-                                                if ui.button("Disconnect Broken Mapping").clicked() {
-                                                    match outbound_service
-                                                        .resolve_broken_mapping_failure(operation_id)
-                                                    {
-                                                        Ok(()) => {
-                                                            state.source_status_message = Some(
-                                                                "Cleared broken sync mapping; the local event remains and is no longer linked to this source"
-                                                                    .to_string(),
-                                                            );
-                                                            state.source_error_message = None;
-                                                        }
-                                                        Err(err) => {
-                                                            state.source_error_message = Some(format!(
-                                                                "Failed to clear broken sync mapping: {}",
-                                                                err
-                                                            ));
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        ui.colored_label(
-                            Color32::LIGHT_RED,
-                            format!("Failed to load outbound queue stats: {}", err),
-                        );
-                    }
-                }
-
-                match conflict_service.count_open_for_source(source_id) {
-                    Ok(open_conflicts) => {
-                        ui.label(format!("Open conflicts: {}", open_conflicts));
-
-                        if open_conflicts > 0 {
-                            match conflict_service.list_open_for_source(source_id, 3) {
-                                Ok(conflicts) => {
-                                    for conflict in conflicts {
-                                        ui.group(|ui| {
-                                            ui.label(format!(
-                                                "Conflict for {}: {}",
-                                                conflict.external_uid,
-                                                describe_sync_conflict(
-                                                    &conflict.reason,
-                                                    &conflict.remote_change_type,
-                                                )
-                                            ));
-
-                                            if let Some(resolution) = &conflict.resolution {
-                                                ui.label(format!(
-                                                    "Automatic outcome: {}",
-                                                    describe_conflict_resolution(resolution)
-                                                ));
-                                            }
-
-                                            render_conflict_actions(ui, state, &conflict_service, &conflict);
-                                        });
-                                    }
-                                }
-                                Err(err) => {
-                                    ui.colored_label(
-                                        Color32::LIGHT_RED,
-                                        format!("Failed to load open conflicts: {}", err),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        ui.colored_label(
-                            Color32::LIGHT_RED,
-                            format!("Failed to load conflict count: {}", err),
-                        );
-                    }
-                }
-            }
-            if let Some(last_sync_at) = &source.last_sync_at {
-                ui.label(format!("Last sync: {}", last_sync_at));
-            }
-            if let Some(last_push_at) = &source.last_push_at {
-                ui.label(format!("Last push: {}", last_push_at));
-            }
-            if let Some(last_error) = &source.last_error {
-                ui.colored_label(Color32::LIGHT_RED, format!("Last error: {}", last_error));
-            }
-
-            if let Ok(Some(run)) = source_service.latest_sync_run(source_id) {
-                ui.label(format!("Last duration: {} ms", run.duration_ms));
-                ui.label(format!(
-                    "Last run summary: +{} ~{} -{} ={} skipped:{} errors:{}",
-                    run.created_count,
-                    run.updated_count,
-                    run.deleted_count,
-                    run.unchanged_count,
-                    run.skipped_count,
-                    run.error_count,
-                ));
-            }
-        });
-
-        ui.add_space(6.0);
-    }
 }
 
-fn render_conflict_actions(
-    ui: &mut egui::Ui,
-    state: &mut CalendarSyncState,
-    service: &SyncConflictService<'_>,
-    conflict: &SyncConflict,
-) {
-    let choice = ui
-        .horizontal(|ui| {
-            let keep = ui.button("Keep Remote").clicked();
-            let retry = ui.button("Retry Local").clicked();
-            if keep {
-                Some((
-                    SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
-                    "Kept the remote version",
-                ))
-            } else if retry {
-                Some((
-                    SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
-                    "Queued the local change for retry",
-                ))
-            } else {
-                None
-            }
-        })
-        .inner;
-    let Some((resolution, message)) = choice else {
+fn render_recent_runs(ui: &mut egui::Ui, runs: &[SyncRunDiagnostics]) {
+    if runs.is_empty() {
         return;
-    };
-    match service.resolve_reviewed(conflict, resolution) {
-        Ok(()) => {
-            state.source_status_message =
-                Some(format!("{message} for '{}'", conflict.external_uid));
-            state.source_error_message = None;
+    }
+    ui.label("Recent sync runs:");
+    for run in runs {
+        let mut summary = format!(
+            "{} | {} ms | +{} ~{} -{} ={} skip {} err {}",
+            run.status,
+            run.duration_ms,
+            run.created_count,
+            run.updated_count,
+            run.deleted_count,
+            run.unchanged_count,
+            run.skipped_count,
+            run.error_count,
+        );
+        if let Some(error_message) = run.error_message.as_deref() {
+            summary.push_str(" | ");
+            summary.push_str(error_message);
         }
-        Err(error) => {
-            state.source_status_message = None;
-            state.source_error_message = Some(format!("Failed to resolve conflict: {error}"));
-        }
+        ui.small(summary);
     }
 }
 
-fn describe_sync_conflict(reason: &str, remote_change_type: &str) -> String {
-    let local_change = match reason {
-        SYNC_CONFLICT_REASON_LOCAL_CREATE_PENDING => "a pending local create",
-        SYNC_CONFLICT_REASON_LOCAL_DELETE_PENDING => "a pending local delete",
-        SYNC_CONFLICT_REASON_LOCAL_UPDATE_PENDING => "a pending local update",
-        _ => "a pending local change",
-    };
+fn render_last_sync(
+    ui: &mut egui::Ui,
+    source: &CalendarSource,
+    latest: Option<&SyncRunDiagnostics>,
+) {
+    if let Some(last_sync_at) = &source.last_sync_at {
+        ui.label(format!("Last sync: {last_sync_at}"));
+    }
+    if let Some(last_push_at) = &source.last_push_at {
+        ui.label(format!("Last push: {last_push_at}"));
+    }
+    if let Some(last_error) = &source.last_error {
+        ui.colored_label(Color32::LIGHT_RED, format!("Last error: {last_error}"));
+    }
 
-    let remote_change = match remote_change_type {
-        "delete" => "a remote deletion",
-        _ => "a remote update",
-    };
-
-    format!("{} conflicted with {}", local_change, remote_change)
-}
-
-fn describe_conflict_resolution(resolution: &str) -> &'static str {
-    match resolution {
-        SYNC_CONFLICT_RESOLUTION_REMOTE_WINS => "remote version applied",
-        SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL => "local retry requested",
-        _ => "unknown",
+    if let Some(run) = latest {
+        ui.label(format!("Last duration: {} ms", run.duration_ms));
+        ui.label(format!(
+            "Last run summary: +{} ~{} -{} ={} skipped:{} errors:{}",
+            run.created_count,
+            run.updated_count,
+            run.deleted_count,
+            run.unchanged_count,
+            run.skipped_count,
+            run.error_count,
+        ));
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-
-    #[test]
-    fn only_applied_event_changes_request_a_card_refresh() {
-        let ctx = egui::Context::default();
-        let mut state = CalendarSyncState::default();
-        for (job, updated, deleted, refresh) in [
-            (SyncJobKind::Preview, 2, 1, false),
-            (SyncJobKind::Apply, 0, 0, false),
-            (SyncJobKind::Apply, 1, 0, true),
-            (SyncJobKind::Apply, 0, 1, true),
-        ] {
-            let (tx, rx) = mpsc::channel();
-            state.source_sync_result_rx = Some(rx);
-            tx.send(Ok((
-                "Fixture".into(),
-                job,
-                SyncRunResult {
-                    updated,
-                    deleted,
-                    ..Default::default()
-                },
-            )))
-            .unwrap();
-            assert_eq!(poll_sync_result(&ctx, &mut state), refresh);
-            assert!(!state.has_active_worker());
-            assert!(!poll_sync_result(&ctx, &mut state));
-        }
-    }
-}
+mod tests;

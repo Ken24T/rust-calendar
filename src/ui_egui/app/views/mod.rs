@@ -2,8 +2,7 @@ use super::state::ViewType;
 use super::CalendarApp;
 use crate::models::event::Event;
 use crate::services::calendar_sync::CalendarSourceService;
-use crate::ui_egui::views::week_view::WeekView;
-use crate::ui_egui::views::workweek_view::WorkWeekView;
+use crate::ui_egui::views::week_view::WeekKind;
 use crate::ui_egui::views::{AutoFocusRequest, CountdownCategoriesCache, CountdownRequest};
 use chrono::Local;
 use std::collections::HashSet;
@@ -174,14 +173,15 @@ impl CalendarApp {
                     ui,
                     countdown_requests,
                     &active_countdown_events,
-                    self.show_ribbon,
+                    WeekKind::Full,
                     &mut focus_request,
                     synced_source_filter,
                 ),
-                ViewType::WorkWeek => self.render_workweek_view(
+                ViewType::WorkWeek => self.render_week_view(
                     ui,
                     countdown_requests,
                     &active_countdown_events,
+                    WeekKind::Work,
                     &mut focus_request,
                     synced_source_filter,
                 ),
@@ -267,22 +267,14 @@ impl CalendarApp {
         let now = Local::now();
         let today = now.date_naive();
 
+        let includes_today = |week: WeekKind| {
+            week.dates(self.current_date, &self.settings)
+                .any(|date| date == today)
+        };
         let should_focus = match self.current_view {
             ViewType::Day => self.current_date == today,
-            ViewType::Week => {
-                let week_start =
-                    WeekView::get_week_start(self.current_date, self.settings.first_day_of_week);
-                let week_end = week_start + chrono::Duration::days(6);
-                today >= week_start && today <= week_end
-            }
-            ViewType::WorkWeek => {
-                let week_start = WorkWeekView::get_week_start(
-                    self.current_date,
-                    self.settings.first_day_of_week,
-                );
-                let work_week_dates = WorkWeekView::get_work_week_dates(week_start, &self.settings);
-                work_week_dates.contains(&today)
-            }
+            ViewType::Week => includes_today(WeekKind::Full),
+            ViewType::WorkWeek => includes_today(WeekKind::Work),
             ViewType::Month => false,
         };
 

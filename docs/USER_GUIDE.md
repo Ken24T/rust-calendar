@@ -20,16 +20,16 @@ shortcuts (when no dialog is open):
 
 - **Day** (`D`) — hourly schedule for a single day
 - **Week** (`W`) — full 7-day view with time slots
-- **Work Week** (`K`) — Monday through Friday only
+- **Work Week** (`K`) — your chosen weekdays, Monday to Friday by default
 - **Month** (`M`) — traditional monthly grid
 
 Navigate between periods with `←` and `→` arrow keys, or press `Ctrl+T` to
 jump back to today.
 
 In a narrow window, the calendar filters move below the navigation buttons.
-Week view shortens weekday names to keep the dates in one row. Hover over
-a date to see the full day and year, or over a shortened calendar name or
-sync message to read it in full.
+Week and Work Week shorten weekday names as needed to keep the dates in
+one row. Hover over a date to see the full day and year, or over a shortened
+calendar name or sync message to read it in full.
 
 Month view fits the weeks to the available height. If a day has more
 events than fit, the count beside its date shows how many are hidden.
@@ -339,11 +339,15 @@ and starting a sync are separate actions that take effect immediately.
 
 ### Calendar
 
-- **First day of week** — which day starts the week (default: Monday)
+- **First day of week** — which day starts the week (Sunday by default)
 
 ### Work Week
 
-- **First day** / **Last day** — define your working days
+Choose **First day** and **Last day** between Monday and Friday. Choose
+the same day for both to show just that day. Work Week keeps the calendar's
+week order. If the week starts on Wednesday, the default workdays appear
+as Wednesday, Thursday, Friday, Monday and Tuesday. All-day events that
+fall entirely on hidden days take up no space above the time grid.
 
 ### Time
 
@@ -356,7 +360,9 @@ and starting a sync are separate actions that take effect immediately.
 
 - **Default view** — which view to show on startup
 - **Show sidebar** and sidebar position
-- **Show week numbers** — ISO week numbers on calendar views
+- **Show week numbers** — in Week and Work Week the header shows the
+  ISO week of the first visible date. The status bar always shows the
+  selected date's ISO week, which can differ from the header.
 - **Show ribbon** — all-day events ribbon
 - [Tray and XWayland options](#system-tray) — close behaviour and window placement
 
