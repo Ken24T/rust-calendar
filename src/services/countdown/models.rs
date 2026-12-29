@@ -577,6 +577,8 @@ pub struct CountdownPersistedState {
     pub app_window_geometry: Option<CountdownCardGeometry>,
     #[serde(default)]
     pub app_window_maximized: bool,
+    #[serde(default)]
+    pub app_window_minimized: bool,
     /// Global notification configuration
     #[serde(default)]
     pub notification_config: CountdownNotificationConfig,

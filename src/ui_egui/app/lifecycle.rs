@@ -66,12 +66,11 @@ impl CalendarApp {
             log::info!("Calendar window backend {backend:?}");
             // The app and its services share this connection for the process lifetime.
             let database = Box::leak(Box::new(db));
-            Ok(Box::new(Self::load_ui_with_settings(
-                &cc.egui_ctx,
-                database,
-                backend,
-                settings,
-            )?))
+            let mut app = Self::load_ui_with_settings(&cc.egui_ctx, database, backend, settings)?;
+            // Replacing the open database from a backup is not a new launch.
+            app.prepare_minimization();
+            app.sync_tray_to_settings(&cc.egui_ctx);
+            Ok(Box::new(app))
         })
     }
 
@@ -175,9 +174,6 @@ impl CalendarApp {
         crate::ui_egui::interface_scale::initialise(ctx, app.settings.ui_scale_percent);
         app.focus_on_current_time_if_visible();
 
-        // Tray icon is created lazily when the window is first hidden
-        // to the tray, so nothing to do here at startup.
-
         Ok(app)
     }
 
@@ -264,6 +260,7 @@ impl CalendarApp {
             });
             return;
         }
+        self.observe_minimization(ctx);
         if self.context.database().activation_requested() {
             self.request_main_window(ctx);
         }
@@ -300,6 +297,8 @@ impl CalendarApp {
             }
             self.render_date_picker_popup(ctx);
         }
+
+        self.restore_minimization(ctx);
 
         // A completed sync may have moved or cancelled a linked event while
         // the desktop was asleep. Collect it before evaluating old deadlines.
@@ -400,6 +399,7 @@ impl CalendarApp {
 
     pub(super) fn handle_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if self.state.recovery_error.is_none() {
+            self.save_minimization();
             self.persist_countdowns_if_needed();
         }
     }

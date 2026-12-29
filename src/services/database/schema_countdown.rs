@@ -250,6 +250,13 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
         "app_window_maximized",
         "ALTER TABLE countdown_settings ADD COLUMN app_window_maximized INTEGER NOT NULL DEFAULT 0",
     )?;
+    // The taskbar can hold either a maximised window or a normal one.
+    migrations::ensure_column(
+        conn,
+        "countdown_settings",
+        "app_window_minimized",
+        "ALTER TABLE countdown_settings ADD COLUMN app_window_minimized INTEGER NOT NULL DEFAULT 0",
+    )?;
 
     // Guard whole-snapshot saves against an older in-memory countdown service.
     migrations::ensure_column(

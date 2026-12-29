@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps the calendar window size and saved desktop positions intact.
 - The calendar reopens maximised if you quit while maximised. Restore
   returns to the previous window size.
+- On Cinnamon Wayland, quitting with the calendar minimised starts the next
+  session with the calendar on the taskbar and enabled countdowns visible.
+  Bringing the calendar back restores its previous size or maximised state.
 - Calendar subscriptions can be paused and resumed without losing queued
   edits. Removing a source now asks for confirmation, keeps local events
   and discards that source's unsent edits and conflicts.

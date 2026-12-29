@@ -26,6 +26,7 @@ impl CountdownService {
             next_card_id: self.next_id,
             app_window_geometry: self.app_window_geometry,
             app_window_maximized: self.app_window_maximized,
+            app_window_minimized: self.app_window_minimized,
             visual_defaults: self.visual_defaults.clone(),
             notification_config: self.notification_config.clone(),
             auto_dismiss_defaults: self.auto_dismiss_defaults.clone(),

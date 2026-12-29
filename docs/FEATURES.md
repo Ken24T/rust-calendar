@@ -111,6 +111,8 @@ A summary of the features available in Rust Calendar.
 - On Linux, select XWayland per calendar to restore saved positions on a Wayland desktop.
 - Native Wayland requests minimisation. Restore the window from the taskbar
   or window switcher. Tray support varies by desktop.
+- On Cinnamon Wayland, exiting while minimised restores the calendar to
+  the taskbar on the next launch. Enabled countdowns open independently.
 - Countdown cards, notifications and scheduled sync continue in the background.
 - See [tray settings and recovery](USER_GUIDE.md#system-tray).
 

@@ -4,7 +4,7 @@ use rust_calendar::services::settings::SettingsService;
 use tempfile::tempdir;
 
 #[test]
-fn maximization_survives_reopening_without_replacing_the_normal_bounds() {
+fn minimization_and_maximization_survive_reopening_with_independent_normal_bounds() {
     use rust_calendar::services::countdown::{CountdownCardGeometry, CountdownService};
     let directory = tempdir().unwrap();
     let path = directory.path().join("calendar.db");
@@ -18,27 +18,41 @@ fn maximization_survives_reopening_without_replacing_the_normal_bounds() {
         let db = Database::open_calendar(&path).unwrap().unwrap();
         db.connection()
             .execute_batch(
-                "ALTER TABLE countdown_settings DROP COLUMN app_window_maximized;
+                "ALTER TABLE countdown_settings DROP COLUMN app_window_minimized;
+             ALTER TABLE countdown_settings DROP COLUMN app_window_maximized;
              UPDATE countdown_settings SET app_window_x=-1200,app_window_y=40,
              app_window_width=950,app_window_height=700;
              UPDATE settings SET ui_scale_percent=150;",
             )
             .unwrap();
     }
-    for (expected, next) in [(false, true), (true, false), (false, false)] {
+    let mut saved = (false, false);
+    for next in [
+        (true, false),
+        (true, true),
+        (true, false),
+        (false, true),
+        (false, false),
+        (false, false),
+    ] {
         let db = Database::open_calendar(&path).unwrap().unwrap();
         let mut layout = CountdownService::load_from_database(db.connection()).unwrap();
         assert_eq!(layout.app_window_geometry(), Some(bounds));
-        assert_eq!(layout.app_window_maximized(), expected);
+        assert_eq!(
+            (layout.app_window_maximized(), layout.app_window_minimized()),
+            saved
+        );
         assert_eq!(
             SettingsService::new(&db).get().unwrap().ui_scale_percent,
             150
         );
-        layout.set_app_window_maximized(next);
-        assert_eq!(layout.is_dirty(), expected != next);
+        layout.set_app_window_maximized(next.0);
+        layout.set_app_window_minimized(next.1);
+        assert_eq!(layout.is_dirty(), saved != next);
         if layout.is_dirty() {
             layout.save_to_database(db.connection()).unwrap();
         }
+        saved = next;
     }
 }
 

@@ -12,6 +12,7 @@ mod lifecycle;
 mod menu;
 mod menu_export;
 mod menu_help;
+mod minimization;
 mod navigation;
 mod notifications;
 #[cfg(test)]

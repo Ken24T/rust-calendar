@@ -315,6 +315,18 @@ the option off, closing the main window exits Rust Calendar.
   a warning.
 - To quit completely, choose **File → Exit** or **Exit** in the tray menu.
 
+To start with just the countdowns on **Cinnamon Wayland**, enable
+**View → Show Countdown Cards** and the tray option above. Minimise the
+calendar with **−**, then choose **Exit** from its tray menu. The next
+launch leaves the calendar on the taskbar with the countdowns visible.
+Select the calendar on the taskbar to bring it back at the same scale
+and window size, including maximisation. Quit with **File → Exit** while
+the calendar is visible to have it open visibly next time.
+
+Cinnamon reports the main window's minimised state at exit. On Wayland
+desktops where that information is unavailable, use **×** with the tray
+option enabled so the app can remember its own minimise request.
+
 ### Use XWayland for this calendar
 
 Native Wayland is the default on Wayland desktops. To restore saved window

@@ -570,8 +570,10 @@ The lifecycle test also needs Python 3, `xdotool`, `xwininfo` and `busctl`.
 It opens a disposable calendar inside the nested compositor and sends close
 requests from the private virtual display. It checks ordinary exit with the
 tray disabled. At 150% interface scale, it maximises the calendar, exits
-through the tray and checks the maximised width after restart. Restoring
-the normal size and restarting again must keep the original dimensions.
+through the tray while minimised and checks that only the calendar receives
+a minimise request on restart. It brings the window back, checks its
+maximised width and restores the normal size. Quitting while visible and
+restarting again must keep the original dimensions and visibility.
 It then minimises twice with countdown windows open. It restores
 the calendar through the tray and a second launch, checks tray exit and
 verifies the saved window positions and sizes. It changes interface scale
@@ -583,6 +585,14 @@ launcher name (`rust-calendar`). The temporary profile is removed on exit.
 ```bash
 tests/wayland_launch.sh target/release/rust-calendar --lifecycle
 ```
+
+On a disposable Cinnamon Wayland profile, enable the tray and show two
+countdowns in a category window. Set 150%, maximise the calendar and click
+the title-bar **−**. Choose **Exit** in the tray. Launch again and check
+that both cards are visible while the calendar stays on the taskbar.
+Restore the calendar and verify it is maximised at 150%. Focus the
+countdown window and exit from the tray. The next launch should show
+the calendar because moving focus alone does not minimise it.
 
 On a disposable Wayland profile, toggle the [XWayland option](USER_GUIDE.md#use-xwayland-for-this-calendar).
 Cancel once and reopen Settings to check the previous value. Then save, fully

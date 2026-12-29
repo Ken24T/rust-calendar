@@ -285,6 +285,7 @@ impl CalendarApp {
 
     /// A tray action and a second launch both request the existing window.
     pub(super) fn request_main_window(&mut self, ctx: &egui::Context) {
+        self.state.minimization = super::minimization::Minimization::Visible;
         if self.window_backend == WindowBackend::Wayland {
             // winit maps attention to xdg_activation on Wayland. The compositor
             // decides whether to raise the window or highlight the task button.
@@ -304,16 +305,18 @@ impl CalendarApp {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
 
         if close_requested && self.settings.minimize_to_tray && !self.exit_requested {
-            // Lazily create the tray icon (kept alive across cycles)
-            if self.tray_icon.is_none() {
-                if self.tray_hwnd == 0 {
-                    self.tray_hwnd = find_main_window_hwnd();
-                    log::info!("Cached main window HWND: {}", self.tray_hwnd);
-                }
-
-                self.tray_icon = self.create_tray_icon(ctx);
-            }
+            self.ensure_tray_icon(ctx);
             self.minimise_or_hide(ctx);
+        }
+    }
+
+    fn ensure_tray_icon(&mut self, ctx: &egui::Context) {
+        if self.tray_icon.is_none() {
+            if self.tray_hwnd == 0 {
+                self.tray_hwnd = find_main_window_hwnd();
+                log::info!("Cached main window HWND: {}", self.tray_hwnd);
+            }
+            self.tray_icon = self.create_tray_icon(ctx);
         }
     }
 
@@ -323,7 +326,7 @@ impl CalendarApp {
         // Wayland ignores Visible(false) and cannot report minimisation.
         // Keep drawing even if the compositor declines the request.
         if self.window_backend == WindowBackend::Wayland {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            self.minimize_calendar(ctx);
             log::info!("Requested Wayland minimisation on close");
             return;
         }
@@ -377,9 +380,12 @@ impl CalendarApp {
         }
     }
 
-    /// Handle a settings change for `minimize_to_tray`.
+    /// On Wayland, offer Exit even when the user presses the native minus
+    /// button before the calendar has ever received a close request.
     pub(super) fn sync_tray_to_settings(&mut self, ctx: &egui::Context) {
-        if !self.settings.minimize_to_tray && self.tray_icon.is_some() {
+        if self.settings.minimize_to_tray && self.window_backend == WindowBackend::Wayland {
+            self.ensure_tray_icon(ctx);
+        } else if !self.settings.minimize_to_tray && self.tray_icon.is_some() {
             self.restore_from_tray(ctx);
             self.tray_icon = None;
             self.tray_action_flag

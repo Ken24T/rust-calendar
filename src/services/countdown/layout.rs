@@ -77,6 +77,17 @@ impl CountdownService {
         }
     }
 
+    pub fn app_window_minimized(&self) -> bool {
+        self.app_window_minimized
+    }
+
+    pub fn set_app_window_minimized(&mut self, minimized: bool) {
+        if self.app_window_minimized != minimized {
+            self.app_window_minimized = minimized;
+            self.dirty = true;
+        }
+    }
+
     pub fn update_app_window_geometry(&mut self, geometry: CountdownCardGeometry) {
         if self.app_window_geometry != Some(geometry) {
             self.app_window_geometry = Some(geometry);

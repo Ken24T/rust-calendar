@@ -31,6 +31,58 @@ fn wayland_never_suppresses_rendering_after_close() {
 }
 
 #[test]
+fn minimised_startup_orders_root_commands_once_and_keeps_cards_available() {
+    let ctx = Context::default();
+    let (_dir, mut app) = test_app(&ctx, WindowBackend::Wayland);
+    let layout = app.context.countdown_service_mut();
+    layout.set_app_window_maximized(true);
+    layout.set_app_window_minimized(true);
+    app.prepare_minimization();
+    let mut changes = Vec::new();
+    for focused in [true, false, false, true, false] {
+        let mut input = egui::RawInput::default();
+        let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+        root.focused = Some(focused);
+        // Wayland reports false even after the compositor minimises the root.
+        root.minimized = Some(false);
+        let frame = ctx.run(input, |ctx| {
+            app.observe_minimization(ctx);
+            app.capture_root_geometry(ctx);
+            app.restore_minimization(ctx);
+        });
+        for cmd in &frame.viewport_output[&ViewportId::ROOT].commands {
+            if matches!(cmd, Command::Maximized(_) | Command::Minimized(_)) {
+                changes.push(cmd.clone());
+            }
+        }
+        assert!(!app.hidden_to_tray);
+    }
+    assert_eq!(
+        changes,
+        [Command::Maximized(true), Command::Minimized(true)]
+    );
+    // Losing focus to a countdown after being restored is not minimisation.
+    assert!(app.state.minimization == super::super::minimization::Minimization::Visible);
+}
+
+#[test]
+fn explicit_activation_cancels_pending_minimisation() {
+    let ctx = Context::default();
+    let (_dir, mut app) = test_app(&ctx, WindowBackend::Wayland);
+    app.context
+        .countdown_service_mut()
+        .set_app_window_minimized(true);
+    app.prepare_minimization();
+    let frame = ctx.run(Default::default(), |ctx| {
+        app.request_main_window(ctx);
+        app.restore_minimization(ctx);
+    });
+    assert!(!frame.viewport_output[&ViewportId::ROOT]
+        .commands
+        .contains(&Command::Minimized(true)));
+}
+
+#[test]
 fn normal_close_and_explicit_exit_bypass_tray() {
     let ctx = Context::default();
     let (_dir, mut app) = test_app(&ctx, WindowBackend::Wayland);

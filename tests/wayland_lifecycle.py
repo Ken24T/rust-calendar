@@ -104,7 +104,13 @@ def check_maximization(proc, log, action):
     wait_for(proc, f"{action} via title bar", lambda: width() == target)
 
 
-def exercise(app, profile, restore, expected_windows, window_action=None):
+def activate_existing(app, profile, env):
+    result = sp.run([app], cwd=profile, env=env, timeout=5, check=True,
+                    stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+    assert "already open" in result.stdout
+
+
+def exercise(app, profile, restore, expected_windows, window_action=None, start_minimized=False):
     env = dict(os.environ, HOME=str(profile), XDG_DATA_HOME=str(profile / "data"),
                NO_AT_BRIDGE="1", XDG_CURRENT_DESKTOP="X-Cinnamon",
                WAYLAND_DEBUG="client", RUST_LOG="rust_calendar=info")
@@ -115,6 +121,17 @@ def exercise(app, profile, restore, expected_windows, window_action=None):
         try:
             wait_for(proc, "native startup", lambda: "Calendar window backend Wayland" in log.read_text())
             time.sleep(1)
+            startup = log.read_text()
+            minimized = re.findall(r"(xdg_toplevel[#@]\d+)\.set_minimized\(\)", startup)
+            if start_minimized:
+                root = re.search(r'(xdg_toplevel[#@]\d+)\.set_title\("Rust Calendar"\)', startup)
+                assert root and minimized == [root[1]], minimized
+                check_taskbar_ids(startup, expected_windows)
+                activate_existing(app, profile, env)
+                time.sleep(0.8)
+                print(f"Verified only the calendar starts minimised with {expected_windows} window(s)")
+            else:
+                assert not minimized, minimized
             if window_action:
                 check_maximization(proc, log, window_action)
             if expected_windows == 3:
@@ -123,17 +140,15 @@ def exercise(app, profile, restore, expected_windows, window_action=None):
                 change_scale(proc, profile, "ctrl+minus", 125)
             close_window()
             if restore:
-                wait_for(proc, "minimisation", lambda: "set_minimized()" in log.read_text())
+                wait_for(proc, "minimisation", lambda: log.read_text().count("set_minimized()") > len(minimized))
                 if restore == "second launch":
-                    output_log = sp.run([app], cwd=profile, env=env, timeout=5, check=True,
-                                        stdout=sp.PIPE, stderr=sp.STDOUT, text=True).stdout
-                    assert "already open" in output_log
+                    activate_existing(app, profile, env)
                 else:
                     tray(proc, "Show Calendar")
                     wait_for(proc, "tray restore", lambda: "Tray action: Show Calendar" in log.read_text())
                 time.sleep(0.8)
                 close_window()
-                wait_for(proc, "second close", lambda: log.read_text().count("set_minimized()") >= 2)
+                wait_for(proc, "second close", lambda: log.read_text().count("set_minimized()") >= len(minimized) + 2)
                 tray(proc, "Exit")
             assert proc.wait(timeout=6) == 0
             text = log.read_text()
@@ -177,7 +192,10 @@ def main():
             conn.execute("""UPDATE countdown_settings SET app_window_x=109,app_window_y=84,
                             app_window_width=712,app_window_height=472""")
         for action in ("maximise", "restore", "normal"):
-            exercise(app, profile, "tray" if action == "maximise" else None, 1, action)
+            exercise(app, profile, "tray" if action == "maximise" else None, 1, action,
+                     start_minimized=action == "restore")
+            assert conn.execute("SELECT app_window_minimized FROM countdown_settings").fetchone() == (
+                int(action == "maximise"),)
             assert conn.execute("""SELECT app_window_maximized,app_window_x,app_window_y,
                                    app_window_width,app_window_height FROM countdown_settings
                                 """).fetchone() == (int(action == "maximise"), 109, 84, 712, 472)
@@ -197,7 +215,8 @@ def main():
         for mode, restore, windows in [("IndividualWindows", "tray", 3), ("Container", "second launch", 2)]:
             with conn:
                 conn.execute("UPDATE countdown_settings SET display_mode=?", (mode,))
-            exercise(app, profile, restore, windows)
+            exercise(app, profile, restore, windows, start_minimized=mode == "Container")
+            assert conn.execute("SELECT app_window_minimized FROM countdown_settings").fetchone() == (1,)
             assert conn.execute("""SELECT app_window_x,app_window_y,app_window_width,app_window_height
                                    FROM countdown_settings""").fetchone() == (30, 40, 1000, 720)
             assert conn.execute("""SELECT geometry_x,geometry_y,geometry_width,geometry_height
