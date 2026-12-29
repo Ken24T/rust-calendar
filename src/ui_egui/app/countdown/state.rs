@@ -3,7 +3,7 @@ mod containers;
 use super::super::displays::Displays;
 use super::card_rendering::{CardStyle, CardUiAction};
 use super::container::ContainerState;
-use super::render::{render_countdown_card_ui, viewport_builder_for_card};
+use super::render::{minimize_on_close, render_countdown_card_ui, viewport_builder_for_card};
 use super::scale::CardScale;
 use crate::services::countdown::{
     CardSettingsSnapshot, CountdownCardGeometry, CountdownCardId, CountdownCardState,
@@ -14,7 +14,7 @@ use chrono::Local;
 use egui::{self, Context};
 use std::collections::{HashMap, HashSet};
 
-use super::super::geometry::{geometry_changed, scale_origin, viewport_info};
+use super::super::geometry::{geometry_changed, scale_origin};
 use super::super::windowing::WindowBackend;
 use super::state_settings::default_settings_geometry_for;
 
@@ -212,7 +212,6 @@ impl CountdownUiState {
         }
 
         let style = CardStyle::new(service, scale);
-        let mut removals = Vec::new();
         let mut event_dialog_requests = Vec::new();
         let mut go_to_date_requests = Vec::new();
         let mut delete_card_requests = Vec::new();
@@ -260,6 +259,9 @@ impl CountdownUiState {
             let builder = viewport_builder_for_card(&card, backend, scale);
             let ((action, settled), measured) =
                 ctx.show_viewport_immediate(viewport_id, builder, |child_ctx, class| {
+                    if minimize_on_close(child_ctx, viewport_id) {
+                        return ((CardUiAction::None, false), None);
+                    }
                     let measured = scale.measure(child_ctx, backend, card.geometry);
                     let result = render_countdown_card_ui(
                         child_ctx,
@@ -274,13 +276,6 @@ impl CountdownUiState {
             if settled {
                 self.clear_geometry_wait_state(&card.id);
             }
-
-            let viewport_info = viewport_info(ctx, viewport_id);
-            let close_via_window = viewport_info
-                .as_ref()
-                .map(|info| info.close_requested())
-                .unwrap_or(false);
-            let queued_close = close_via_window;
 
             match action {
                 CardUiAction::None => {}
@@ -325,11 +320,6 @@ impl CountdownUiState {
                 }
             }
 
-            if queued_close {
-                removals.push(card.id);
-                continue;
-            }
-
             // Measure the child itself. On Wayland the parent's viewport map
             // has no global rect, even while the user is resizing the card.
             if !skip_geometry_updates && !waiting_on_geometry && !temporary {
@@ -341,18 +331,6 @@ impl CountdownUiState {
                     }
                 }
             }
-        }
-
-        for id in removals {
-            log::info!("Processing removal for card {:?}", id);
-            service.remove_card(id);
-            self.open_settings.remove(&id);
-            self.settings_geometry.remove(&id);
-            self.settings_needs_layout.remove(&id);
-            self.settings_snapshots.remove(&id);
-            self.clear_geometry_wait_state(&id);
-            self.render_log_state.remove(&id);
-            self.geometry_samples.remove(&id);
         }
 
         // Apply deferred category changes

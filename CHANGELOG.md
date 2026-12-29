@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking **×** on a countdown window minimises just that window. Grouped
+  cards stay together and individual cards stay saved. Use **Delete card**
+  and confirm to remove a countdown.
 - On Cinnamon Wayland with window grouping enabled, the calendar and
   countdown windows share the pinned Rust Calendar icon. Opening the
   calendar no longer adds a separate cog to the taskbar.

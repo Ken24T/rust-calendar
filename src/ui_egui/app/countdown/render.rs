@@ -12,6 +12,18 @@ pub(super) const COUNTDOWN_SETTINGS_MIN_WIDTH: f32 = 640.0;
 const CARD_MIN_WIDTH: f32 = 20.0;
 const CARD_MIN_HEIGHT: f32 = 20.0;
 
+/// A desktop close request applies only to this countdown window. Layout
+/// changes and card deletion require explicit actions in the calendar.
+pub(super) fn minimize_on_close(ctx: &egui::Context, id: ViewportId) -> bool {
+    // Embedded viewports can share the main window's input.
+    if ctx.viewport_id() != id || !ctx.input(|i| i.viewport().close_requested()) {
+        return false;
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    true
+}
+
 pub(super) fn viewport_builder_for_card(
     card: &CountdownCardState,
     backend: WindowBackend,
@@ -23,7 +35,6 @@ pub(super) fn viewport_builder_for_card(
         .with_transparent(false)
         .with_decorations(true)
         .with_min_inner_size(egui::vec2(CARD_MIN_WIDTH, CARD_MIN_HEIGHT) * scale.ratio)
-        .with_minimize_button(false)
         .with_maximize_button(false)
         .with_inner_size(
             egui::vec2(

@@ -204,8 +204,19 @@ try:
         # Desktop managers can move windows again after a display disappears.
         for row in recovered:
             command("wmctrl", "-i", "-r", row[0], "-e", "0,160,180,-1,-1")
+        # Closing a countdown must neither replace the group with new windows
+        # nor remove a card. Restore the same window before exiting the app.
+        before = wait_for(proc, count)
+        child = next(r[0] for r in before if r[-1] != "Rust Calendar")
+        saved_cards = conn.execute("SELECT id, category_id FROM countdown_cards ORDER BY id").fetchall()
+        command("wmctrl", "-i", "-c", child)
+        after = wait_for(proc, count)
+        assert {r[0] for r in before} == {r[0] for r in after}, (before, after)
+        command("wmctrl", "-i", "-a", child)
         wait_for(proc, count)
         elapsed = close(proc)
+        assert conn.execute("SELECT display_mode FROM countdown_settings").fetchone() == (mode,)
+        assert conn.execute("SELECT id, category_id FROM countdown_cards ORDER BY id").fetchall() == saved_cards
         assert conn.execute("SELECT app_window_x FROM countdown_settings").fetchone()[0] >= secondary
         assert conn.execute("SELECT min(geometry_x) FROM countdown_cards").fetchone()[0] >= secondary
         assert conn.execute("SELECT container_geometry_x FROM countdown_settings").fetchone()[0] >= secondary

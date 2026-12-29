@@ -1,4 +1,4 @@
-//! Exercise the actual repaint requests of all three card layouts without a desktop.
+//! Exercise countdown viewports and repaint requests without a desktop.
 use super::{colors::CardColors, CountdownUiState};
 use crate::services::countdown::{CountdownDisplayMode, CountdownService};
 use crate::ui_egui::app::{displays::Displays, windowing::WindowBackend};
@@ -11,6 +11,93 @@ const MODES: [CountdownDisplayMode; 3] = [
     CountdownDisplayMode::Container,
     CountdownDisplayMode::IndividualWindows,
 ];
+
+#[test]
+fn closing_countdowns_minimises_each_window_without_splitting_or_deleting_cards() {
+    use egui::{ViewportCommand, ViewportEvent};
+
+    Context::set_immediate_viewport_renderer(|ctx, window| {
+        let id = window.ids.this;
+        let mut input = RawInput {
+            viewport_id: id,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(id)
+            .or_default()
+            .events
+            .push(ViewportEvent::Close);
+        let _ = ctx.run(input, window.viewport_ui_cb);
+    });
+
+    for mode in MODES {
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        let mut service = CountdownService::new();
+        let category = service.add_category(Default::default()).id;
+        for title in ["First", "Second"] {
+            service.create_card_in_category(
+                None,
+                title,
+                Local::now(),
+                None,
+                None,
+                None,
+                None,
+                200.,
+                120.,
+                category,
+            );
+        }
+        service.set_display_mode(mode);
+        let mut cards = CountdownUiState::new(&service, WindowBackend::Wayland);
+        let frame = ctx.run(RawInput::default(), |ctx| {
+            let result =
+                cards.render_cards(ctx, &Displays::default(), &mut service, 200., 120., 100);
+            assert!(result.delete_card_requests.is_empty());
+        });
+        // egui emits the commands for every child on the outermost frame.
+        for (id, window) in &frame.viewport_output {
+            let child = *id != ViewportId::ROOT;
+            assert_eq!(
+                window.commands.contains(&ViewportCommand::CancelClose),
+                child
+            );
+            assert_eq!(
+                window.commands.contains(&ViewportCommand::Minimized(true)),
+                child
+            );
+        }
+        let expected = if mode == CountdownDisplayMode::IndividualWindows {
+            2
+        } else {
+            1
+        };
+        assert_eq!(frame.viewport_output.len(), 1 + expected);
+        assert_eq!(service.display_mode(), mode);
+        assert_eq!(service.cards().len(), 2);
+    }
+}
+
+#[test]
+fn closing_the_calendar_is_not_a_close_request_for_embedded_cards() {
+    let ctx = Context::default();
+    let mut input = RawInput::default();
+    input
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(egui::ViewportEvent::Close);
+    let frame = ctx.run(input, |ctx| {
+        assert!(!super::render::minimize_on_close(
+            ctx,
+            ViewportId::from_hash_of("card")
+        ));
+    });
+    assert!(frame.viewport_output[&ViewportId::ROOT].commands.is_empty());
+}
 
 fn repaint_delay(mode: CountdownDisplayMode, until_start: i64, warnings: bool) -> Duration {
     let mut service = CountdownService::new();

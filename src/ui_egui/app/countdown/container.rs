@@ -7,6 +7,7 @@ use super::card_rendering::CardStyle;
 use super::container_layout::{
     placement::WindowLayout, ContainerLayout, CONTAINER_MIN_HEIGHT, CONTAINER_MIN_WIDTH,
 };
+use super::render::minimize_on_close;
 use crate::services::countdown::{
     ContainerSortMode, CountdownCardGeometry, CountdownCardId, CountdownCardState,
     CountdownCategory, CountdownCategoryId, LayoutOrientation,
@@ -33,8 +34,6 @@ pub(super) enum ContainerAction {
     ChangeCategory(CountdownCardId, CountdownCategoryId),
     /// Container geometry changed
     GeometryChanged(CountdownCardGeometry),
-    /// Container was closed
-    Closed,
     /// Toggle the collapsed state of this container's category
     ToggleCollapse(CountdownCategoryId),
     /// Set the sort mode for this container's category
@@ -124,8 +123,7 @@ impl ContainerWindow<'_> {
         }
         let mut actions = Vec::new();
         ctx.show_viewport_immediate(id, builder, |child, _| {
-            if child.input(|input| input.viewport().close_requested()) {
-                actions.push(ContainerAction::Closed);
+            if minimize_on_close(child, id) {
                 return;
             }
             if plan.first && backend != WindowBackend::Wayland {
@@ -164,7 +162,7 @@ impl ContainerWindow<'_> {
         });
 
         // Existing immediate viewports honour resizes sent from their parent.
-        if plan.resize && !plan.first && !actions.contains(&ContainerAction::Closed) {
+        if plan.resize && !plan.first {
             ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(size * scale.ratio));
         }
         actions

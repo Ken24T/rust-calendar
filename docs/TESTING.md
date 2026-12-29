@@ -611,7 +611,9 @@ Two launches at 100% and 125% calendar scale must report the same window
 position and dimensions at the chosen monitor scale.
 The test also adds and removes a second display and checks the saved
 positions after exit. It exercises one and two individual
-cards, the shared container and two category containers. The optional
+cards, the shared container and two category containers. Closing and
+restoring a countdown must preserve the same window IDs, display mode,
+card IDs and category assignments. The optional
 second argument sets a 125% scale, as used by the Linux stable job. Unit
 tests also cover 150% and 200%.
 
@@ -626,6 +628,14 @@ Use a fresh test profile and a release build. Record the build, calendar
 file and display backend in **Help → About**. Check that the file belongs
 to the test profile before changing settings. Use a disposable subscription
 and record the time of the last sync run.
+
+- **Closing countdown windows** — Put two cards in one category window.
+  Enable close to tray, close and restore the main calendar three times,
+  then close the category window. Only that window should minimise.
+  Restore it and check both cards are together. Exit and relaunch. Check
+  the layout and both cards again. Repeat for a shared window and for
+  individual windows. Closing one individual window must leave the other
+  visible. Check that cancelling **Delete card** keeps both cards.
 
 - **Independent scales** — With a countdown open, press `Ctrl+S`. In **View**,
   set **Calendar scale** to 150% and **Countdown scale** to 100%. Check

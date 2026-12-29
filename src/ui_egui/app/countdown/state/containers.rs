@@ -101,10 +101,6 @@ impl CountdownUiState {
                 Some(id) => service.update_category_container_geometry(id, geometry),
                 None => service.update_container_geometry(geometry),
             },
-            Closed => {
-                service.set_display_mode(CountdownDisplayMode::IndividualWindows);
-                self.reset_container_state();
-            }
             DeleteCard(card_id) => {
                 if let Some(card) = service.cards().iter().find(|c| c.id == card_id) {
                     result.delete_card_requests.push(DeleteCardRequest {

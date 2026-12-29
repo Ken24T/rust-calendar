@@ -139,9 +139,13 @@ card** in the event dialog.
 Countdown cards appear as small floating windows showing the time remaining
 until an event starts. You can:
 
-- Display them as **individual windows** or in a **combined container**.
-  The desktop controls stacking on native Wayland. To change the layout,
-  switch via **View → Countdown Cards → Display mode**
+- Choose individual windows, one shared window or a window for each
+  category under **View → Countdown Cards**. The desktop controls stacking
+  on native Wayland.
+- Click **×** to minimise just that countdown window. Restore it from the
+  taskbar or window switcher. The cards stay in their chosen layout.
+- To remove a countdown, right-click the card, choose **Delete card** and
+  confirm. The calendar event stays in place.
 - Hide or show all countdown cards via **View → Show Countdown Cards** without
   losing their saved window positions
 - Customise fonts, colours, and dimensions per card

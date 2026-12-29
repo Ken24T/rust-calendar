@@ -38,7 +38,8 @@ A summary of the features available in Rust Calendar.
 ## Countdown Timers
 
 - Desktop countdown widgets for upcoming events
-- Individual floating windows or combined container mode
+- Individual windows, one shared window or a window for each category
+- Closing a countdown window minimises it and preserves its cards and layout
 - Show or hide cards from the View menu. Native Wayland controls placement.
 - Customisable accent colours, font sizes, and dimensions
 - Always-on-top option where supported by the window manager
