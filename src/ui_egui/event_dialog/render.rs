@@ -65,10 +65,19 @@ pub fn render_event_dialog(
             render_error_banner(ui, state);
             crate::ui_egui::dialogs::scroll_form(ui, |ui| {
                 render_warning_banner(ui, state);
-                render_basic_information_section(ui, state, database, countdown_categories);
+                let outlook = super::outlook::destination(ui, state, database);
+                render_basic_information_section(
+                    ui,
+                    state,
+                    database,
+                    countdown_categories,
+                    outlook,
+                );
                 render_date_time::render_date_time_section(ui, state);
-                render_appearance_section(ui, state);
-                render_recurrence::render_recurrence_section(ui, state, settings);
+                if !outlook {
+                    render_appearance_section(ui, state);
+                    render_recurrence::render_recurrence_section(ui, state, settings);
+                }
                 render_countdown_card_section(ui, state);
             });
             result = render_action_buttons(ui, state, database, show_dialog);
@@ -109,6 +118,7 @@ fn render_basic_information_section(
     state: &mut EventDialogState,
     database: &Database,
     countdown_categories: &[(CountdownCategoryId, String)],
+    outlook: bool,
 ) {
     ui.heading("Basic Information");
     ui.add_space(4.0);
@@ -154,18 +164,20 @@ fn render_basic_information_section(
         }
     });
 
-    // Category dropdown
-    labeled_row(ui, "Category:", |ui| {
-        render_category_dropdown(ui, &mut state.category, database);
-    });
+    if !outlook {
+        // Category dropdown
+        labeled_row(ui, "Category:", |ui| {
+            render_category_dropdown(ui, &mut state.category, database);
+        });
 
-    labeled_row(ui, "Description:", |ui| {
-        let width = ui.available_width();
-        ui.add_sized(
-            [width, 100.0],
-            egui::TextEdit::multiline(&mut state.description),
-        );
-    });
+        labeled_row(ui, "Description:", |ui| {
+            let width = ui.available_width();
+            ui.add_sized(
+                [width, 100.0],
+                egui::TextEdit::multiline(&mut state.description),
+            );
+        });
+    }
 
     if state.event_id.is_none() && !state.is_occurrence_edit() {
         ui.add_space(8.0);

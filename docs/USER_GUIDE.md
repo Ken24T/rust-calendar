@@ -478,11 +478,18 @@ assigned per-category in **Edit → Manage Countdown Categories…**.
 
 ### Calendar Sync
 
-Open **Settings → Google Calendar Sync**. A private ICS subscription can
+For a Microsoft work account, see [Connect Outlook](OUTLOOK_SETUP.md).
+The pilot starts paused and offers a seven-day preview. You can enable
+[editing for your standalone appointments](OUTLOOK_SETUP.md#edit-standalone-appointments)
+separately on each Outlook calendar. New events default to local storage.
+
+#### Add a Google calendar
+
+Open **Settings → Calendar Sync**. A private ICS subscription can
 download events without Google sign-in. Unlock your desktop credential
 store before adding a private link.
 
-1. Under **Add Source**, enter a **Name** and the **Private ICS URL**.
+1. Under **Add Google Calendar source**, enter a **Name** and the **Private ICS URL**.
    Choose the **Poll interval** and **Sync window**.
 2. Leave **Read/write (send edits to Google)** clear for a read-only feed.
    To send edits, [connect your Google account](GOOGLE_OAUTH_SETUP.md#sign-in-and-check-the-connection)
@@ -594,12 +601,14 @@ and settings. A successful import preserves the original as
 available for retry. A backup with an unreadable card date cannot replace
 your calendar.
 
-Backups include events and account details. New backups omit the Google
-tokens, client secret and private subscription addresses. Keep older backups
+Backups include events and account details, including cached Outlook
+appointments. New backups omit Microsoft and Google tokens, the Google
+client secret and private subscription addresses. Keep older backups
 private as they may contain these credentials. After restoring or moving a
-database you may need to reconnect Google and re-enter private links.
+database you may need to reconnect your accounts and re-enter private links.
 
 No data is sent to any Rust Calendar server. If you enable Google Calendar
 sync, the app communicates directly with Google services that you explicitly
 configure, either through read-only ICS URLs or through the writable Google API
-flow for a linked account.
+flow for a linked account. Outlook sign-in and calendar reads use Microsoft
+Entra and Microsoft Graph directly.

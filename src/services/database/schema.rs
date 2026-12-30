@@ -19,6 +19,7 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
     create_event_sync_map_table(conn)?;
     create_event_remote_metadata_table(conn)?;
     create_outbound_sync_operations_table(conn)?;
+    super::schema_microsoft::create(conn)?;
     create_sync_conflicts_table(conn)?;
     create_calendar_sync_runs_table(conn)?;
     initialize_default_categories(conn)?;

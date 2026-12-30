@@ -1,6 +1,6 @@
 //! Desktop sign-in and token lifecycle. SQLite only stores account metadata
 //! and an opaque reference to a verified, profile-bound keyring entry.
-mod callback;
+use super::oauth_callback as callback;
 mod oauth;
 #[cfg(test)]
 mod tests;

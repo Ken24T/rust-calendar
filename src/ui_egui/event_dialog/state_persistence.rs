@@ -20,6 +20,20 @@ impl EventDialogState {
         database: &Database,
     ) -> Result<(Event, Option<EventCommand>), String> {
         let mut event = self.to_event()?;
+        let outlook =
+            crate::services::calendar_sync::microsoft::Outlook::new(database.connection());
+        if let Some(source) = self.outlook_destination {
+            if self.event_id.is_some() || self.is_occurrence_edit() {
+                return Err("An existing appointment cannot change calendars.".into());
+            }
+            if self.color == "#3B82F6" {
+                event.color = None;
+            }
+            let result = outlook
+                .create_appointment(source, event)
+                .map_err(|e| e.to_string())?;
+            return Ok((result, None));
+        }
         let service = EventService::new(database.connection());
         let sync_map_service = EventSyncMapService::new(database.connection());
         let guarded_event_id = self.detached_occurrence_parent_id.or(self.event_id);
@@ -79,6 +93,9 @@ impl EventDialogState {
             service
                 .update_if_current(original, &event)
                 .map_err(|e| format!("Failed to update event: {}", e))?;
+            if outlook.source_for(id).map_err(|e| e.to_string())?.is_some() {
+                return Ok((event, None));
+            }
             let command = UpdateEventCommand::new(original.clone(), event.clone());
             Ok((event, Some(Box::new(command))))
         } else {

@@ -63,6 +63,10 @@ impl CalendarSourceService<'_> {
     }
 
     pub(super) fn for_request(&self, source: &CalendarSource) -> Result<CalendarSource> {
+        ensure!(
+            source.source_type == crate::models::calendar_source::GOOGLE_ICS_SOURCE_TYPE,
+            "Google calendar source required"
+        );
         let mut resolved = source.clone();
         if Kind::Feed.recognises(&source.ics_url) {
             let url = Kind::Feed.read(self.conn, &source.ics_url)?;

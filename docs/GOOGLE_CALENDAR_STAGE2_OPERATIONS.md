@@ -31,7 +31,7 @@ pressure from durable sync-identity problems.
 
 ## Pause, resume or remove a subscription
 
-In **Settings → Google Calendar Sync**, wait for any active sync or sign-in
+In **Settings → Calendar Sync**, wait for any active sync or sign-in
 to finish. Select **Update** on the source to apply your changes. The
 **Save** button at the bottom of Settings applies preferences such as
 **Startup delay**. Closing Settings does not undo a completed source update.

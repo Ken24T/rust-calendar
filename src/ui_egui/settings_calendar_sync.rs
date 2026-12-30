@@ -1,6 +1,8 @@
-//! Google Calendar account, subscription and sync history controls in Settings.
+//! Calendar account, subscription and sync history controls in Settings.
 
 mod account;
+mod outlook;
+mod outlook_edits;
 mod source;
 mod write_back;
 
@@ -40,20 +42,26 @@ pub struct CalendarSyncState {
     source_status_message: Option<String>,
     source_error_message: Option<String>,
     source_sync_in_progress_id: Option<i64>,
+    source_sync_may_send_edits: bool,
     source_sync_result_rx: Option<Receiver<SyncWorkerMessage>>,
     account: account::AccountState,
+    outlook: outlook::OutlookState,
+    edit_controls: outlook_edits::EditControls,
+    refresh_cards: bool,
 }
 
 impl CalendarSyncState {
     pub(super) fn clear_private_drafts(&mut self) {
         use zeroize::Zeroize;
         self.account.clear_draft();
+        self.outlook.cancel();
+        self.edit_controls = Default::default();
         self.new_source_url.zeroize();
         self.source_drafts.clear();
     }
 
     pub(crate) fn has_active_worker(&self) -> bool {
-        self.source_sync_result_rx.is_some() || self.account.busy()
+        self.source_sync_result_rx.is_some() || self.account.busy() || self.outlook.busy()
     }
 
     pub fn new() -> Self {
@@ -69,9 +77,9 @@ impl CalendarSyncState {
 
 /// Poll for completed sync results from background threads.
 ///
-/// Returns true when an applied sync changed events linked to open cards.
+/// Returns true when a sync or a discarded edit may have changed linked events.
 pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) -> bool {
-    let mut changed = false;
+    let mut changed = std::mem::take(&mut state.refresh_cards);
     if let Some(rx) = &state.source_sync_result_rx {
         match rx.try_recv() {
             Ok(Ok((source_name, kind, summary))) => {
@@ -79,7 +87,7 @@ pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) -> b
                 state.source_sync_in_progress_id = None;
                 state.source_error_message = None;
 
-                changed = matches!(kind, SyncJobKind::Apply) && summary.affects_linked_events();
+                changed |= matches!(kind, SyncJobKind::Apply) && summary.affects_linked_events();
                 let action = match kind {
                     SyncJobKind::Preview => "Preview",
                     SyncJobKind::Apply => "Sync",
@@ -102,6 +110,8 @@ pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) -> b
                 ));
             }
             Ok(Err(err)) => {
+                // A delete can be confirmed before the next calendar read fails.
+                changed |= state.source_sync_may_send_edits;
                 state.source_sync_result_rx = None;
                 state.source_sync_in_progress_id = None;
                 state.source_status_message = None;
@@ -111,6 +121,7 @@ pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) -> b
                 ctx.request_repaint_after(Duration::from_millis(200));
             }
             Err(TryRecvError::Disconnected) => {
+                changed |= state.source_sync_may_send_edits;
                 state.source_sync_result_rx = None;
                 state.source_sync_in_progress_id = None;
                 state.source_status_message = None;
@@ -121,10 +132,11 @@ pub fn poll_sync_result(ctx: &egui::Context, state: &mut CalendarSyncState) -> b
     }
 
     state.account.poll(ctx);
+    state.poll_outlook(ctx);
     changed
 }
 
-/// Render the Google Calendar Sync section of the settings dialog.
+/// Render the Calendar Sync section of the settings dialog.
 pub fn render_calendar_sync_section(
     ui: &mut egui::Ui,
     label_width: f32,
@@ -133,12 +145,18 @@ pub fn render_calendar_sync_section(
     state: &mut CalendarSyncState,
 ) {
     let syncing = state.scheduled_active || state.source_sync_result_rx.is_some();
-    ui.add_enabled_ui(!syncing, |ui| state.account.render(ui, database));
+    ui.add_enabled_ui(!syncing && !state.outlook.busy(), |ui| {
+        state.account.render(ui, database)
+    });
+    ui.add_space(8.0);
+    ui.add_enabled_ui(!syncing && !state.account.busy(), |ui| {
+        state.outlook.render_add(ui, database)
+    });
     ui.add_space(12.0);
     ui.separator();
     ui.add_space(8.0);
 
-    ui.heading("Google Calendar Sync");
+    ui.heading("Calendar Sync");
     ui.add_space(4.0);
 
     ui.horizontal(|ui| {
@@ -205,31 +223,39 @@ fn render_sources(
             continue;
         };
 
-        ui.group(|ui| {
-            if state.render_source_actions(ui, database, source, source_id) {
-                return;
-            }
-            if let Some(status) = &source.last_sync_status {
-                ui.label(format!("Last status: {status}"));
-            }
+        ui.push_id(source_id, |ui| {
+            ui.group(|ui| {
+                if source.is_outlook() && !state.outlook.render_account(ui, database, source_id) {
+                    return;
+                }
+                if source.is_outlook() && state.outlook_edits(ui, database, source, source_id) {
+                    return;
+                }
+                if state.render_source_actions(ui, database, source, source_id) {
+                    return;
+                }
+                if let Some(status) = &source.last_sync_status {
+                    ui.label(format!("Last status: {status}"));
+                }
 
-            // Newest first. Keep history and summary on the same read even if
-            // a worker commits another run while this source is being drawn.
-            let runs = source_service
-                .list_recent_sync_runs(source_id, 3)
-                .unwrap_or_else(|err| {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        format!("Failed to load sync history: {err}"),
-                    );
-                    Vec::new()
-                });
-            render_recent_runs(ui, &runs);
-            ui.label(format!("Capability: {}", source.sync_capability));
-            if source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
-                write_back::render(ui, database, state, source_id);
-            }
-            render_last_sync(ui, source, runs.first());
+                // Newest first. Keep history and summary on the same read even if
+                // a worker commits another run while this source is being drawn.
+                let runs = source_service
+                    .list_recent_sync_runs(source_id, 3)
+                    .unwrap_or_else(|err| {
+                        ui.colored_label(
+                            Color32::LIGHT_RED,
+                            format!("Failed to load sync history: {err}"),
+                        );
+                        Vec::new()
+                    });
+                render_recent_runs(ui, &runs);
+                ui.label(format!("Capability: {}", source.sync_capability));
+                if !source.is_outlook() && source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
+                    write_back::render(ui, database, state, source_id);
+                }
+                render_last_sync(ui, source, runs.first());
+            })
         });
 
         ui.add_space(6.0);
@@ -242,7 +268,7 @@ fn render_add_source(
     source_service: &CalendarSourceService<'_>,
     state: &mut CalendarSyncState,
 ) {
-    ui.label(RichText::new("Add Source").strong());
+    ui.label(RichText::new("Add Google Calendar source").strong());
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             egui::Vec2::new(label_width, 20.0),

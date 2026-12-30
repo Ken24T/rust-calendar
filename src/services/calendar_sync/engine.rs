@@ -5,10 +5,12 @@ mod google;
 mod google_tests;
 mod ics;
 mod outbound;
+mod outlook;
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
 mod safety_tests;
+mod snapshot;
 
 use std::time::Instant;
 
@@ -40,7 +42,7 @@ use super::google_api::{
 use super::mapping::EventSyncMapService;
 use super::sanitizer;
 use super::{CalendarSourceService, SyncRunDiagnostics};
-use crate::models::calendar_source::CalendarSource;
+use crate::models::calendar_source::{CalendarSource, SyncRoute};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -97,14 +99,13 @@ impl<'a> CalendarSyncEngine<'a> {
 
     pub fn sync_source(&self, source_id: i64) -> Result<SyncRunResult> {
         self.sync_source_with(source_id, |source| {
-            if source.sync_capability == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE
-            {
-                self.sync_source_from_google_api(source)
-            } else {
-                CalendarSourceService::new(self.conn)
+            match source.route().map_err(anyhow::Error::msg)? {
+                SyncRoute::GoogleApi => self.sync_source_from_google_api(source),
+                SyncRoute::Outlook => self.sync_outlook(source, true),
+                SyncRoute::GoogleFeed => CalendarSourceService::new(self.conn)
                     .for_request(source)
                     .and_then(|resolved| self.fetcher.fetch_ics(&resolved.ics_url))
-                    .and_then(|ics| self.apply_ics(source, &ics))
+                    .and_then(|ics| self.apply_ics(source, &ics)),
             }
         })
     }
@@ -159,13 +160,17 @@ impl<'a> CalendarSyncEngine<'a> {
             }
             Err(err) => {
                 let finished_at = Local::now();
-                let safe_error = match GoogleCalendarApiError::backoff(&err) {
-                    Some(backoff) => anyhow::Error::new(backoff),
-                    None => anyhow!(sanitizer::sanitize_error_message(
-                        &err.to_string(),
-                        &source.ics_url
-                    )),
-                };
+                let safe_error =
+                    if let Some(delay) = err.downcast_ref::<super::microsoft::RetryAfter>() {
+                        anyhow::Error::new(*delay)
+                    } else if let Some(backoff) = GoogleCalendarApiError::backoff(&err) {
+                        anyhow::Error::new(backoff)
+                    } else {
+                        anyhow!(sanitizer::sanitize_error_message(
+                            &err.to_string(),
+                            &source.ics_url
+                        ))
+                    };
                 let redacted_error = safe_error.to_string();
                 let sync_status = Self::sync_status_for_error(&safe_error);
 
@@ -200,15 +205,18 @@ impl<'a> CalendarSyncEngine<'a> {
         let source = source_service
             .get_by_id(source_id)?
             .ok_or_else(|| anyhow!("Calendar source with id {} not found", source_id))?;
-        anyhow::ensure!(source.enabled, "Enable this calendar before syncing.");
+        anyhow::ensure!(
+            source.enabled || source.is_outlook(),
+            "Enable this calendar before syncing."
+        );
 
-        if source.sync_capability == crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE {
-            self.preview_source_from_google_api(&source)
-        } else {
-            source_service
+        match source.route().map_err(anyhow::Error::msg)? {
+            SyncRoute::GoogleApi => self.preview_source_from_google_api(&source),
+            SyncRoute::Outlook => self.sync_outlook(&source, false),
+            SyncRoute::GoogleFeed => source_service
                 .for_request(&source)
                 .and_then(|resolved| self.fetcher.fetch_ics(&resolved.ics_url))
-                .and_then(|ics| self.preview_source_from_ics(source_id, &ics))
+                .and_then(|ics| self.preview_source_from_ics(source_id, &ics)),
         }
     }
 
@@ -246,6 +254,7 @@ impl<'a> CalendarSyncEngine<'a> {
         fetched_for: Option<&CalendarSource>,
     ) -> Result<SyncRunResult> {
         write_transaction(self.conn, || {
+            self.google_source(source_id)?;
             let queue = OutboundSyncService::new(self.conn).queue_stats_for_source(source_id)?;
             anyhow::ensure!(
                 queue.processing == 0,
@@ -270,6 +279,7 @@ impl<'a> CalendarSyncEngine<'a> {
         source_id: i64,
         payload: GoogleEventsSyncPayload,
     ) -> Result<SyncRunResult> {
+        self.google_source(source_id)?;
         self.reconcile_google_payload(source_id, &payload, false)
     }
 
@@ -449,10 +459,11 @@ impl<'a> CalendarSyncEngine<'a> {
     }
 
     fn sync_status_for_error(err: &anyhow::Error) -> &'static str {
-        if err
-            .downcast_ref::<GoogleCalendarApiError>()
-            .and_then(GoogleCalendarApiError::retry_after_minutes)
-            .is_some()
+        if err.is::<super::microsoft::RetryAfter>()
+            || err
+                .downcast_ref::<GoogleCalendarApiError>()
+                .and_then(GoogleCalendarApiError::retry_after_minutes)
+                .is_some()
         {
             return "backoff";
         }

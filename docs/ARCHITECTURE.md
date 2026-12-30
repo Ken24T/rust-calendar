@@ -218,6 +218,66 @@ frame reads the changes without replacing the user's draft.
 for writable sources. These actions can fail independently of history reads.
 The sync services still own the database transactions.
 
+### Outlook calendar integration and design review
+
+The source service owns calendar IDs. A new table in
+`database/schema_microsoft.rs` binds a Microsoft registration, user and
+primary calendar to one source. The schema initializer retains migration
+order. No Google, event or queue rows need to be rewritten. Google outbound
+operations check the provider when looking up a destination and again when
+claiming a write. Outlook sources cannot enter the Google queue. The mapping
+service retains the ownership queries so calendar filters and Search
+can distinguish a paused appointment from a local event. The shared view
+helpers apply this distinction to all calendar views, with a regression
+test for a paused work account alongside an active Google subscription.
+
+The sync engine retains routing, diagnostics and existing regression tests.
+Microsoft sign-in, storage, Graph reads and event conversion live in
+`calendar_sync/microsoft`. The read transport
+has a fixed set of Graph endpoints. The separate appointment transport
+builds its own URLs from the verified primary calendar and immutable event ID.
+The Settings worker handles the browser and keyring off the render thread.
+Google and Microsoft use the same single-use loopback listener.
+
+Both the feed and Outlook readers use `engine/snapshot.rs` to reconcile
+validated data in one transaction. Only the Outlook reader supplies a
+bounded window, so it protects missing events outside that range. Tests
+inject paged responses and verify rollback and source isolation with
+disposable databases. The [Outlook setup guide](OUTLOOK_SETUP.md) owns
+the workflow. The user guide and changelog retain short pointers so the
+operating instructions have a single home.
+
+### Outlook editing and recovery
+
+The event service keeps user edits and queue insertion inside the same
+transaction. The event dialog offers a destination only for a new event.
+Existing edits, drag operations and confirmed deletions pass through the
+service guard. The mapping queries use the same eligibility view as the
+queue, so pending appointments and meetings stay locked across the UI.
+
+The Microsoft queue lives in `microsoft_changes`. Its foreign keys keep a
+pending change tied to the original account and event. A pending update
+also stores the original editable fields for local recovery. Deletion
+retains the event and countdown until acknowledgment. Backup restoration
+disables Outlook editing on the staging copy before loading the calendar.
+
+The sync engine delegates outbound operations to `microsoft/changes`.
+The request builder accepts typed appointment operations and limits payloads
+to the supported fields. A [create request](https://learn.microsoft.com/en-us/graph/api/calendar-post-events?view=graph-rest-1.0)
+reuses its transaction ID on retry. Before an update or deletion, the worker
+checks the remote version, organiser and attendees again, then supplies
+`If-Match`. A rejected version requires review. Live conditional request
+behaviour still needs testing against a disposable appointment.
+
+Acknowledgments update the mapping and remove the queued change in one
+transaction. Reconciliation protects pending edits and ignores stale data
+from a calendar view fetched immediately after a successful write. Tests
+exercise the production request builders through a simulated transport,
+including response loss, conflicting versions and an interrupted local
+acknowledgment. Manual and scheduled sync refresh linked countdowns
+if an Outlook write may have succeeded before a failed download. These
+checks stay separate from the Google queue tests.
+
 ### Google Calendar event conversion
 
 `calendar_sync/google_api.rs` owns HTTP, pagination, retry delays and sync

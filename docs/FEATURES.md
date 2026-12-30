@@ -90,7 +90,7 @@ A summary of the features available in Rust Calendar.
 - Sidebar position and visibility
 - ISO week numbers
 - Countdown card default dimensions
-- Google Calendar sync configuration and operational status
+- Google and Outlook sync settings and status
 
 ## Google Calendar Sync
 
@@ -105,6 +105,13 @@ A summary of the features available in Rust Calendar.
 - Adaptive quota backoff with explicit `backoff` status
 - Recent sync-run audit history and outbound queue visibility in settings
 - Broken-mapping recovery tools, including manual disconnect for stale links
+
+## Microsoft 365 calendar pilot
+
+- [Connect a primary work calendar](OUTLOOK_SETUP.md) alongside Google.
+- Preview seven days before enabling sync. Editing starts off for each account.
+- Create, edit and delete your own standalone appointments. Review pending changes in Settings.
+- Meetings, recurring events and private appointments stay read-only.
 
 ## System Tray
 

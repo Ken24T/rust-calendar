@@ -29,6 +29,23 @@ fn only_applied_event_changes_request_a_card_refresh() {
     }
 }
 
+#[test]
+fn a_failed_manual_sync_refreshes_cards_if_it_could_have_sent_outlook_edits() {
+    let ctx = egui::Context::default();
+    for writable in [false, true] {
+        let (tx, rx) = mpsc::channel();
+        let mut state = CalendarSyncState {
+            source_sync_may_send_edits: writable,
+            source_sync_result_rx: Some(rx),
+            ..Default::default()
+        };
+        tx.send(Err("Incomplete download".into())).unwrap();
+        assert_eq!(poll_sync_result(&ctx, &mut state), writable);
+        assert!(state.source_error_message.is_some());
+        assert!(!poll_sync_result(&ctx, &mut state));
+    }
+}
+
 fn database() -> Database {
     let db = Database::new(":memory:").unwrap();
     db.initialize_schema().unwrap();

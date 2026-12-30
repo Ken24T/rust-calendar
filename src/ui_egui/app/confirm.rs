@@ -144,7 +144,7 @@ impl ConfirmDialogState {
     }
 
     /// Render the confirmation dialog and return the result
-    pub fn render(&mut self, ctx: &Context) -> ConfirmResult {
+    pub fn render(&mut self, ctx: &Context, outlook: Option<&str>) -> ConfirmResult {
         let Some(action) = &self.pending_action else {
             return ConfirmResult::Pending;
         };
@@ -169,6 +169,10 @@ impl ConfirmDialogState {
                                 .color(egui::Color32::from_rgb(220, 150, 50)),
                         );
                         ui.vertical(|ui| {
+                            if let Some(address) = outlook {
+                                ui.strong(format!("Outlook · {address}"));
+                                ui.label("This will queue a deletion in Outlook at the next sync.");
+                            }
                             ui.label(action.message());
                         });
                     });
@@ -237,7 +241,21 @@ impl CalendarApp {
     pub(super) fn handle_confirm_dialog(&mut self, ctx: &Context) {
         use super::confirm::ConfirmResult;
 
-        let result = self.confirm_dialog.render(ctx);
+        let outlook = match self.confirm_dialog.pending_action() {
+            Some(ConfirmAction::DeleteEvent { event_id, .. }) => {
+                let service = crate::services::calendar_sync::microsoft::Outlook::new(
+                    self.context.database().connection(),
+                );
+                service
+                    .source_for(*event_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|id| service.status(id).ok())
+                    .map(|account| account.address)
+            }
+            _ => None,
+        };
+        let result = self.confirm_dialog.render(ctx, outlook.as_deref());
 
         if result == ConfirmResult::Confirmed {
             // Get the action that was confirmed
@@ -275,6 +293,15 @@ impl CalendarApp {
                         } else {
                             // A local insert cannot reverse a remote deletion.
                             self.undo_manager.forget_event(event_id);
+                        }
+                        if crate::services::calendar_sync::microsoft::Outlook::new(
+                            self.context.database().connection(),
+                        )
+                        .is_pending(event_id)
+                        .unwrap_or(false)
+                        {
+                            self.toast_manager.info("Deletion queued for Outlook. The appointment and countdowns remain until sync confirms it.");
+                            return;
                         }
                         self.context
                             .countdown_service_mut()

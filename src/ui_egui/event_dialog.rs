@@ -1,3 +1,4 @@
+mod outlook;
 pub mod recurrence;
 mod render;
 mod render_date_time;

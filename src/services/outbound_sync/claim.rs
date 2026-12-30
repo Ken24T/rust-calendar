@@ -20,7 +20,7 @@ impl OutboundSyncService<'_> {
             // operation. Check the stored reference, never the resolved secret.
             let writable: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM calendar_sources
-                 WHERE id=?1 AND ics_url=?2 AND enabled=1 AND sync_capability=?3)",
+                 WHERE id=?1 AND source_type='google_ics' AND ics_url=?2 AND enabled=1 AND sync_capability=?3)",
                 params![source_id, expected_link, super::SYNC_CAPABILITY_READ_WRITE],
                 |row| row.get(0),
             )?;

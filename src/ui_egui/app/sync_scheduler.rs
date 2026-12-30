@@ -151,10 +151,11 @@ impl CalendarApp {
         self.calendar_sync_next_due_in = Some(wait);
         self.calendar_sync_poll_due_at = Some(due_at);
 
-        if result
-            .successful
-            .iter()
-            .any(|run| run.affects_linked_events())
+        if result.failed_after_possible_writes
+            || result
+                .successful
+                .iter()
+                .any(|run| run.affects_linked_events())
         {
             self.refresh_linked_countdowns(ctx);
         }

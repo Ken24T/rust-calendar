@@ -192,7 +192,20 @@ impl CalendarApp {
             }
             self.sync_cards_from_event(event);
 
-            if was_new_event {
+            let queued = event.id.is_some_and(|id| {
+                crate::services::calendar_sync::microsoft::Outlook::new(
+                    self.context.database().connection(),
+                )
+                .is_pending(id)
+                .unwrap_or(false)
+            });
+            if queued {
+                if was_new_event {
+                    self.focus_on_event(event);
+                }
+                self.toast_manager
+                    .info("Appointment saved locally. Outlook will receive it on the next sync.");
+            } else if was_new_event {
                 self.focus_on_event(event);
                 self.toast_manager
                     .success(format!("Created \"{}\"", event.title));

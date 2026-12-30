@@ -157,6 +157,18 @@ pub(super) fn restore<T>(
     stage
         .initialize_schema()
         .context("Backup schema is incompatible")?;
+    // The snapshot may predate a successful write. Keep the original
+    // transaction IDs, but never replay restored edits at startup.
+    conn.execute(
+        "UPDATE calendar_sources SET enabled=0, sync_capability='read_only'
+        WHERE source_type='microsoft_graph' AND sync_capability='read_write'",
+        [],
+    )?;
+    conn.execute(
+        "UPDATE event_sync_map SET external_etag_hash=NULL
+        WHERE source_id IN (SELECT source_id FROM microsoft_accounts)",
+        [],
+    )?;
     super::privacy::scrub(conn)?;
     validate_calendar(&stage).context("Backup validation failed")?;
 

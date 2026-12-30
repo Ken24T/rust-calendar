@@ -546,7 +546,7 @@ impl<'a> OutboundSyncService<'a> {
              JOIN calendar_sources cs ON cs.id = esm.source_id
              WHERE esm.local_event_id = ?1
                AND cs.enabled = 1
-               AND cs.sync_capability = ?2
+               AND cs.source_type = 'google_ics' AND cs.sync_capability = ?2
              ORDER BY esm.id DESC
              LIMIT 1",
             params![local_event_id, SYNC_CAPABILITY_READ_WRITE],

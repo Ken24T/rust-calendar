@@ -5,7 +5,32 @@ use chrono::Datelike;
 
 /// Export and import menu functions (PDF, ICS, countdown layout).
 impl CalendarApp {
+    /// Existing exports can include events outside the active source filter.
+    /// Ask before even opening the destination dialog if Outlook is configured.
+    fn confirm_work_export(&self) -> bool {
+        let conn = self.context.database().connection();
+        if matches!(
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM microsoft_accounts)",
+                [],
+                |row| row.get::<_, bool>(0)
+            ),
+            Ok(false)
+        ) {
+            return true;
+        }
+        rfd::MessageDialog::new()
+            .set_title("Export calendar data?")
+            .set_description("This file may include Outlook appointments, even from paused calendars or outside your current calendar filter. Include any work details in this export?")
+            .set_level(rfd::MessageLevel::Warning)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show() == rfd::MessageDialogResult::Yes
+    }
+
     pub(super) fn export_month_to_pdf(&self) {
+        if !self.confirm_work_export() {
+            return;
+        }
         let date = self.current_date;
         let month_name = date.format("%B_%Y").to_string();
 
@@ -36,6 +61,9 @@ impl CalendarApp {
     }
 
     pub(super) fn export_week_to_pdf(&self) {
+        if !self.confirm_work_export() {
+            return;
+        }
         let date = self.current_date;
         let week_num = date.iso_week().week();
 
@@ -66,6 +94,9 @@ impl CalendarApp {
     }
 
     pub(super) fn export_events_to_pdf(&self) {
+        if !self.confirm_work_export() {
+            return;
+        }
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Export All Events to PDF")
             .set_file_name("calendar_events.pdf")
@@ -93,6 +124,9 @@ impl CalendarApp {
 
     /// Export all events to an .ics file
     pub(super) fn export_all_events_ics(&mut self) {
+        if !self.confirm_work_export() {
+            return;
+        }
         let event_service = EventService::new(self.context.database().connection());
         let events = match event_service.list_all() {
             Ok(events) => events,
@@ -143,6 +177,9 @@ impl CalendarApp {
         };
 
         let event_service = EventService::new(self.context.database().connection());
+        if !self.confirm_work_export() {
+            return;
+        }
         let all_events = match event_service.list_all() {
             Ok(events) => events,
             Err(e) => {
@@ -202,6 +239,9 @@ impl CalendarApp {
         start: chrono::NaiveDate,
         end: chrono::NaiveDate,
     ) {
+        if !self.confirm_work_export() {
+            return;
+        }
         use chrono::{Local, NaiveTime, TimeZone};
 
         // Convert NaiveDate to DateTime for the query
@@ -303,6 +343,9 @@ impl CalendarApp {
 
     /// Export the current countdown layout configuration to a JSON file.
     pub(super) fn export_countdown_layout(&mut self) {
+        if !self.confirm_work_export() {
+            return;
+        }
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Export Countdown Layout")
             .set_file_name("countdown_layout.json")

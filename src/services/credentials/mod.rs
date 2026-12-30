@@ -15,6 +15,7 @@ mod platform;
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Google,
+    Microsoft,
     Feed,
 }
 
@@ -22,6 +23,7 @@ impl Kind {
     fn prefix(self) -> &'static str {
         match self {
             Self::Google => "google:",
+            Self::Microsoft => "microsoft:",
             Self::Feed => "feed:",
         }
     }

@@ -1,18 +1,12 @@
 //! Prepare a complete subscription before allowing a single database change.
+use super::snapshot::Snapshot;
 use super::{CalendarSource, CalendarSourceService, CalendarSyncEngine, SyncRunResult};
-use crate::models::event_sync_map::EventSyncMap;
-use crate::services::calendar_sync::mapping::EventSyncMapService;
+use crate::models::calendar_source::GOOGLE_ICS_SOURCE_TYPE;
 use crate::services::database::write_transaction;
-use crate::services::event::EventService;
-use crate::services::icalendar::import::{parse_subscription, ImportedIcsEvent};
+use crate::services::icalendar::import::parse_subscription;
 use anyhow::{ensure, Context, Result};
 use chrono::{Duration, Local};
 use std::collections::HashSet;
-
-struct Snapshot {
-    events: Vec<(String, ImportedIcsEvent)>,
-    present: HashSet<String>,
-}
 
 impl Snapshot {
     fn parse(source: &CalendarSource, content: &str) -> Result<Self> {
@@ -47,16 +41,20 @@ impl Snapshot {
             // Presence is independent of the local import window. An event
             // outside the selected dates has not disappeared from the feed.
             if item.event.end >= from && item.event.start <= to {
-                events.push((identity, item));
+                events.push((identity, item.event, item.raw_last_modified));
             }
         }
-        Ok(Self { events, present })
+        Ok(Self {
+            events,
+            present,
+            window: None,
+        })
     }
 }
 
 impl CalendarSyncEngine<'_> {
     pub fn sync_source_from_ics(&self, source_id: i64, content: &str) -> Result<SyncRunResult> {
-        let source = self.ics_source(source_id)?;
+        let source = self.google_source(source_id)?;
         self.apply_ics(&source, content)
     }
 
@@ -69,7 +67,7 @@ impl CalendarSyncEngine<'_> {
         let snapshot = Snapshot::parse(source, content)?;
         write_transaction(self.conn, || {
             ensure!(
-                self.ics_source(id)? == *source,
+                self.google_source(id)? == *source,
                 "Subscription changed during sync. Please retry."
             );
             self.reconcile_snapshot(source, snapshot, true)
@@ -77,101 +75,19 @@ impl CalendarSyncEngine<'_> {
     }
 
     pub fn preview_source_from_ics(&self, source_id: i64, content: &str) -> Result<SyncRunResult> {
-        let source = self.ics_source(source_id)?;
+        let source = self.google_source(source_id)?;
         let snapshot = Snapshot::parse(&source, content)?;
         self.reconcile_snapshot(&source, snapshot, false)
     }
 
-    fn ics_source(&self, id: i64) -> Result<CalendarSource> {
-        CalendarSourceService::new(self.conn)
+    pub(super) fn google_source(&self, id: i64) -> Result<CalendarSource> {
+        let source = CalendarSourceService::new(self.conn)
             .get_by_id(id)?
-            .context("Subscription no longer exists")
-    }
-
-    fn reconcile_snapshot(
-        &self,
-        source: &CalendarSource,
-        snapshot: Snapshot,
-        apply: bool,
-    ) -> Result<SyncRunResult> {
-        let source_id = source.id.context("Missing source ID")?;
-        let mut result = SyncRunResult {
-            source_id,
-            skipped_filtered: snapshot.present.len() - snapshot.events.len(),
-            ..Default::default()
-        };
-        let maps = EventSyncMapService::new(self.conn);
-        let events = EventService::new(self.conn);
-        let now = Local::now();
-        let seen_at = now.to_rfc3339();
-        for (uid, mut item) in snapshot.events {
-            if let Some(mapping) = maps.get_by_source_and_uid(source_id, &uid)? {
-                if let Some(existing) = events.get(mapping.local_event_id)? {
-                    if Self::is_effectively_unchanged(&existing, &item.event) {
-                        result.unchanged += 1;
-                    } else {
-                        if apply {
-                            item.event.id = existing.id;
-                            item.event.created_at = existing.created_at;
-                            events.update(&item.event)?;
-                        }
-                        result.updated += 1;
-                    }
-                    if apply {
-                        maps.touch_last_seen(source_id, &uid)?;
-                    }
-                    continue;
-                }
-                if apply {
-                    maps.delete_by_source_and_uid(source_id, &uid)?;
-                }
-            }
-            if apply {
-                let created = events.create(item.event)?;
-                maps.create(EventSyncMap {
-                    id: None,
-                    source_id,
-                    external_uid: uid,
-                    local_event_id: created.id.context("Missing imported event ID")?,
-                    external_last_modified: item.raw_last_modified,
-                    external_etag_hash: None,
-                    last_seen_at: Some(seen_at.clone()),
-                    first_missing_at: None,
-                    purge_after_at: None,
-                })?;
-            }
-            result.created += 1;
-        }
-
-        let grace = Duration::try_minutes(source.poll_interval_minutes.saturating_mul(3).max(30))
-            .context("Invalid deletion grace period")?;
-        let purge_at = now
-            .checked_add_signed(grace)
-            .context("Invalid deletion deadline")?
-            .to_rfc3339();
-        for mapping in maps.list_by_source_id(source_id)? {
-            let uid = &mapping.external_uid;
-            if snapshot.present.contains(uid) {
-                if apply && mapping.first_missing_at.is_some() {
-                    maps.touch_last_seen(source_id, uid)?;
-                }
-            } else if !apply {
-                result.deleted += 1;
-            } else if mapping
-                .purge_after_at
-                .as_deref()
-                .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-                .is_some_and(|deadline| now >= deadline)
-            {
-                maps.delete_by_source_and_uid(source_id, uid)?;
-                if events.get(mapping.local_event_id)?.is_some() {
-                    events.delete(mapping.local_event_id)?;
-                }
-                result.deleted += 1;
-            } else {
-                maps.mark_missing(source_id, uid, &seen_at, &purge_at)?;
-            }
-        }
-        Ok(result)
+            .context("Subscription no longer exists")?;
+        ensure!(
+            source.source_type == GOOGLE_ICS_SOURCE_TYPE,
+            "Google subscription required."
+        );
+        Ok(source)
     }
 }

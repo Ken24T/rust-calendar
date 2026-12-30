@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The [Microsoft 365 pilot](docs/OUTLOOK_SETUP.md) shows each connected
+  work account’s primary calendar alongside Google. Preview seven days
+  before enabling sync. Outlook starts read-only. The pilot has passed
+  offline checks and awaits a live Microsoft sign-in.
+- Enable Outlook editing per account to create, change and delete your own
+  standalone appointments. New events default to local storage. Meetings,
+  private events and recurring appointments stay read-only.
+- Review or discard pending Outlook changes in Settings. Reconnecting an
+  account or restoring a backup switches Outlook editing off.
+- Calendar exports ask for confirmation when a work account is present.
+  Private Outlook appointments use a generic title and hide the location.
+
 ### Changed
 
 - Countdown callouts now follow each card’s colours, with a matching

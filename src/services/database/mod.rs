@@ -4,6 +4,7 @@ mod migrations;
 pub(crate) mod privacy;
 mod schema;
 mod schema_countdown;
+mod schema_microsoft;
 
 pub use connection::Database;
 

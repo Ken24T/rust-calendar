@@ -45,7 +45,7 @@ pub fn render_search_dialog(
     let mut dialog_open = *open;
     let sync_map_service = EventSyncMapService::new(database.connection());
     let synced_event_ids = sync_map_service
-        .list_read_only_synced_local_event_ids_for_enabled_sources()
+        .list_non_editable_event_ids()
         .unwrap_or_default();
     let mut synced_source_names: HashMap<i64, String> = HashMap::new();
 

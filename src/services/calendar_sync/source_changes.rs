@@ -80,6 +80,14 @@ impl CalendarSourceService<'_> {
         let previous = self
             .get_by_id(id)?
             .context("Calendar source no longer exists")?;
+        ensure!(
+            previous.source_type == source.source_type,
+            "A source cannot change providers."
+        );
+        ensure!(
+            !source.is_outlook() || source.sync_capability == previous.sync_capability,
+            "Use the Outlook account controls to change editing permissions."
+        );
         if source.ics_url == previous.ics_url {
             source.validate_settings().map_err(|err| anyhow!(err))?;
         } else {
@@ -111,7 +119,8 @@ impl CalendarSourceService<'_> {
                          last_sync_status=CASE WHEN ?9 THEN NULL ELSE last_sync_status END,
                          last_error=CASE WHEN ?9 THEN NULL ELSE last_error END,
                          updated_at=?10
-                     WHERE id=?11 AND ics_url=?12",
+                     WHERE id=?11 AND ics_url=?12 AND source_type=?2
+                       AND (source_type<>'microsoft_graph' OR sync_capability=?8)",
                     params![source.name,source.source_type,stored,source.enabled,
                            source.poll_interval_minutes,source.sync_past_days,source.sync_future_days,
                            source.sync_capability,reset,Local::now().to_rfc3339(),id,previous.ics_url],
@@ -140,7 +149,7 @@ impl CalendarSourceService<'_> {
             let rows = self.conn.execute(
                 "UPDATE calendar_sources SET sync_capability=?1, updated_at=?2,
                      api_sync_token=CASE WHEN sync_capability=?1 THEN api_sync_token END
-                 WHERE id=?3",
+                 WHERE id=?3 AND source_type='google_ics'",
                 params![capability, Local::now().to_rfc3339(), id],
             )?;
             ensure!(rows == 1, "Calendar source no longer exists");
@@ -161,6 +170,10 @@ impl CalendarSourceService<'_> {
 
     fn remove(&self, source: &CalendarSource, discard_edits: bool) -> Result<()> {
         let id = source.id.context("Missing source ID")?;
+        ensure!(
+            !source.is_outlook(),
+            "Disconnect Outlook through its account settings."
+        );
         self.with_link("", Some(&source.ics_url), |_| {
             write_transaction(self.conn, || {
                 let active: bool = self.conn.query_row(

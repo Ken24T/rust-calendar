@@ -5,6 +5,8 @@ pub mod fetcher;
 mod google_api;
 pub(crate) mod links;
 pub mod mapping;
+pub mod microsoft;
+mod retry_after;
 mod sanitizer;
 mod source_changes;
 #[cfg(test)]
@@ -44,6 +46,7 @@ impl<'a> CalendarSourceService<'a> {
     }
 
     pub fn create(&self, mut source: CalendarSource) -> Result<CalendarSource> {
+        anyhow::ensure!(!source.is_outlook(), "Connect Outlook from Settings first.");
         source.validate().map_err(|err| anyhow!(err))?;
 
         let url = std::mem::take(&mut source.ics_url);

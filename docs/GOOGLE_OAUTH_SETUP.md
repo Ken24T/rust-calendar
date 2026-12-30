@@ -37,7 +37,7 @@ the ones you configure here. See [Google's Calendar permissions](https://develop
 4. Return to Rust Calendar and check the email shown under **Google account**.
    Use **Cancel sign-in** to abandon an attempt. Closing Settings also cancels
    a pending browser sign-in.
-5. Under **Google Calendar Sync**, choose the calendar you want to edit.
+5. Under **Calendar Sync**, choose the calendar you want to edit.
    - For a new source, enter **Name** and **Private ICS URL**, tick
      **Read/write (send edits to Google)** and select **Add Source**.
    - For an existing source, leave **ICS URL** blank to keep its saved link.

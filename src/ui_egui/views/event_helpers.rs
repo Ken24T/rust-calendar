@@ -171,7 +171,7 @@ pub fn load_read_only_synced_event_ids(
         Some(source_id) => {
             service.list_read_only_synced_local_event_ids_for_enabled_source(source_id)
         }
-        None => service.list_read_only_synced_local_event_ids_for_enabled_sources(),
+        None => service.list_non_editable_event_ids(),
     };
 
     match ids_result {
@@ -208,7 +208,19 @@ pub fn filter_events_by_sync_scope(
             .collect();
     }
 
-    let all_synced_ids = load_synced_event_ids(database, None);
+    // The selected source must be enabled, but a paused source still owns
+    // its events. Never classify its cached appointments as local.
+    let all_synced_ids =
+        match EventSyncMapService::new(database.connection()).list_synced_local_event_ids() {
+            Ok(ids) => ids,
+            Err(err) => {
+                log::warn!(
+                    "Could not distinguish local and synced appointments: {}",
+                    err
+                );
+                return Vec::new();
+            }
+        };
     events
         .into_iter()
         .filter(|event| {
@@ -440,6 +452,42 @@ mod tests {
         assert!(ids.contains(&101));
         assert!(ids.contains(&103));
         assert!(!ids.contains(&102));
+    }
+
+    #[test]
+    fn paused_outlook_stays_read_only_and_out_of_other_calendar_filters() {
+        let db = Box::leak(Box::new(Database::new(":memory:").unwrap()));
+        db.initialize_schema().unwrap();
+        let conn = db.connection();
+        conn.execute_batch(
+            "INSERT INTO calendar_sources (id,name,source_type,ics_url,enabled)
+             VALUES (1,'Home','google_ics','https://calendar.google.com/calendar/ical/home/public/basic.ics',1),
+                    (2,'Work','microsoft_graph','',0);",
+        ).unwrap();
+        let store = crate::services::event::EventService::new(conn);
+        let home = store.create(make_event("Home", None)).unwrap();
+        let work = store.create(make_event("Work", None)).unwrap();
+        let local = store.create(make_event("Local", None)).unwrap();
+        conn.execute(
+            "INSERT INTO event_sync_map(source_id,external_uid,local_event_id)
+            VALUES(1,'same',?1),(2,'same',?2)",
+            params![home.id, work.id],
+        )
+        .unwrap();
+        let all = vec![home.clone(), work.clone(), local.clone()];
+        assert!(load_read_only_synced_event_ids(db, None).contains(&work.id.unwrap()));
+        assert_eq!(
+            filter_events_by_sync_scope(all.clone(), db, false, None),
+            all
+        );
+        assert_eq!(
+            filter_events_by_sync_scope(all.clone(), db, false, Some(1)),
+            vec![home.clone(), local]
+        );
+        assert_eq!(
+            filter_events_by_sync_scope(all, db, true, Some(1)),
+            vec![home]
+        );
     }
 
     #[test]

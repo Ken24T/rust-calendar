@@ -25,6 +25,7 @@ pub struct LinkedCountdownCard {
 /// State for the event editing dialog
 pub struct EventDialogState {
     pub event_id: Option<i64>,
+    pub(crate) outlook_destination: Option<i64>,
     /// The saved event (or series master) when editing began.
     pub(crate) original: Option<Event>,
     /// The rule the editor can express, which may omit imported clauses.
@@ -107,6 +108,7 @@ impl EventDialogState {
 
         Self {
             event_id: None,
+            outlook_destination: None,
             original: None,
             initial_rule: None,
             detached_occurrence_parent_id: None,
@@ -176,6 +178,7 @@ impl EventDialogState {
 
         let mut state = Self {
             event_id: event.id,
+            outlook_destination: None,
             original: Some(event.clone()),
             initial_rule: None,
             detached_occurrence_parent_id: None,

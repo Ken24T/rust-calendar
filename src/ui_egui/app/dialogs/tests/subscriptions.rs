@@ -364,3 +364,73 @@ fn bulk_retry_leaves_a_broken_mapping_for_explicit_disconnection() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn outlook_settings_preview_pause_and_disconnect_leave_google_edits_alone() {
+    let (mut editor, google) = subscription(true);
+    let conn = editor.app.context.database().connection();
+    let sources = CalendarSourceService::new(conn);
+    // A syntactically valid reference without an entry prevents any live
+    // request, even when the preview worker opens its own database connection.
+    conn.execute_batch(
+        "INSERT INTO calendar_sources (name,source_type,ics_url,enabled)
+        VALUES ('Work','microsoft_graph','',0);
+        INSERT INTO microsoft_accounts
+        (source_id, tenant_id, client_id, subject, calendar_id, address, credential_ref)
+        VALUES (last_insert_rowid(), 't','c','subject','primary','work@example.com',
+        'microsoft:abcdefghijklmnopqrstuv');",
+    )
+    .unwrap();
+    let outlook = conn.last_insert_rowid();
+    let source = || sources.get_by_id(outlook).unwrap().unwrap();
+    let finish_worker = |editor: &mut Editor| {
+        let deadline = Instant::now() + Wait::from_secs(5);
+        while manual_worker_active(editor) {
+            assert!(Instant::now() < deadline);
+            editor.app.poll_manual_sync(&editor.ctx);
+            std::thread::sleep(Wait::from_millis(5));
+        }
+    };
+    show_sources(&mut editor);
+    editor.click("Preview next 7 days");
+    assert!(manual_worker_active(&editor));
+    editor.app.run_calendar_sync_scheduler(&editor.ctx);
+    assert!(editor.app.calendar_sync_result_rx.is_none());
+    finish_worker(&mut editor);
+    assert!(!source().enabled);
+    show_sources(&mut editor);
+    editor.click("Enabled");
+    show_sources(&mut editor);
+    editor.click("Update");
+    assert!(source().is_outlook() && source().enabled);
+    assert_eq!(source().sync_capability, "read_only");
+    show_sources(&mut editor);
+    editor.click("Allow Outlook edits…");
+    assert!(!source().outlook_edits());
+    editor.click("Keep read-only");
+    assert!(!source().outlook_edits());
+    editor.click("Allow Outlook edits…");
+    editor.click("Enable Outlook editing");
+    assert!(source().outlook_edits());
+    show_sources(&mut editor);
+    editor.click("Disconnect…");
+    editor.click("Disconnect Outlook");
+    assert!(manual_worker_active(&editor));
+    finish_worker(&mut editor);
+    assert!(!source().enabled);
+    assert!(!source().outlook_edits());
+    assert!(
+        !crate::services::calendar_sync::microsoft::Outlook::new(conn)
+            .status(outlook)
+            .unwrap()
+            .connected
+    );
+    assert!(sources.get_by_id(google).unwrap().unwrap().enabled);
+    assert_eq!(
+        OutboundSyncService::new(conn)
+            .queue_stats_for_source(google)
+            .unwrap()
+            .pending,
+        1
+    );
+}

@@ -26,6 +26,9 @@ pub struct SchedulerTickResult {
     pub attempted_source_ids: Vec<i64>,
     pub successful: Vec<SyncRunResult>,
     pub failed_sources: Vec<(i64, String)>,
+    /// Outlook applies individual acknowledgements before downloading the
+    /// calendar. A later failure can leave a linked event changed or gone.
+    pub failed_after_possible_writes: bool,
     pub next_due_in: Option<StdDuration>,
     /// Keep the deadline if the desktop sleeps before collecting the result.
     pub next_due_at: Option<DateTime<Local>>,
@@ -157,6 +160,7 @@ impl CalendarSyncScheduler {
                     result.successful.push(sync_result);
                 }
                 Err(err) => {
+                    result.failed_after_possible_writes |= source.outlook_edits();
                     state.last_success_at = None;
                     state.consecutive_failures = state.consecutive_failures.saturating_add(1);
                     let backoff_minutes = Self::calculate_backoff_minutes_for_error(
@@ -207,6 +211,9 @@ impl CalendarSyncScheduler {
         max_backoff_minutes: i64,
         err: &anyhow::Error,
     ) -> i64 {
+        if let Some(delay) = err.downcast_ref::<super::microsoft::RetryAfter>() {
+            return delay.0.max(1);
+        }
         if let Some(retry_after_minutes) = err
             .downcast_ref::<GoogleCalendarApiError>()
             .and_then(GoogleCalendarApiError::retry_after_minutes)

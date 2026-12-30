@@ -101,6 +101,12 @@ Read-only subscriptions use an ICS address. For writable calendars, see
 [Google sign-in](docs/GOOGLE_OAUTH_SETUP.md). On Mint, unlock your login
 keyring for private subscriptions and Google credentials.
 
+### Microsoft 365 work calendars
+
+The [Outlook pilot](docs/OUTLOOK_SETUP.md) adds each work account’s primary
+calendar alongside Google. Preview in read-only mode, then optionally enable
+creating, editing and deleting your own standalone appointments.
+
 ## Getting Started
 
 ### Prerequisites

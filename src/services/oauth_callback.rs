@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) struct Callback {
+pub(crate) struct Callback {
     listener: TcpListener,
     host: String,
 }
@@ -22,10 +22,18 @@ enum Reply {
 impl Callback {
     pub fn bind() -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .context("Cannot open a local Google sign-in callback")?;
+            .context("Cannot open a local sign-in callback")?;
         listener.set_nonblocking(true)?;
         let host = listener.local_addr()?.to_string();
         Ok(Self { listener, host })
+    }
+
+    /// Entra registers http://localhost and accepts an ephemeral port.
+    /// The listener remains restricted to the IPv4 loopback interface.
+    pub fn bind_localhost() -> Result<Self> {
+        let mut callback = Self::bind()?;
+        callback.host = format!("localhost:{}", callback.listener.local_addr()?.port());
+        Ok(callback)
     }
 
     pub fn redirect(&self) -> Result<RedirectUrl> {
@@ -42,7 +50,7 @@ impl Callback {
         while Instant::now() < deadline {
             ensure!(
                 !cancelled.load(Ordering::Relaxed),
-                "Google sign-in cancelled"
+                "Calendar sign-in cancelled"
             );
             let mut stream = match self.listener.accept() {
                 Ok((stream, peer)) if peer.ip().is_loopback() => stream,
@@ -61,7 +69,7 @@ impl Callback {
                 ),
                 Some(Reply::Denied) => (
                     "200 OK",
-                    "Google access was declined. You can close this tab.",
+                    "Calendar access was declined. You can close this tab.",
                 ),
                 None => (
                     "400 Bad Request",
@@ -73,11 +81,11 @@ impl Callback {
                 "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n{body}",body.len());
             match reply {
                 Some(Reply::Code(code)) => return Ok(AuthorizationCode::new(code)),
-                Some(Reply::Denied) => bail!("Google sign-in declined or cancelled"),
+                Some(Reply::Denied) => bail!("Calendar sign-in declined or cancelled"),
                 None => continue,
             }
         }
-        bail!("Google sign-in timed out. Select Connect to try again.")
+        bail!("Calendar sign-in timed out. Select Connect to try again.")
     }
 
     fn receive(

@@ -3,7 +3,7 @@
 use super::EventService;
 use crate::models::event::Event;
 use crate::models::outbound_sync_operation::OUTBOUND_OPERATION_UPDATE;
-use crate::services::calendar_sync::mapping::EventSyncMapService;
+use crate::services::calendar_sync::{mapping::EventSyncMapService, microsoft::Outlook};
 use crate::services::database::write_transaction;
 use crate::services::outbound_sync::OutboundSyncService;
 use anyhow::{ensure, Context, Result};
@@ -52,6 +52,9 @@ impl EventService<'_> {
 
     pub(super) fn update_and_enqueue(&self, event: &Event) -> Result<()> {
         let id = event.id.context("Missing event ID")?;
+        if Outlook::new(self.conn).stage(id, Some(event))? {
+            return Ok(());
+        }
         let mapping = self.editable_identity(id)?;
         self.update(event)?;
         if let Some((source_id, uid)) = mapping {
@@ -80,11 +83,14 @@ impl EventService<'_> {
         expected: Option<&Event>,
     ) -> Result<Option<Event>> {
         write_transaction(self.conn, || {
-            let mapping = self.editable_identity(id)?;
             let event = match expected {
                 Some(original) => self.check_current(id, original)?,
                 None => self.get(id)?.context("Event no longer exists")?,
             };
+            if Outlook::new(self.conn).stage(id, None)? {
+                return Ok(None);
+            }
+            let mapping = self.editable_identity(id)?;
             let outbound = OutboundSyncService::new(self.conn);
 
             self.delete(id)?;

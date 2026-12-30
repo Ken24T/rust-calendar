@@ -205,6 +205,29 @@ fn short_sleep_does_not_skip_the_remaining_delay() {
 
 #[test]
 fn hidden_sync_updates_moved_cards_and_removes_deleted_ones_before_dismissal() {
+    check_hidden_sync_cards(SchedulerTickResult {
+        attempted_source_ids: vec![1],
+        successful: vec![SyncRunResult {
+            source_id: 1,
+            updated: 1,
+            deleted: 1,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+}
+
+#[test]
+fn hidden_sync_refreshes_cards_after_outlook_writes_and_a_failed_download() {
+    check_hidden_sync_cards(SchedulerTickResult {
+        attempted_source_ids: vec![1],
+        failed_sources: vec![(1, "Incomplete download".into())],
+        failed_after_possible_writes: true,
+        ..Default::default()
+    });
+}
+
+fn check_hidden_sync_cards(result: SchedulerTickResult) {
     use crate::models::event::Event;
     use chrono::{Duration, Local};
     use std::sync::mpsc;
@@ -251,18 +274,10 @@ fn hidden_sync_updates_moved_cards_and_removes_deleted_ones_before_dismissal() {
     let (tx, rx) = mpsc::channel();
     app.calendar_sync_result_rx = Some(rx);
     app.calendar_sync_in_progress = true;
-    tx.send(Ok(SchedulerTickResult {
-        attempted_source_ids: vec![1],
-        successful: vec![SyncRunResult {
-            source_id: 1,
-            updated: 1,
-            deleted: 1,
-            ..Default::default()
-        }],
-        ..Default::default()
-    }))
-    .unwrap();
+    let failed = !result.failed_sources.is_empty();
+    tx.send(Ok(result)).unwrap();
     let _ = ctx.run(Default::default(), |ctx| app.handle_update(ctx));
+    assert_eq!(app.calendar_sync_status_is_error, failed);
     let persisted = crate::services::countdown::CountdownService::load_from_database(
         app.context.database().connection(),
     )

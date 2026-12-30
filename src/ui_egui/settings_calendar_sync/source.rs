@@ -63,6 +63,7 @@ impl CalendarSourceDraft {
     ) -> anyhow::Result<()> {
         let mut updated = CalendarSource {
             id: source.id,
+            source_type: source.source_type.clone(),
             name: self.name.trim().to_owned(),
             ics_url: if self.ics_url.trim().is_empty() {
                 source.ics_url.clone()
@@ -92,29 +93,31 @@ impl CalendarSourceDraft {
             ui.add_sized([140.0, 20.0], egui::TextEdit::singleline(&mut self.name));
         });
 
-        if crate::services::calendar_sync::links::needs_protection(&source.ics_url) {
-            ui.colored_label(ui.visuals().warn_fg_color, "Private link awaiting protection. Unlock the desktop credential store and select Update.");
-        } else if source.ics_url == crate::services::calendar_sync::links::MISSING_FEED {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "Re-enter this calendar's private link to resume sync.",
-            );
-        }
-
-        ui.horizontal(|ui| {
-            ui.label("ICS URL:");
-            if ui
-                .add_sized(
-                    [ui.available_width().clamp(80.0, 390.0), 20.0],
-                    egui::TextEdit::singleline(&mut self.ics_url)
-                        .password(true)
-                        .hint_text("Leave blank to keep the saved link"),
-                )
-                .changed()
-            {
-                self.confirm_original = false;
+        if !source.is_outlook() {
+            if crate::services::calendar_sync::links::needs_protection(&source.ics_url) {
+                ui.colored_label(ui.visuals().warn_fg_color, "Private link awaiting protection. Unlock the desktop credential store and select Update.");
+            } else if source.ics_url == crate::services::calendar_sync::links::MISSING_FEED {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Re-enter this calendar's private link to resume sync.",
+                );
             }
-        });
+
+            ui.horizontal(|ui| {
+                ui.label("ICS URL:");
+                if ui
+                    .add_sized(
+                        [ui.available_width().clamp(80.0, 390.0), 20.0],
+                        egui::TextEdit::singleline(&mut self.ics_url)
+                            .password(true)
+                            .hint_text("Leave blank to keep the saved link"),
+                    )
+                    .changed()
+                {
+                    self.confirm_original = false;
+                }
+            });
+        }
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Poll:");
@@ -141,6 +144,9 @@ impl CalendarSourceDraft {
                     .suffix(" d"),
             );
 
+            if source.is_outlook() {
+                return;
+            }
             let mut write_back_enabled = self.sync_capability == SYNC_CAPABILITY_READ_WRITE;
             if ui.checkbox(&mut write_back_enabled, "Read/write").changed() {
                 self.sync_capability = if write_back_enabled {
@@ -236,8 +242,17 @@ impl CalendarSyncState {
                 }
 
                 let ready = !busy && source.enabled && !modified;
+                let paused_outlook = source.is_outlook() && !source.enabled;
+                let label = if paused_outlook {
+                    "Preview next 7 days"
+                } else {
+                    "Preview Sync"
+                };
                 if ui
-                    .add_enabled(ready, egui::Button::new("Preview Sync"))
+                    .add_enabled(
+                        ready || (paused_outlook && !busy && !modified),
+                        egui::Button::new(label),
+                    )
                     .clicked()
                 {
                     job = Some(SyncJobKind::Preview);
@@ -250,9 +265,10 @@ impl CalendarSyncState {
                 if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
                     job = Some(SyncJobKind::Apply);
                 }
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Remove…"))
-                    .clicked()
+                if !source.is_outlook()
+                    && ui
+                        .add_enabled(!busy, egui::Button::new("Remove…"))
+                        .clicked()
                 {
                     draft.confirm_remove = true;
                 }
@@ -262,12 +278,21 @@ impl CalendarSyncState {
         if saved {
             self.source_drafts.remove(&id);
         } else if let Some(job) = job {
-            self.start_manual(database, id, source.name.clone(), job);
+            self.start_manual(database, id, source, job);
         }
         saved
     }
 
-    fn start_manual(&mut self, database: &Database, id: i64, name: String, job: SyncJobKind) {
+    fn start_manual(
+        &mut self,
+        database: &Database,
+        id: i64,
+        source: &CalendarSource,
+        job: SyncJobKind,
+    ) {
+        let name = source.name.clone();
+        self.source_sync_may_send_edits =
+            matches!(job, SyncJobKind::Apply) && source.outlook_edits();
         let action = match job {
             SyncJobKind::Preview => "Previewing",
             SyncJobKind::Apply => "Syncing",
