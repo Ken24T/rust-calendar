@@ -47,11 +47,7 @@ impl CalendarApp {
         egui::TopBottomPanel::bottom("status_bar")
             .exact_height(24.0)
             .show(ctx, |ui| {
-                // Use a size between small print and menu text for this panel
-                // alone. The calendar zoom also scales these logical points.
-                ui.style_mut()
-                    .text_styles
-                    .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
+                super::set_panel_text_style(ui);
                 ui.horizontal_centered(|ui| {
                     let width = ui.available_width();
                     if width < 840.0 {

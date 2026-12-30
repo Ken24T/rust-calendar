@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for all category windows. Rust Calendar remembers the choice on restart.
 - Calendar headings show the month and year. The selected view stays
   highlighted in the navigation bar.
-- Status bar text is larger and follows the calendar zoom. The current
-  percentage stays on the right, including during live previews.
+- Sidebar event titles, dates and times match the larger status bar text
+  and follow the calendar zoom. Upcoming Events uses the space below the
+  agenda. The status bar shows the zoom percentage during live previews.
 - **Settings → View** has separate **Calendar scale** and **Countdown scale**
   controls. Preview and save each percentage from 80% to 150%. Countdowns
   start at 100% and keep their own scale when you zoom the calendar.

@@ -111,9 +111,12 @@ The sidebar has three sections:
 
 1. **Mini Calendar** — click any date to navigate the main view. Use the arrows
    to move between months. Click the month/year header to jump to today.
-2. **Today's Events** — up to 5 events for the selected day. Click an event
-   title to navigate to it.
+2. **Today's Agenda** — up to 5 events for the selected day.
 3. **Upcoming Events** — the next 10 events within 30 days.
+
+Click an event title in either list to go to its date. Hover over a shortened
+title to read it in full. Event titles, dates and times use the same text size
+as the status bar. Adjust both with `Ctrl++` and `Ctrl+-`.
 
 The sidebar is resizable by dragging its edge (150–300 px). You can move it to
 the right side in **Edit → Settings → View → Position on right side**.
@@ -389,7 +392,7 @@ fall entirely on hidden days take up no space above the time grid.
 
 Choose two independent percentages in **Edit → Settings → View**.
 
-- **Calendar scale** changes the calendar, menus, dialogs and status bar.
+- **Calendar scale** changes the calendar, sidebar, menus, dialogs and status bar.
   Status bar text stays slightly smaller than the menus. Hover over the
   percentage on the right for zoom shortcuts. In narrow windows, hover
   over today's event count to see how many events are in the current

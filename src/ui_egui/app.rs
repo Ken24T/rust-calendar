@@ -44,6 +44,14 @@ use crate::ui_egui::views::AutoFocusRequest;
 use chrono::NaiveDate;
 use std::sync::{Arc, Mutex};
 
+/// Keep sidebar event details and the status bar between small print and
+/// menu text. Calendar zoom scales these logical points automatically.
+fn set_panel_text_style(ui: &mut egui::Ui) {
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
+}
+
 pub struct CalendarApp {
     /// Shared access to leaked database and supporting services
     context: AppContext,

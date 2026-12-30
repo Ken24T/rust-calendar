@@ -155,6 +155,7 @@ impl CalendarApp {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
+                super::set_panel_text_style(ui);
                 self.render_sidebar_today_agenda(ui);
                 ui.add_space(8.0);
                 ui.separator();
@@ -292,8 +293,10 @@ impl CalendarApp {
         if events.is_empty() {
             ui.label(RichText::new(empty_msg).weak().italics());
         } else {
+            // Give a busy agenda more room on tall windows, leaving most
+            // of the remaining space for the longer upcoming list.
             egui::ScrollArea::vertical()
-                .max_height(120.0)
+                .max_height((ui.available_height() * 0.4).max(120.0))
                 .id_source("today_agenda_scroll")
                 .show(ui, |ui| {
                     for event in events.iter().take(5) {
@@ -321,7 +324,7 @@ impl CalendarApp {
             ui.label(RichText::new("No upcoming events").weak().italics());
         } else {
             egui::ScrollArea::vertical()
-                .max_height(200.0)
+                .min_scrolled_height(200.0)
                 .id_source("upcoming_events_scroll")
                 .show(ui, |ui| {
                     for event in &upcoming {
@@ -339,11 +342,7 @@ impl CalendarApp {
             .and_then(parse_hex_color)
             .unwrap_or(Color32::from_rgb(100, 150, 200));
 
-        let available_width = ui.available_width();
-
         ui.horizontal(|ui| {
-            ui.set_max_width(available_width);
-
             if event.all_day && event_is_past(event, Local::now()) {
                 ui.set_opacity(0.55);
             }
@@ -353,20 +352,20 @@ impl CalendarApp {
             ui.painter().rect_filled(rect, 2.0, event_color);
 
             ui.vertical(|ui| {
-                ui.set_max_width(available_width - 10.0);
+                // Leave room for the scrollbar after the colour marker and gap.
+                ui.set_max_width(ui.available_width() - ui.spacing().item_spacing.x);
 
-                // Event title (clickable) - truncate to fit
-                let title_response = ui.add(
-                    egui::Label::new(RichText::new(&event.title).small())
-                        .sense(egui::Sense::click())
-                        .truncate(),
-                );
-                if title_response.clicked() {
-                    // Navigate to the event date
-                    self.current_date = event.start.date_naive();
+                // Truncated labels already show the full title on hover.
+                let title = egui::Label::new(RichText::new(&event.title).small())
+                    .sense(egui::Sense::click())
+                    .truncate();
+                if ui
+                    .add(title)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
                     self.focus_on_event(event);
                 }
-                title_response.on_hover_text(&event.title);
 
                 // Time/date info
                 let time_str = if event.all_day {

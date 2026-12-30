@@ -268,6 +268,88 @@ fn status_text_is_larger_than_small_print_and_smaller_than_menus() {
 }
 
 #[test]
+fn sidebar_event_details_match_the_status_bar_at_live_zoom() {
+    use crate::models::event::Event;
+    use chrono::{Duration, Local};
+
+    let ctx = Context::default();
+    let mut app = calendar(&ctx);
+    let now = Local::now();
+    app.current_date = now.date_naive();
+    let (start, end) =
+        crate::services::event::recurrence::date_bounds(app.current_date, app.current_date)
+            .unwrap();
+    let events = app.context.event_service();
+    for i in 1..=6 {
+        let mut today = Event::new(format!("Visit {i}"), start, end).unwrap();
+        today.all_day = true;
+        events.create(today).unwrap();
+    }
+    let long_title = "A long workshop title that must fit on just one line in the sidebar";
+    for day in 1..=10 {
+        let start = now + Duration::days(day);
+        let title = if day == 1 {
+            long_title.to_owned()
+        } else {
+            format!("Meeting {day}")
+        };
+        events
+            .create(Event::new(title, start, start + Duration::hours(1)).unwrap())
+            .unwrap();
+    }
+    let when = (now + Duration::days(1)).format("%b %d, %H:%M").to_string();
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 840.));
+    for (zoom, scale, width, right) in [
+        (0.8, 1.25, 150., false),
+        (1., 2., 300., true),
+        (1.2, 1., 180., false),
+        (1.5, 1.25, 150., true),
+    ] {
+        app.settings.sidebar_width = width;
+        app.settings.my_day_position_right = right;
+        ctx.set_zoom_factor(zoom);
+        frame_at_scale(&ctx, &mut app, bounds, vec![], scale);
+        let output = frame_at_scale(&ctx, &mut app, bounds, vec![], scale);
+        let text = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| {
+                    let Shape::Text(text) = &shape.shape else {
+                        return None;
+                    };
+                    let rect = text.visual_bounding_rect();
+                    let x = if right {
+                        bounds.right() - rect.center().x
+                    } else {
+                        rect.center().x
+                    };
+                    (text.galley.text() == label
+                        && (x < width || rect.top() > bounds.bottom() - 24.)
+                        && shape.clip_rect.contains_rect(rect))
+                    .then_some(&text.galley)
+                })
+                .unwrap_or_else(|| panic!("{label} clipped at zoom {zoom}, scale {scale}"))
+        };
+        let size = |label: &str| text(label).job.sections[0].format.font_id.size;
+        let status = size(&format!("{:.0}%", zoom * 100.));
+        for label in [
+            "Visit 1",
+            "All day",
+            "...and 1 more",
+            long_title,
+            &when,
+            "Meeting 10",
+        ] {
+            assert_eq!(size(label), status, "{label} at zoom {zoom}");
+        }
+        assert!(text(long_title).elided);
+        assert!(!text(&when).elided);
+        assert!(size("📆 Upcoming Events") > status);
+    }
+}
+
+#[test]
 fn status_bar_tracks_live_calendar_zoom_on_scaled_displays() {
     let ctx = Context::default();
     let mut app = calendar(&ctx);
