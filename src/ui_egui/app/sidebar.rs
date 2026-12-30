@@ -2,8 +2,9 @@
 
 use super::CalendarApp;
 use crate::models::event::Event;
+use crate::ui_egui::theme::tinted_text;
 use crate::ui_egui::views::event_is_past;
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use egui::{Color32, RichText};
 
 impl CalendarApp {
@@ -34,16 +35,10 @@ impl CalendarApp {
         };
 
         // Build the panel - use exact_width to force our size
-        // Use a frame with no outer margin and no stroke to prevent gaps between panels
-        // Inner margin provides padding for content
         let panel_frame = egui::Frame::side_top_panel(&ctx.style())
+            .fill(self.active_theme.panel_tint())
             .outer_margin(egui::Margin::ZERO)
-            .inner_margin(egui::Margin {
-                left: 8.0,
-                right: 0.0, // No right margin - central panel will provide its padding
-                top: 8.0,
-                bottom: 8.0,
-            })
+            .inner_margin(egui::Margin::same(8.0))
             .stroke(egui::Stroke::NONE);
 
         let panel = if self.settings.my_day_position_right {
@@ -59,7 +54,7 @@ impl CalendarApp {
             .max_width(width)
             .default_width(width)
             .resizable(false) // Disable egui's resize, we'll handle it ourselves
-            .show_separator_line(false) // No separator line
+            .show_separator_line(true)
             .frame(panel_frame)
             .show(ctx, |ui| {
                 self.render_sidebar_content(ui);
@@ -132,7 +127,7 @@ impl CalendarApp {
                         egui::pos2(x, panel_rect.top()),
                         egui::pos2(x, panel_rect.bottom()),
                     ],
-                    egui::Stroke::new(2.0_f32, ctx.style().visuals.selection.bg_fill),
+                    egui::Stroke::new(2.0_f32, self.active_theme.today_border),
                 );
         }
 
@@ -153,13 +148,11 @@ impl CalendarApp {
             .show(ui, |ui| {
                 self.render_sidebar_mini_calendar(ui);
                 ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
+
                 super::set_panel_text_style(ui);
                 self.render_sidebar_today_agenda(ui);
                 ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
+
                 self.render_sidebar_upcoming_events(ui);
             });
     }
@@ -169,27 +162,25 @@ impl CalendarApp {
         let today = Local::now().date_naive();
         let viewing_date = self.current_date;
 
+        let heading = self
+            .active_theme
+            .accent_text(self.active_theme.panel_tint());
         // Header with month navigation
         ui.horizontal(|ui| {
-            if ui
-                .small_button("◀")
-                .on_hover_text("Previous month")
-                .clicked()
-            {
+            let previous = ui.small_button("◀").on_hover_text("Previous month");
+            if previous.clicked() {
                 self.current_date = shift_month(self.current_date, -1);
             }
 
-            // Center the month label between the arrows
-            let header = viewing_date.format("%B %Y").to_string();
-            let available_width = ui.available_width() - 20.0; // Reserve space for right arrow
-            ui.add_space(
-                (available_width
-                    - ui.text_style_height(&egui::TextStyle::Body) * header.len() as f32 * 0.5)
-                    .max(0.0)
-                    / 2.0,
-            );
+            // Leave equal space for the arrows at either end.
+            let width = ui.available_width() - previous.rect.width() - ui.spacing().item_spacing.x;
+            let format = if width < 104.0 { "%b %Y" } else { "%B %Y" };
+            let header = RichText::new(viewing_date.format(format).to_string()).color(heading);
             if ui
-                .selectable_label(false, RichText::new(&header).strong())
+                .add_sized(
+                    [width, previous.rect.height()],
+                    egui::SelectableLabel::new(false, header),
+                )
                 .on_hover_text("Go to today")
                 .clicked()
             {
@@ -197,74 +188,38 @@ impl CalendarApp {
                 self.focus_on_current_time_if_visible();
             }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("▶").on_hover_text("Next month").clicked() {
-                    self.current_date = shift_month(self.current_date, 1);
-                }
-            });
+            if ui.small_button("▶").on_hover_text("Next month").clicked() {
+                self.current_date = shift_month(self.current_date, 1);
+            }
         });
 
         ui.add_space(4.0);
+        if let Some(date) =
+            self.mini_calendar_grid(ui, viewing_date, today, self.active_theme.panel_tint())
+        {
+            self.current_date = date;
+            self.focus_on_current_time_if_visible();
+        }
+    }
 
-        // Day of week headers and calendar grid
-        let day_names = ["S", "M", "T", "W", "T", "F", "S"];
-
-        let available = ui.available_width();
-
-        egui::Grid::new("sidebar_mini_calendar")
-            .num_columns(7)
-            .spacing([1.0, 1.0])
-            .min_col_width(0.0) // Let columns be as small as needed
-            .max_col_width(available / 7.0) // Distribute available width
+    fn sidebar_heading(&self, ui: &mut egui::Ui, title: &str) {
+        let theme = &self.active_theme;
+        let fill = theme
+            .header_background
+            .lerp_to_gamma(theme.today_border, 0.09);
+        egui::Frame::none()
+            .fill(fill)
+            .rounding(4.0)
+            .inner_margin(egui::Margin::symmetric(5.0, 3.0))
             .show(ui, |ui| {
-                // Narrow sidebars still need two digits on one line at fractional scales.
-                ui.spacing_mut().button_padding.x = 1.5;
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                // Header row
-                for name in &day_names {
-                    ui.label(RichText::new(*name).small().weak());
-                }
-                ui.end_row();
-
-                // Calendar grid
-                let first_of_month = viewing_date.with_day(1).unwrap();
-                let start_weekday = first_of_month.weekday().num_days_from_sunday() as i64;
-                let grid_start = first_of_month - Duration::days(start_weekday);
-
-                let mut current = grid_start;
-                for _week in 0..6 {
-                    for _day in 0..7 {
-                        let is_current_month = current.month() == viewing_date.month();
-                        let is_today = current == today;
-                        let is_selected = current == self.current_date;
-
-                        let day_str = format!("{}", current.day());
-
-                        let text = if is_today {
-                            RichText::new(&day_str)
-                                .strong()
-                                .color(Color32::from_rgb(50, 150, 50))
-                        } else if !is_current_month {
-                            RichText::new(&day_str).weak()
-                        } else {
-                            RichText::new(&day_str)
-                        };
-
-                        if ui.selectable_label(is_selected, text).clicked() {
-                            self.current_date = current;
-                            self.focus_on_current_time_if_visible();
-                        }
-
-                        current += Duration::days(1);
-                    }
-                    ui.end_row();
-
-                    // Stop if we've shown enough weeks
-                    if current.month() != viewing_date.month() && current.day() > 7 {
-                        break;
-                    }
-                }
+                ui.set_min_width(ui.available_width());
+                ui.label(
+                    RichText::new(title)
+                        .strong()
+                        .color(tinted_text(theme.header_text, fill)),
+                );
             });
+        ui.add_space(4.0);
     }
 
     /// Render the selected day's agenda in the sidebar
@@ -281,8 +236,7 @@ impl CalendarApp {
         } else {
             format!("📅 {}", selected_date.format("%b %d"))
         };
-        ui.label(RichText::new(&header).strong());
-        ui.add_space(4.0);
+        self.sidebar_heading(ui, &header);
 
         let empty_msg = if is_today {
             "No events today"
@@ -317,8 +271,7 @@ impl CalendarApp {
     fn render_sidebar_upcoming_events(&mut self, ui: &mut egui::Ui) {
         let upcoming = std::mem::take(&mut self.frame_events.upcoming);
 
-        ui.label(RichText::new("📆 Upcoming Events").strong());
-        ui.add_space(4.0);
+        self.sidebar_heading(ui, "📆 Upcoming Events");
 
         if upcoming.is_empty() {
             ui.label(RichText::new("No upcoming events").weak().italics());
@@ -379,7 +332,11 @@ impl CalendarApp {
                 } else {
                     event.start.format("%H:%M").to_string()
                 };
-                ui.add(egui::Label::new(RichText::new(&time_str).weak().small()).truncate());
+                let ink = tinted_text(
+                    self.active_theme.text_secondary,
+                    self.active_theme.panel_tint(),
+                );
+                ui.add(egui::Label::new(RichText::new(&time_str).color(ink).small()).truncate());
             });
         });
         ui.add_space(2.0);

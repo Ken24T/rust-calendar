@@ -5,9 +5,7 @@ use super::utils::{get_full_day_names, get_short_day_names};
 use super::week_shared::{format_short_date, TIME_LABEL_WIDTH};
 use crate::models::settings::Settings;
 use chrono::{Datelike, Local, NaiveDate, Weekday};
-use egui::{
-    Align, Align2, Color32, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2,
-};
+use egui::{Align, Align2, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 const COLUMN_SPACING: f32 = 1.0;
 const HEADER_HEIGHT: f32 = 48.0;
@@ -58,13 +56,7 @@ impl<'a> WeekColumns<'a> {
         .inner
     }
 
-    pub fn header(
-        &self,
-        ui: &mut Ui,
-        settings: &Settings,
-        palette: &DayStripPalette,
-        is_dark: bool,
-    ) {
+    pub fn header(&self, ui: &mut Ui, settings: &Settings, palette: &DayStripPalette) {
         // Pick a format for the whole row. A wrapped weekday would displace
         // its date, and only the year-first format includes a year here.
         let font = FontId::proportional(12.0);
@@ -84,28 +76,13 @@ impl<'a> WeekColumns<'a> {
             get_full_day_names(0)
         };
         let today = Local::now().date_naive();
-        let weekend = weekend_colour(palette.header_bg, is_dark);
         let gutter = self.row(ui, HEADER_HEIGHT, |ui, _, date| {
-            let is_today = date == today;
-            let background = if is_today {
-                palette.today_cell_bg
-            } else if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
-                weekend
+            let (background, ink, border) = if date == today {
+                (palette.accent, palette.on_accent, palette.accent)
             } else {
-                palette.header_bg
-            };
-            let (border, name_colour, date_colour) = if is_today {
-                (
-                    palette.accent_line,
-                    palette.today_text,
-                    palette.today_date_text,
-                )
-            } else {
-                (
-                    palette.strip_border,
-                    palette.header_text,
-                    palette.header_text,
-                )
+                let weekend = matches!(date.weekday(), Weekday::Sat | Weekday::Sun);
+                let (fill, ink) = palette.header(weekend);
+                (fill, ink, palette.strip_border)
             };
             let name = names[date.weekday().num_days_from_sunday() as usize];
             let frame = Frame::none()
@@ -119,16 +96,11 @@ impl<'a> WeekColumns<'a> {
                 |ui| {
                     frame.show(ui, |ui| {
                         ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new(name)
-                                    .font(font.clone())
-                                    .color(name_colour)
-                                    .strong(),
-                            );
+                            ui.label(RichText::new(name).font(font.clone()).color(ink).strong());
                             ui.label(
                                 RichText::new(format_short_date(date, date_format))
                                     .size(11.0)
-                                    .color(date_colour),
+                                    .color(ink),
                             )
                             .on_hover_ui(|ui| {
                                 ui.label(date.format("%A, %d %B %Y").to_string());
@@ -148,14 +120,4 @@ impl<'a> WeekColumns<'a> {
             );
         }
     }
-}
-
-fn weekend_colour(header: Color32, is_dark: bool) -> Color32 {
-    let factor = if is_dark { 1.15 } else { 0.92 };
-    let channel = |value: u8| (f32::from(value) * factor).min(255.0) as u8;
-    Color32::from_rgb(
-        channel(header.r()),
-        channel(header.g()),
-        channel(header.b()),
-    )
 }

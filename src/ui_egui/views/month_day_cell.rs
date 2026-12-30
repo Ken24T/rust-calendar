@@ -119,22 +119,11 @@ impl MonthView {
         if response.hovered() {
             ui.painter()
                 .rect_stroke(rect, 2.0, Stroke::new(2.0_f32, palette.hover_border));
-            ui.painter().rect_filled(
-                rect,
-                2.0,
-                Color32::from_rgba_unmultiplied(100, 150, 200, 30),
-            );
+            ui.painter().rect_filled(rect, 2.0, palette.hover_overlay);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
         // Day number label - clickable to switch to day view
-        let day_text = format!("{}", day);
-        let text_color = if is_today {
-            palette.today_text
-        } else {
-            palette.text
-        };
-
         // Define clickable area for the day number (don't allocate, just check pointer)
         let day_number_rect = Rect::from_min_size(
             Pos2::new(rect.left() + 2.0, rect.top() + 2.0),
@@ -145,21 +134,30 @@ impl MonthView {
         let day_number_hovered = pointer_pos.is_some_and(|pos| day_number_rect.contains(pos));
         let day_number_clicked = response.clicked() && day_number_hovered;
 
+        // Keep the badge inside the date row and leave the larger click target intact.
+        let badge = day_number_rect.shrink2(egui::vec2(2.0, 0.5));
+        let text_color = if is_today {
+            ui.painter().rect_filled(badge, 6.0, palette.today_border);
+            palette.badge_text
+        } else {
+            palette.text
+        };
+
         // Underline on hover to indicate clickability
         if day_number_hovered {
             ui.painter().line_segment(
                 [
-                    Pos2::new(rect.left() + 5.0, rect.top() + 18.0),
-                    Pos2::new(rect.left() + 25.0, rect.top() + 18.0),
+                    badge.left_bottom() + egui::vec2(3.0, -2.0),
+                    badge.right_bottom() - egui::vec2(3.0, 2.0),
                 ],
                 Stroke::new(1.0_f32, text_color),
             );
         }
 
         ui.painter().text(
-            Pos2::new(rect.left() + 5.0, rect.top() + 5.0),
-            egui::Align2::LEFT_TOP,
-            &day_text,
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            day.to_string(),
             egui::FontId::proportional(14.0),
             text_color,
         );

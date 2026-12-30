@@ -5,6 +5,7 @@ pub(super) mod wayland;
 
 use super::colors::CardColors;
 use crate::services::countdown::CountdownCardState;
+use crate::ui_egui::theme::{luminance, readable};
 use chrono::{DateTime, Local};
 use egui::{
     pos2, vec2, Color32, Frame, Galley, Painter, Pos2, Rect, Response, TextStyle, Ui, Vec2,
@@ -202,26 +203,6 @@ pub(super) fn card(
             placement(pointer, size, screen).min,
             Frame::popup(ui.style()),
         );
-    }
-}
-
-fn luminance(color: Color32) -> f32 {
-    let rgb = egui::Rgba::from(color);
-    0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
-}
-
-/// The card's large number may use a lower contrast than small text can tolerate.
-fn readable(preferred: Color32, background: Color32) -> Color32 {
-    const MIN_CONTRAST: f32 = 4.5;
-    let preferred = preferred.to_opaque();
-    let fg = luminance(preferred);
-    let bg = luminance(background);
-    if (bg.max(fg) + 0.05) / (bg.min(fg) + 0.05) >= MIN_CONTRAST {
-        preferred
-    } else if (bg + 0.05) / 0.05 >= MIN_CONTRAST {
-        Color32::BLACK
-    } else {
-        Color32::WHITE
     }
 }
 

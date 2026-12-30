@@ -1,5 +1,5 @@
 use chrono::{Datelike, Local, NaiveDate};
-use egui::{Color32, Margin, Sense, Stroke, Vec2};
+use egui::{Margin, Sense, Stroke, Vec2};
 use std::collections::HashSet;
 
 use super::palette::{CalendarCellPalette, DayStripPalette};
@@ -47,16 +47,6 @@ pub enum MonthViewAction {
     SwitchToDefaultView(NaiveDate),
     /// Create event from template (template_id, date)
     CreateFromTemplate(i64, NaiveDate),
-}
-
-/// Blend header color for weekend columns (slightly darker/lighter)
-fn blend_header_weekend(header_bg: Color32, is_dark: bool) -> Color32 {
-    let factor = if is_dark { 1.15 } else { 0.92 };
-    Color32::from_rgb(
-        ((header_bg.r() as f32 * factor).min(255.0)) as u8,
-        ((header_bg.g() as f32 * factor).min(255.0)) as u8,
-        ((header_bg.b() as f32 * factor).min(255.0)) as u8,
-    )
 }
 
 pub struct MonthView;
@@ -130,13 +120,7 @@ impl MonthView {
                 for (idx, day) in day_names.iter().enumerate() {
                     let weekday = (settings.first_day_of_week as usize + idx) % 7;
                     let is_weekend = weekday == 0 || weekday == 6;
-                    let header_bg = if is_weekend {
-                        // Slightly darker/lighter for weekend headers
-                        blend_header_weekend(day_strip_palette.header_bg, theme.is_dark)
-                    } else {
-                        day_strip_palette.header_bg
-                    };
-                    let text_color = day_strip_palette.header_text;
+                    let (header_bg, text_color) = day_strip_palette.header(is_weekend);
 
                     ui.allocate_ui_with_layout(
                         Vec2::new(col_width, 30.0),
@@ -223,14 +207,14 @@ impl MonthView {
                                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                                 |ui| {
                                     egui::Frame::none()
-                                        .fill(palette.empty_bg)
+                                        .fill(theme.panel_tint())
                                         .rounding(egui::Rounding::same(4.0))
                                         .inner_margin(Margin::symmetric(2.0, 4.0))
                                         .show(ui, |ui| {
                                             ui.label(
                                                 egui::RichText::new(format!("{}", week_num))
                                                     .size(11.0)
-                                                    .color(palette.text.gamma_multiply(0.7)),
+                                                    .color(theme.accent_text(theme.panel_tint())),
                                             );
                                         });
                                 },

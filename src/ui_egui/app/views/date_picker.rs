@@ -26,10 +26,19 @@ impl CalendarApp {
             .auto_sized()
             .open(&mut is_open)
             .show(ctx, |ui| {
-                ui.set_max_width(220.0);
+                ui.set_width(240.0);
                 self.render_date_picker_header(ui, viewing_date, today);
                 ui.separator();
-                self.render_date_picker_grid(ui, viewing_date, today);
+                if let Some(date) = self.mini_calendar_grid(
+                    ui,
+                    viewing_date,
+                    today,
+                    self.active_theme.app_background,
+                ) {
+                    self.current_date = date;
+                    self.state.date_picker_state.close();
+                    self.focus_on_current_time_if_visible();
+                }
                 ui.separator();
 
                 // Quick actions
@@ -55,6 +64,7 @@ impl CalendarApp {
         today: NaiveDate,
     ) {
         ui.horizontal(|ui| {
+            let width = ui.available_width();
             if ui
                 .small_button("◀◀")
                 .on_hover_text("Previous year")
@@ -72,19 +82,21 @@ impl CalendarApp {
                 self.state.date_picker_state.viewing_date = Some(shift_month(viewing_date, -1));
             }
 
-            ui.with_layout(
-                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                |ui| {
-                    let header = format!("{}", viewing_date.format("%B %Y"));
-                    if ui
-                        .selectable_label(false, &header)
-                        .on_hover_text("Click to go to today")
-                        .clicked()
-                    {
-                        self.state.date_picker_state.viewing_date = Some(today);
-                    }
-                },
+            let middle = 2.0 * ui.available_width() - width;
+            let title = egui::RichText::new(viewing_date.format("%B %Y").to_string()).color(
+                self.active_theme
+                    .accent_text(self.active_theme.app_background),
             );
+            if ui
+                .add_sized(
+                    [middle, ui.spacing().interact_size.y],
+                    egui::SelectableLabel::new(false, title),
+                )
+                .on_hover_text("Click to go to today")
+                .clicked()
+            {
+                self.state.date_picker_state.viewing_date = Some(today);
+            }
 
             if ui.small_button("▶").on_hover_text("Next month").clicked() {
                 self.state.date_picker_state.viewing_date = Some(shift_month(viewing_date, 1));
@@ -97,68 +109,72 @@ impl CalendarApp {
         });
     }
 
-    /// Day-of-week headers and 6-row calendar grid.
-    fn render_date_picker_grid(
-        &mut self,
+    /// The sidebar and Go to Date share a filled selection. Keep today's
+    /// outline visible when the user is looking at another date.
+    fn mini_calendar_day(
+        &self,
         ui: &mut egui::Ui,
-        viewing_date: NaiveDate,
+        date: NaiveDate,
+        month: NaiveDate,
         today: NaiveDate,
-    ) {
-        let day_names = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+        size: egui::Vec2,
+    ) -> bool {
+        let selected = date == self.current_date;
+        let mut text = egui::RichText::new(date.day().to_string());
+        if !selected && date.month() != month.month() && date != today {
+            text = text.weak();
+        }
+        let response = ui.add_sized(size, egui::SelectableLabel::new(selected, text));
+        if date == today && !selected {
+            ui.painter().rect_stroke(
+                response.rect,
+                3.,
+                egui::Stroke::new(1.5_f32, self.active_theme.today_border),
+            );
+        }
+        response.clicked()
+    }
 
-        egui::Grid::new("date_picker_grid")
+    /// Give each date the same target width, including on a narrow sidebar.
+    pub(in crate::ui_egui::app) fn mini_calendar_grid(
+        &self,
+        ui: &mut egui::Ui,
+        month: NaiveDate,
+        today: NaiveDate,
+        background: egui::Color32,
+    ) -> Option<NaiveDate> {
+        let heading = self.active_theme.accent_text(background);
+        let width = ((ui.available_width() - 6.0) / 7.0).floor();
+        let size = egui::vec2(width, ui.spacing().interact_size.y);
+        let first = month.with_day(1).unwrap();
+        let mut date =
+            first - chrono::Duration::days(first.weekday().num_days_from_sunday().into());
+        let mut chosen = None;
+        egui::Grid::new("mini_calendar")
             .num_columns(7)
-            .spacing([4.0, 2.0])
-            .min_col_width(24.0)
+            .spacing([1.0, 1.0])
+            .min_col_width(width)
             .show(ui, |ui| {
-                // Header row
-                for name in &day_names {
-                    ui.label(egui::RichText::new(*name).small().strong());
+                ui.spacing_mut().button_padding.x = 1.5;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                self.active_theme.navigation_selection(ui);
+                for name in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] {
+                    let label = egui::RichText::new(name).small().color(heading);
+                    ui.add_sized(size, egui::Label::new(label));
                 }
                 ui.end_row();
 
-                // Calendar grid
-                let first_of_month = viewing_date.with_day(1).unwrap();
-                let start_weekday = first_of_month.weekday().num_days_from_sunday() as i64;
-
-                // Start from the Sunday before the first of the month
-                let grid_start = first_of_month - chrono::Duration::days(start_weekday);
-
-                let mut current = grid_start;
                 for _week in 0..6 {
                     for _day in 0..7 {
-                        let is_current_month = current.month() == viewing_date.month();
-                        let is_today = current == today;
-                        let is_selected = current == self.current_date;
-
-                        let day_str = format!("{}", current.day());
-
-                        let text = if is_today {
-                            egui::RichText::new(&day_str)
-                                .strong()
-                                .color(egui::Color32::from_rgb(50, 150, 50))
-                        } else if !is_current_month {
-                            egui::RichText::new(&day_str).weak()
-                        } else {
-                            egui::RichText::new(&day_str)
-                        };
-
-                        if ui.selectable_label(is_selected, text).clicked() {
-                            self.current_date = current;
-                            self.state.date_picker_state.close();
-                            self.focus_on_current_time_if_visible();
+                        if self.mini_calendar_day(ui, date, month, today, size) {
+                            chosen = Some(date);
                         }
-
-                        current += chrono::Duration::days(1);
+                        date += chrono::Duration::days(1);
                     }
                     ui.end_row();
-
-                    // Stop if we've gone past this month
-                    if current.month() != viewing_date.month() && current.day() > 7 {
-                        break;
-                    }
                 }
             });
+        chosen
     }
 }
 

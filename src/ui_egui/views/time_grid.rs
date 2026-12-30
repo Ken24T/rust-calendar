@@ -97,13 +97,14 @@ pub(super) fn render_time_grid(
                 interactions,
             ));
         });
+        ui.painter().rect_filled(gutter, 0.0, palette.gutter_bg);
         if time.minute() == 0 {
             ui.painter().text(
                 gutter.right_center() - egui::vec2(5.0, 0.0),
                 Align2::RIGHT_CENTER,
                 format!("{:02}:00", time.hour()),
                 FontId::proportional(12.0),
-                Color32::GRAY,
+                palette.hour_text,
             );
         }
     });

@@ -1,6 +1,6 @@
 //! Day view time label, background and event bars.
 use chrono::{Local, Timelike};
-use egui::{Color32, CursorIcon, Pos2, Sense, Stroke, Vec2};
+use egui::{CursorIcon, Pos2, Sense, Stroke, Vec2};
 
 use super::day_context_menu::render_slot_context_menu;
 use super::day_event_rendering;
@@ -33,13 +33,15 @@ impl DayView {
                 Vec2::new(50.0, Self::SLOT_HEIGHT),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
+                    ui.painter()
+                        .rect_filled(ui.max_rect(), 0.0, palette.gutter_bg);
                     if is_hour_start {
                         let time_str = format!("{:02}:00", hour);
                         ui.add_space(5.0);
                         ui.label(
                             egui::RichText::new(time_str)
                                 .size(12.0)
-                                .color(Color32::GRAY),
+                                .color(palette.hour_text),
                         );
                     }
                 },
@@ -63,13 +65,7 @@ impl DayView {
 
             // Background - highlight current time slot with a subtle tint
             let bg_color = if is_current_time_slot {
-                let highlight = Color32::from_rgba_unmultiplied(100, 180, 255, 25);
-                let base = if is_hour_start { hour_bg } else { regular_bg };
-                Color32::from_rgb(
-                    ((base.r() as u16 * 230 + highlight.r() as u16 * 25) / 255) as u8,
-                    ((base.g() as u16 * 230 + highlight.g() as u16 * 25) / 255) as u8,
-                    ((base.b() as u16 * 230 + highlight.b() as u16 * 25) / 255) as u8,
-                )
+                palette.current_bg
             } else if is_hour_start {
                 hour_bg
             } else {

@@ -9,42 +9,27 @@
 
 use super::state::ViewType;
 use super::CalendarApp;
+use crate::ui_egui::theme::tinted_text;
 use chrono::{Datelike, Duration};
 use egui::{Color32, RichText, Sense};
 
-/// Get theme-aware secondary text color
-fn secondary_text_color(is_dark: bool) -> Color32 {
-    if is_dark {
-        Color32::from_gray(160)
-    } else {
-        Color32::from_gray(100)
-    }
-}
-
-/// Get theme-aware hint text color
-fn hint_text_color(is_dark: bool) -> Color32 {
-    if is_dark {
-        Color32::from_gray(140)
-    } else {
-        Color32::from_gray(110)
-    }
-}
-
-/// Get theme-aware separator color
-fn separator_color(is_dark: bool) -> Color32 {
-    if is_dark {
-        Color32::from_gray(80)
-    } else {
-        Color32::from_gray(180)
-    }
-}
-
 impl CalendarApp {
+    fn status_text(&self) -> Color32 {
+        tinted_text(
+            self.active_theme.text_secondary,
+            self.active_theme.panel_tint(),
+        )
+    }
+
+    fn status_accent(&self) -> Color32 {
+        self.active_theme
+            .accent_text(self.active_theme.panel_tint())
+    }
+
     /// Render the status bar at the bottom of the window
     pub(super) fn render_status_bar(&mut self, ctx: &egui::Context) {
-        let is_dark = self.active_theme.is_dark;
-
         egui::TopBottomPanel::bottom("status_bar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(self.active_theme.panel_tint()))
             .exact_height(24.0)
             .show(ctx, |ui| {
                 super::set_panel_text_style(ui);
@@ -53,19 +38,19 @@ impl CalendarApp {
                     if width < 840.0 {
                         ui.spacing_mut().item_spacing.x = 4.0;
                     }
-                    self.render_status_left(ui, is_dark, width);
+                    self.render_status_left(ui, width);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.render_status_right(ui, is_dark);
+                        self.render_status_right(ui);
                     });
                 });
             });
     }
 
     /// Render left side of status bar: view indicator, date, event counts
-    fn render_status_left(&mut self, ui: &mut egui::Ui, is_dark: bool, width: f32) {
-        let secondary_color = secondary_text_color(is_dark);
-        let sep_color = separator_color(is_dark);
+    fn render_status_left(&mut self, ui: &mut egui::Ui, width: f32) {
+        let secondary_color = self.status_text();
+        let sep_color = self.active_theme.day_border;
 
         // View indicator
         let view_name = match self.current_view {
@@ -74,7 +59,7 @@ impl CalendarApp {
             ViewType::WorkWeek => "💼 Work Week",
             ViewType::Month => "📅 Month",
         };
-        ui.label(RichText::new(view_name).small());
+        ui.label(RichText::new(view_name).small().color(self.status_accent()));
 
         ui.separator();
 
@@ -137,7 +122,7 @@ impl CalendarApp {
     }
 
     /// Render the current zoom, save status, next event and dialog close hint
-    fn render_status_right(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+    fn render_status_right(&mut self, ui: &mut egui::Ui) {
         // Allocate essential information from the right edge first. A long
         // sync message or event title must never cover the date or search.
         // Use the live calendar zoom so previews and cancellation are visible
@@ -146,13 +131,13 @@ impl CalendarApp {
         ui.label(RichText::new(format!("{zoom:.0}%")).small())
             .on_hover_text("Calendar zoom\nCtrl++ to zoom in, Ctrl+− to zoom out, Ctrl+0 to reset");
         ui.separator();
-        self.render_save_status(ui, is_dark);
+        self.render_save_status(ui, self.active_theme.is_dark);
         ui.separator();
-        self.render_calendar_sync_status(ui, is_dark);
+        self.render_calendar_sync_status(ui, self.active_theme.is_dark);
 
         if ui.available_width() > 120.0 {
             ui.separator();
-            self.render_next_event(ui, is_dark);
+            self.render_next_event(ui);
         }
         self.render_dialog_close_hint(ui);
     }
@@ -173,7 +158,7 @@ impl CalendarApp {
         let galley = ui.painter().layout_no_wrap(
             "Esc: Close".to_owned(),
             egui::TextStyle::Small.resolve(ui.style()),
-            hint_text_color(self.active_theme.is_dark),
+            self.status_text(),
         );
         let gap = ui.spacing().item_spacing.x;
         if galley.size().x + 2.0 * gap <= ui.available_width() {
@@ -201,23 +186,27 @@ impl CalendarApp {
 
         if countdown_dirty {
             // Unsaved changes
-            let response = ui.label(RichText::new("● Unsaved").small().color(unsaved_color));
+            let response = ui.label(
+                RichText::new("● Unsaved")
+                    .small()
+                    .color(tinted_text(unsaved_color, self.active_theme.panel_tint())),
+            );
             response.on_hover_text("There are unsaved changes");
         } else {
             // All saved
-            let response = ui.label(RichText::new("✔ Saved").small().color(saved_color));
+            let response = ui.label(
+                RichText::new("✔ Saved")
+                    .small()
+                    .color(tinted_text(saved_color, self.active_theme.panel_tint())),
+            );
             response.on_hover_text("All changes saved");
         }
     }
 
     /// Render calendar sync scheduler status and next-run countdown.
     fn render_calendar_sync_status(&self, ui: &mut egui::Ui, is_dark: bool) {
-        let neutral_color = secondary_text_color(is_dark);
-        let info_color = if is_dark {
-            Color32::from_rgb(110, 180, 255)
-        } else {
-            Color32::from_rgb(50, 110, 190)
-        };
+        let neutral_color = self.status_text();
+        let info_color = self.status_accent();
         let error_color = if is_dark {
             Color32::from_rgb(255, 150, 150)
         } else {
@@ -236,7 +225,7 @@ impl CalendarApp {
             };
 
             let color = if self.calendar_sync_status_is_error {
-                error_color
+                tinted_text(error_color, self.active_theme.panel_tint())
             } else {
                 info_color
             };
@@ -255,15 +244,9 @@ impl CalendarApp {
     }
 
     /// Render next upcoming event with countdown
-    fn render_next_event(&self, ui: &mut egui::Ui, is_dark: bool) {
-        // Theme-aware accent color for next event
-        let accent_color = if is_dark {
-            Color32::from_rgb(100, 180, 255)
-        } else {
-            Color32::from_rgb(40, 100, 180)
-        };
-        let muted_color = secondary_text_color(is_dark);
-
+    fn render_next_event(&self, ui: &mut egui::Ui) {
+        let accent_color = self.status_accent();
+        let muted_color = self.status_text();
         if let Some((title, duration)) = &self.frame_events.next {
             let countdown = format_duration_short(*duration);
             let truncated_title = short_title(title);

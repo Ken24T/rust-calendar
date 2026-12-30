@@ -1,6 +1,6 @@
 //! Week and Work Week grid lines, backgrounds and appointment bars.
 use chrono::{Datelike, Local, Timelike};
-use egui::{Color32, CursorIcon, Pos2, Sense, Stroke, Vec2};
+use egui::{CursorIcon, Pos2, Sense, Stroke, Vec2};
 
 use super::event_rendering::{render_event_continuation, render_event_in_cell};
 use super::palette::TimeGridPalette;
@@ -40,7 +40,9 @@ pub(super) fn render_time_cell(
     let is_current_time_slot = is_today && now >= time && now < slot_end;
 
     // Background color selection with current time highlight
-    let base_bg = if is_today {
+    let bg_color = if is_current_time_slot {
+        palette.current_bg
+    } else if is_today {
         palette.today_bg
     } else if is_weekend {
         palette.weekend_bg
@@ -48,16 +50,6 @@ pub(super) fn render_time_cell(
         palette.regular_bg
     };
 
-    let bg_color = if is_current_time_slot {
-        // Blend with a soft highlight color (light blue/cyan tint)
-        Color32::from_rgb(
-            ((base_bg.r() as u16 * 230 + 100 * 25) / 255) as u8,
-            ((base_bg.g() as u16 * 230 + 180 * 25) / 255) as u8,
-            ((base_bg.b() as u16 * 230 + 255 * 25) / 255) as u8,
-        )
-    } else {
-        base_bg
-    };
     ui.painter().rect_filled(rect, 0.0, bg_color);
 
     // Horizontal grid line

@@ -73,7 +73,10 @@ impl CalendarApp {
             }
 
             // Clickable heading - double-click to go to today
-            let heading_response = ui.heading(self.current_date.format("%B %Y").to_string());
+            let heading_response = ui.heading(
+                egui::RichText::new(self.current_date.format("%B %Y").to_string())
+                    .color(self.active_theme.accent_text(ui.visuals().panel_fill)),
+            );
             if heading_response.double_clicked() {
                 self.jump_to_today();
             }
@@ -110,6 +113,7 @@ impl CalendarApp {
                 ui.separator();
 
                 // View type buttons with keyboard shortcuts
+                self.active_theme.navigation_selection(ui);
                 ui.label("View:");
                 if ui
                     .selectable_label(self.current_view == ViewType::Day, "Day")

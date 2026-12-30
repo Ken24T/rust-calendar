@@ -6,15 +6,18 @@ use egui::Context;
 
 impl CalendarApp {
     pub(super) fn render_menu_bar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
-                self.render_file_menu(ui, ctx);
-                self.render_edit_menu(ui);
-                self.render_view_menu(ui, ctx);
-                self.render_events_menu(ui);
-                self.render_help_menu(ui);
+        egui::TopBottomPanel::top("menu_bar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(self.active_theme.menu_fill()))
+            .show(ctx, |ui| {
+                self.active_theme.style_menu(ui.visuals_mut());
+                egui::menu::bar(ui, |ui| {
+                    self.render_file_menu(ui, ctx);
+                    self.render_edit_menu(ui);
+                    self.render_view_menu(ui, ctx);
+                    self.render_events_menu(ui);
+                    self.render_help_menu(ui);
+                });
             });
-        });
     }
 
     fn render_file_menu(&mut self, ui: &mut egui::Ui, ctx: &Context) {

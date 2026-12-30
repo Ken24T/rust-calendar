@@ -1,17 +1,11 @@
 use super::{event_is_past, event_rendering::parse_color};
 use crate::models::event::Event;
-use crate::ui_egui::theme::CalendarTheme;
+use crate::ui_egui::theme::{tinted_text, CalendarTheme};
 use chrono::{DateTime, Local};
 use egui::Color32;
 
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
-}
-
-fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let lerp = |c1: u8, c2: u8| -> u8 { ((c1 as f32 * (1.0 - t)) + (c2 as f32 * t)).round() as u8 };
-    Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
 }
 
 /// Colours shared by all-day ribbons and Month event bars.
@@ -60,6 +54,8 @@ pub(crate) struct CalendarCellPalette {
     pub today_border: Color32,
     pub text: Color32,
     pub today_text: Color32,
+    pub badge_text: Color32,
+    pub hover_overlay: Color32,
     pub hover_border: Color32,
 }
 
@@ -72,8 +68,10 @@ impl CalendarCellPalette {
             empty_bg: theme.calendar_background,
             border: theme.day_border,
             today_border: theme.today_border,
-            text: theme.text_primary,
-            today_text: theme.text_primary,
+            text: tinted_text(theme.text_primary, theme.day_background),
+            today_text: tinted_text(theme.text_primary, theme.today_background),
+            badge_text: theme.on_accent(),
+            hover_overlay: with_alpha(theme.today_border, 22),
             hover_border: with_alpha(theme.today_border, if theme.is_dark { 160 } else { 120 }),
         }
     }
@@ -81,54 +79,49 @@ impl CalendarCellPalette {
 
 #[derive(Clone, Copy)]
 pub(crate) struct DayStripPalette {
-    #[allow(dead_code)]
     pub strip_bg: Color32,
     pub strip_border: Color32,
-    pub accent_line: Color32,
-    #[allow(dead_code)]
-    pub cell_bg: Color32,
-    #[allow(dead_code)]
-    pub weekend_cell_bg: Color32,
-    pub today_cell_bg: Color32,
-    #[allow(dead_code)]
-    pub text: Color32,
-    #[allow(dead_code)]
-    pub date_text: Color32,
-    pub today_text: Color32,
-    pub today_date_text: Color32,
-    pub badge_bg: Color32,
-    pub badge_text: Color32,
+    pub accent: Color32,
+    pub on_accent: Color32,
     pub header_bg: Color32,
     pub header_text: Color32,
+    weekend_bg: Color32,
+    weekend_text: Color32,
 }
 
 impl DayStripPalette {
     pub fn from_theme(theme: &CalendarTheme) -> Self {
+        let weekend_bg = theme
+            .header_background
+            .lerp_to_gamma(theme.today_border, 0.11);
         Self {
-            strip_bg: blend(theme.app_background, theme.calendar_background, 0.5),
+            strip_bg: theme
+                .header_background
+                .lerp_to_gamma(theme.day_background, 0.45),
             strip_border: theme.day_border,
-            accent_line: theme.today_border,
-            cell_bg: theme.day_background,
-            weekend_cell_bg: theme.weekend_background,
-            today_cell_bg: theme.today_background,
-            text: theme.text_primary,
-            date_text: theme.text_secondary,
-            today_text: theme.text_primary,
-            today_date_text: theme.text_secondary,
-            badge_bg: theme.today_border,
-            badge_text: if theme.is_dark {
-                Color32::from_rgb(20, 20, 20)
-            } else {
-                Color32::from_rgb(245, 245, 245)
-            },
+            accent: theme.today_border,
+            on_accent: theme.on_accent(),
             header_bg: theme.header_background,
-            header_text: theme.header_text,
+            header_text: tinted_text(theme.header_text, theme.header_background),
+            weekend_bg,
+            weekend_text: tinted_text(theme.header_text, weekend_bg),
+        }
+    }
+
+    pub fn header(&self, weekend: bool) -> (Color32, Color32) {
+        if weekend {
+            (self.weekend_bg, self.weekend_text)
+        } else {
+            (self.header_bg, self.header_text)
         }
     }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct TimeGridPalette {
+    pub gutter_bg: Color32,
+    pub hour_text: Color32,
+    pub current_bg: Color32,
     pub hour_bg: Color32,
     pub regular_bg: Color32,
     pub weekend_bg: Color32,
@@ -143,7 +136,14 @@ impl TimeGridPalette {
     pub fn from_theme(theme: &CalendarTheme) -> Self {
         let divider = with_alpha(theme.day_border, 220);
         Self {
-            hour_bg: blend(theme.calendar_background, theme.day_background, 0.4),
+            gutter_bg: theme.panel_tint(),
+            hour_text: tinted_text(theme.text_secondary, theme.panel_tint()),
+            current_bg: theme
+                .today_background
+                .lerp_to_gamma(theme.today_border, 0.12),
+            hour_bg: theme
+                .day_background
+                .lerp_to_gamma(theme.today_border, 0.035),
             regular_bg: theme.day_background,
             weekend_bg: theme.weekend_background,
             today_bg: theme.today_background,
@@ -152,5 +152,27 @@ impl TimeGridPalette {
             divider,
             hover_overlay: with_alpha(theme.today_border, if theme.is_dark { 80 } else { 50 }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_views_follow_a_custom_accent() {
+        let mut theme = CalendarTheme::light();
+        let original = TimeGridPalette::from_theme(&theme);
+        theme.today_border = Color32::from_rgb(28, 110, 55);
+        let grid = TimeGridPalette::from_theme(&theme);
+        let month = CalendarCellPalette::from_theme(&theme);
+        let strip = DayStripPalette::from_theme(&theme);
+        assert_ne!(grid.current_bg, original.current_bg);
+        assert_ne!(grid.hover_overlay, original.hover_overlay);
+        assert_ne!(strip.header(true), strip.header(false));
+        assert_eq!(strip.accent, month.today_border);
+        assert_eq!(strip.on_accent, month.badge_text);
+        assert_eq!(grid.regular_bg, theme.day_background);
+        assert_eq!(grid.today_bg, theme.today_background);
     }
 }

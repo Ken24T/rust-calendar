@@ -3,6 +3,9 @@
 //! Defines the CalendarTheme structure and provides conversion functions
 //! between egui::Color32 and the database color format.
 
+mod surfaces;
+pub(crate) use surfaces::{luminance, readable, tinted_text};
+
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
@@ -231,20 +234,7 @@ impl CalendarTheme {
             egui::Visuals::light()
         };
 
-        // Customize visuals based on our theme
-        visuals.window_fill = self.app_background;
-        visuals.panel_fill = self.app_background;
-        visuals.extreme_bg_color = self.app_background; // Prevents black gaps between panels
-
-        // Override widget colors to match our theme
-        visuals.widgets.noninteractive.bg_fill = self.day_background;
-        visuals.widgets.inactive.bg_fill = self.day_background;
-        visuals.widgets.hovered.bg_fill = self.today_background;
-        visuals.widgets.active.bg_fill = self.today_background;
-
-        // Set text colors
-        visuals.override_text_color = Some(self.text_primary);
-
+        self.style_surfaces(&mut visuals);
         ctx.set_visuals(visuals);
 
         // Floating dialogs need clearance around headings and actions.

@@ -68,12 +68,7 @@ impl DayView {
             strip_ui.horizontal(|row_ui| {
                 row_ui.vertical(|text_ui| {
                     let heading_color = if is_today {
-                        day_strip_palette.today_text
-                    } else {
-                        day_strip_palette.header_text
-                    };
-                    let date_color = if is_today {
-                        day_strip_palette.today_date_text
+                        theme.accent_text(day_strip_palette.header_bg)
                     } else {
                         day_strip_palette.header_text
                     };
@@ -87,7 +82,7 @@ impl DayView {
                     text_ui.label(
                         egui::RichText::new(&date_label)
                             .size(14.0)
-                            .color(date_color),
+                            .color(day_strip_palette.header_text),
                     );
                 });
 
@@ -98,13 +93,13 @@ impl DayView {
                         today_ui.set_width(remaining_width);
                         if is_today {
                             egui::Frame::none()
-                                .fill(day_strip_palette.badge_bg)
+                                .fill(day_strip_palette.accent)
                                 .rounding(egui::Rounding::same(10.0))
                                 .inner_margin(Margin::symmetric(12.0, 6.0))
                                 .show(today_ui, |badge_ui| {
                                     badge_ui.label(
                                         egui::RichText::new("Today")
-                                            .color(day_strip_palette.badge_text)
+                                            .color(day_strip_palette.on_accent)
                                             .size(12.0)
                                             .strong(),
                                     );
@@ -119,7 +114,7 @@ impl DayView {
         ui.painter().hline(
             header_rect.x_range(),
             header_rect.bottom(),
-            Stroke::new(1.0_f32, day_strip_palette.accent_line),
+            Stroke::new(1.0_f32, day_strip_palette.accent),
         );
 
         ui.add_space(8.0);

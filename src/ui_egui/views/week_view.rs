@@ -96,12 +96,12 @@ impl WeekView<'_> {
         let mut result = EventInteractionResult::default();
         let palette = DayStripPalette::from_theme(self.theme);
         let strip = Frame::none()
-            .fill(palette.header_bg)
+            .fill(palette.strip_bg)
             .rounding(10.0)
             .stroke(Stroke::new(1.0_f32, palette.strip_border))
             .inner_margin(Margin::symmetric(0.0, 10.0))
             .show(ui, |ui| {
-                columns.header(ui, self.settings, &palette, self.theme.is_dark);
+                columns.header(ui, self.settings, &palette);
                 if self.show_ribbon && !all_day.is_empty() {
                     result.merge(self.render_ribbon(
                         ui,
@@ -117,7 +117,7 @@ impl WeekView<'_> {
         ui.painter().hline(
             strip.x_range(),
             strip.bottom(),
-            Stroke::new(1.0_f32, palette.accent_line),
+            Stroke::new(1.0_f32, palette.accent),
         );
         ui.add_space(8.0);
 
