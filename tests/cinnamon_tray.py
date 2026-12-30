@@ -112,8 +112,7 @@ def exercise(app, db):
         db.execute("""UPDATE settings SET minimize_to_tray=1, prefer_xwayland=1,
                       show_countdown_cards=1, ui_scale_percent=120, countdown_scale_percent=100""")
         db.execute("""UPDATE countdown_settings SET display_mode='CategoryContainers',
-                      app_window_minimized=1, app_window_maximized=0, category_toolbars_hidden=1,
-                      app_window_x=82, app_window_y=23, app_window_width=1160, app_window_height=710""")
+                      app_window_minimized=1, app_window_maximized=0, category_toolbars_hidden=1""")
         db.execute("INSERT INTO countdown_categories(id, name) VALUES (2, 'Second')")
         for index, rect in enumerate(cards, start=1):
             db.execute("""UPDATE countdown_categories SET cards_only=1, container_x=?, container_y=?,
@@ -123,7 +122,14 @@ def exercise(app, db):
                           VALUES ('Same title','2090-01-01T00:00:00Z',?,?,?,?,?,1)""", (*rect, index))
 
     for mode in ["CategoryContainers", "IndividualWindows", "Container"]:
+        # Force a temporary fit on the 1080p display for one layout. Moves
+        # should survive the tray without overwriting the larger saved layout.
+        fitted = mode == "IndividualWindows"
+        original = (82, 23, 1541, 1190) if fitted else (82, 23, 1160, 710)
+        moves = [(212, 0), (81, 0)] if fitted else [(127, 99), (563, 181)]
         with db:
+            db.execute("""UPDATE countdown_settings SET app_window_x=?, app_window_y=?,
+                          app_window_width=?, app_window_height=?""", original)
             db.execute("""UPDATE countdown_settings SET display_mode=?, container_cards_only=1,
                           container_geometry_x=?, container_geometry_y=?,
                           container_geometry_width=?, container_geometry_height=?""", (mode, *cards[1]))
@@ -139,7 +145,9 @@ def exercise(app, db):
             expect(proc, expected, minimized=True)
             windows(proc, "root.unminimize(); root.activate(global.get_current_time()); return true;")
             expect(proc, expected)
-            for x, y in [(127, 99), (563, 181)]:
+            if fitted:
+                assert calendar_frame(proc)[3] < original[3]
+            for x, y in moves:
                 windows(proc, f"root.move_frame(true, {x}, {y}); return true;")
                 wait_for(proc, "calendar move", lambda: calendar_frame(proc)[:2] == [x, y])
                 moved = calendar_frame(proc)
@@ -176,8 +184,12 @@ def exercise(app, db):
                 print("Verified calendar and taskbar recovery after tray loss")
             tray(proc, "Exit")
             assert proc.wait(timeout=8) == 0
-        saved = db.execute("SELECT app_window_x, app_window_y FROM countdown_settings").fetchone()
-        assert [round(n) for n in saved] == moved[:2], (saved, moved)
+        saved = db.execute("""SELECT app_window_x, app_window_y, app_window_width, app_window_height
+                              FROM countdown_settings""").fetchone()
+        if fitted:
+            assert saved == original, (saved, original)
+        else:
+            assert [round(n) for n in saved[:2]] == moved[:2], (saved, moved)
 
 
 if __name__ == "__main__":

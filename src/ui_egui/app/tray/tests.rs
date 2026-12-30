@@ -71,6 +71,44 @@ fn x11_show_uses_the_last_desktop_position_and_ignores_the_remap_frame() {
 }
 
 #[test]
+fn x11_tray_keeps_moves_on_a_smaller_display_without_replacing_the_original_layout() {
+    use crate::services::countdown::CountdownCardGeometry;
+    let ctx = Context::default();
+    let (_dir, mut app) = test_app(&ctx, WindowBackend::X11);
+    let saved = CountdownCardGeometry {
+        x: 82.,
+        y: 23.,
+        width: 1541.,
+        height: 1190.,
+    };
+    app.context
+        .countdown_service_mut()
+        .update_app_window_geometry(saved);
+    app.state.pending_root_geometry = Some(saved);
+    let mut input = egui::RawInput::default();
+    let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+    root.monitor_size = Some(egui::vec2(1920., 1080.));
+    let moved = egui::Rect::from_min_size(egui::pos2(212., 6.), egui::vec2(1541., 1000.));
+    root.inner_rect = Some(moved);
+    root.outer_rect = Some(moved);
+    for _ in 0..5 {
+        let _ = ctx.run(input.clone(), |ctx| {
+            app.apply_pending_root_geometry(ctx);
+            app.capture_root_geometry(ctx);
+        });
+    }
+    app.hidden_to_tray = true;
+    let show = ctx.run(input, |ctx| app.request_main_window(ctx));
+    assert!(show.viewport_output[&ViewportId::ROOT]
+        .commands
+        .contains(&Command::OuterPosition(moved.min)));
+    assert_eq!(
+        app.context.countdown_service().app_window_geometry(),
+        Some(saved)
+    );
+}
+
+#[test]
 fn x11_show_leaves_display_recovery_and_ordinary_minimise_alone() {
     use crate::services::countdown::CountdownCardGeometry;
     let ctx = Context::default();

@@ -11,6 +11,8 @@ pub(super) struct RootPlacement {
     content_limit: Option<[i32; 2]>,
     zoom: Option<f32>,
     temporary: Option<CountdownCardGeometry>,
+    x11_normal: Option<CountdownCardGeometry>,
+    normal_after_remap: Option<CountdownCardGeometry>,
     settling: u8,
     maximization: Maximization,
 }
@@ -48,17 +50,18 @@ impl CalendarApp {
             return;
         }
         let service = self.context.countdown_service();
+        let normal = placement
+            .x11_normal
+            .or(placement.temporary)
+            .or_else(|| service.app_window_geometry());
         if service.app_window_maximized() {
             // Remapping can also discard the window manager's unmaximised
             // bounds. Apply them when the user returns to a normal window.
-            self.state.pending_root_geometry = service.app_window_geometry();
+            placement.normal_after_remap = normal;
             placement.maximization = Maximization::Initial;
         } else if self.state.pending_root_geometry.is_none() {
             // Let a display change queued while hidden take precedence.
-            if let Some(saved) = placement
-                .temporary
-                .or_else(|| service.app_window_geometry())
-            {
+            if let Some(saved) = normal {
                 let origin = egui::pos2(saved.x, saved.y) / ctx.zoom_factor();
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
             }
@@ -109,12 +112,18 @@ impl CalendarApp {
         #[cfg(not(target_os = "linux"))]
         let content_limit = None;
         let pending = self.state.pending_root_geometry.take();
+        let remapped = placement.normal_after_remap.take();
         if pending.is_none()
             && previous_display == Some(display)
             && placement.content_limit == content_limit
         {
+            if let Some(normal) = remapped {
+                self.send_root_geometry(ctx, scale_rect(normal, zoom.recip()));
+            }
             return;
         }
+        // A change of display supersedes measurements on the old layout.
+        placement.x11_normal = None;
         placement.content_limit = content_limit;
         // A new profile has no saved position. A Wayland compositor can
         // also report the monitor for the first time after the initial frame.
@@ -162,6 +171,10 @@ impl CalendarApp {
         if requested.is_none() && target == saved {
             return;
         }
+        self.send_root_geometry(ctx, target);
+    }
+
+    fn send_root_geometry(&mut self, ctx: &egui::Context, target: CountdownCardGeometry) {
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
             target.width,
             target.height,
@@ -172,7 +185,7 @@ impl CalendarApp {
             )));
         }
         // The first measurements still describe the window before the commands.
-        placement.settling = 3;
+        self.state.root_placement.settling = 3;
     }
 
     pub(super) fn capture_root_geometry(&mut self, ctx: &egui::Context) {
@@ -183,7 +196,8 @@ impl CalendarApp {
         let placement = &mut self.state.root_placement;
         let zoom = ctx.zoom_factor();
         let target = placement
-            .temporary
+            .x11_normal
+            .or(placement.temporary)
             .or(previous)
             .map(|g| scale_rect(g, zoom.recip()));
         let Some(geometry) = self.window_backend.measure(ctx, target) else {
@@ -206,16 +220,23 @@ impl CalendarApp {
             return;
         }
         let geometry = scale_rect(geometry, zoom);
-        if let Some(saved) = previous {
-            if placement.temporary.is_some() || !geometry_changed(saved, geometry) {
-                return;
-            }
+        if !Self::is_plausible_root_geometry(&geometry) {
+            return;
         }
-        if Self::is_plausible_root_geometry(&geometry) {
-            self.context
-                .countdown_service_mut()
-                .update_app_window_geometry(geometry);
+        // Even when a smaller screen temporarily constrains the window,
+        // remember moves for this tray session without replacing the layout
+        // saved for the original display.
+        if self.window_backend == WindowBackend::X11 {
+            placement.x11_normal = Some(geometry);
         }
+        if placement.temporary.is_some()
+            || previous.is_some_and(|saved| !geometry_changed(saved, geometry))
+        {
+            return;
+        }
+        self.context
+            .countdown_service_mut()
+            .update_app_window_geometry(geometry);
     }
 
     /// Restore once, after the normal bounds have been sent. Only measure
