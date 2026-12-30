@@ -247,9 +247,10 @@ impl CalendarTheme {
 
         ctx.set_visuals(visuals);
 
-        // Also adjust spacing/interaction to reduce gaps between panels
+        // Floating dialogs need clearance around headings and actions.
+        // Docked calendar panels set their own frame margins.
         let mut style = (*ctx.style()).clone();
-        style.spacing.window_margin = egui::Margin::ZERO;
+        style.spacing.window_margin = egui::Margin::symmetric(14.0, 8.0);
         // Reduce resize grab radius to eliminate gaps
         style.interaction.resize_grab_radius_side = 0.0;
         ctx.set_style(style);

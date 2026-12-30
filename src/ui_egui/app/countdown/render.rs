@@ -137,6 +137,7 @@ pub(super) fn render_countdown_card_ui(
     };
     let action = if class == ViewportClass::Embedded {
         egui::Window::new(card.effective_title())
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(0.0))
             .collapsible(false)
             .resizable(true)
             .default_size(egui::vec2(card.geometry.width, card.geometry.height) * style.scale.ratio)

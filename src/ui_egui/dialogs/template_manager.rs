@@ -207,13 +207,8 @@ pub fn render_template_manager_dialog(
     let mut dialog_open = state.is_open;
     let default_duration = settings.default_event_duration;
 
-    egui::Window::new("📋 Manage Event Templates")
+    super::form_window(ctx, "📋 Manage Event Templates", [650.0, 500.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(650.0)
-        .default_height(500.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             if state.editing_template.is_some() {
                 render_edit_form(ui, state, database);
@@ -392,6 +387,7 @@ fn render_edit_form(ui: &mut egui::Ui, state: &mut TemplateManagerState, databas
     }
 
     egui::ScrollArea::vertical()
+        .max_height(super::form_body_height(ui))
         .auto_shrink([false, true])
         .show(ui, |ui| {
             // Template name
@@ -531,9 +527,7 @@ fn render_edit_form(ui: &mut egui::Ui, state: &mut TemplateManagerState, databas
             });
         });
 
-    ui.add_space(16.0);
-    ui.separator();
-    ui.add_space(8.0);
+    super::form_separator(ui);
 
     // Collect values before action buttons to avoid borrow conflicts
     let editing = state.editing_template.as_ref().unwrap();

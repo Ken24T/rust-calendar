@@ -110,13 +110,8 @@ pub fn render_backup_manager_dialog(
 
     let mut dialog_open = state.show_dialog;
 
-    egui::Window::new("Backup Manager")
+    super::form_window(ctx, "Backup Manager", [700.0, 500.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(700.0)
-        .default_height(500.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.vertical(|ui| {
                 // Header with create backup button
@@ -183,6 +178,7 @@ pub fn render_backup_manager_dialog(
                     let confirm_delete = state.confirm_delete_index;
 
                     egui::ScrollArea::vertical()
+                        .max_height(super::form_body_height(ui))
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             for (index, backup) in backups_clone.iter().enumerate() {
@@ -200,10 +196,8 @@ pub fn render_backup_manager_dialog(
                         });
                 }
 
-                ui.add_space(8.0);
-
                 // Footer with info
-                ui.separator();
+                super::form_separator(ui);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("Total backups: {}", state.backups.len())).weak(),

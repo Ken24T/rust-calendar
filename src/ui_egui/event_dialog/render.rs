@@ -52,34 +52,27 @@ pub fn render_event_dialog(
     // Check for warnings (overlap detection, etc.) - this updates state.warning_messages
     state.check_warnings(database);
 
-    egui::Window::new(if state.is_occurrence_edit() {
+    let title = if state.is_occurrence_edit() {
         "Edit Occurrence"
     } else if state.event_id.is_some() {
         "Edit Event"
     } else {
         "New Event"
-    })
-    .open(&mut dialog_open)
-    .collapsible(false)
-    .resizable(true)
-    .default_width(600.0)
-    .max_width((ctx.screen_rect().width() - 24.0).max(320.0))
-    .default_height(750.0)
-    .min_height(220.0)
-    .max_height((ctx.screen_rect().height() - 48.0).max(220.0))
-    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-    .show(ctx, |ui| {
-        crate::ui_egui::dialogs::scroll_form(ui, |ui| {
-            render_warning_banner(ui, state);
-            render_basic_information_section(ui, state, database, countdown_categories);
-            render_date_time::render_date_time_section(ui, state);
-            render_appearance_section(ui, state);
-            render_recurrence::render_recurrence_section(ui, state, settings);
-            render_countdown_card_section(ui, state);
+    };
+    crate::ui_egui::dialogs::form_window(ctx, title, [600.0, 750.0])
+        .open(&mut dialog_open)
+        .show(ctx, |ui| {
+            render_error_banner(ui, state);
+            crate::ui_egui::dialogs::scroll_form(ui, |ui| {
+                render_warning_banner(ui, state);
+                render_basic_information_section(ui, state, database, countdown_categories);
+                render_date_time::render_date_time_section(ui, state);
+                render_appearance_section(ui, state);
+                render_recurrence::render_recurrence_section(ui, state, settings);
+                render_countdown_card_section(ui, state);
+            });
+            result = render_action_buttons(ui, state, database, show_dialog);
         });
-        render_error_banner(ui, state);
-        result = render_action_buttons(ui, state, database, show_dialog);
-    });
 
     if !dialog_open {
         *show_dialog = false;
@@ -268,6 +261,9 @@ fn render_countdown_card_section(ui: &mut egui::Ui, state: &mut EventDialogState
         return;
     };
 
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(8.0);
     ui.heading("Countdown Card");
     ui.add_space(4.0);
 
@@ -311,10 +307,6 @@ fn render_countdown_card_section(ui: &mut egui::Ui, state: &mut EventDialogState
                     .weak(),
             );
         });
-
-    ui.add_space(12.0);
-    ui.separator();
-    ui.add_space(8.0);
 }
 
 fn render_action_buttons(

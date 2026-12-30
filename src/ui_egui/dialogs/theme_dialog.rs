@@ -187,12 +187,8 @@ pub fn render_theme_dialog(
         }
     }
 
-    Window::new("Themes")
+    super::form_window(ctx, "Themes", [450.0, 420.0])
         .open(&mut is_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(450.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.vertical(|ui| {
                 // Built-in theme presets
@@ -270,7 +266,7 @@ pub fn render_theme_dialog(
                     );
                 } else {
                     egui::ScrollArea::vertical()
-                        .max_height(200.0)
+                        .max_height(super::form_body_height(ui).min(200.0))
                         .show(ui, |ui| {
                             for theme_name in &custom_themes {
                                 let is_current = theme_name.eq_ignore_ascii_case(current_theme);
@@ -351,9 +347,7 @@ pub fn render_theme_dialog(
                         });
                 }
 
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(10.0);
+                super::form_separator(ui);
 
                 // Action buttons
                 ui.horizontal(|ui| {

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Added space around dialog headings, warnings and buttons. New Event,
+  Settings, Search and other forms keep their actions visible as you zoom
+  in or shrink the calendar window.
 - Cinnamon on native Wayland restores positions for the calendar,
   individual countdowns, the shared window and each category window.
   Resizing an individual card immediately before exiting saves its new

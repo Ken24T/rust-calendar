@@ -19,18 +19,12 @@ impl CalendarApp {
         }
 
         let mut dialog_open = true;
-        egui::Window::new("About Rust Calendar")
+        crate::ui_egui::dialogs::form_window(ctx, "About Rust Calendar", [400.0, 500.0])
             .open(&mut dialog_open)
-            .collapsible(false)
             .resizable(false)
-            .auto_sized()
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(300.0);
-                ui.set_max_width(400.0);
-
-                egui::Frame::none()
-                    .inner_margin(egui::Margin::symmetric(15.0, 10.0))
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             // App icon/title
@@ -107,8 +101,6 @@ impl CalendarApp {
                             // Repository link
                             ui.hyperlink_to("🔗 GitHub Repository", env!("CARGO_PKG_REPOSITORY"));
                         });
-
-                        ui.add_space(5.0);
                     });
             });
 

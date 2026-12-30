@@ -55,167 +55,22 @@ pub fn render_export_range_dialog(
 ) -> ExportDialogResult {
     let mut result = ExportDialogResult::None;
     let mut open = true;
-    let today = Local::now().date_naive();
 
-    egui::Window::new("Export Events")
+    super::form_window(ctx, "Export Events", [350.0, 480.0])
         .open(&mut open)
-        .collapsible(false)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.set_min_width(280.0);
-
-            ui.add_space(5.0);
-            ui.label("Select the date range for events to export:");
-            ui.add_space(10.0);
-
-            // Start date
-            ui.horizontal(|ui| {
-                ui.label("Start Date:");
-                ui.add_space(10.0);
-
-                let is_start_open = state.active_picker == Some(ActiveDatePicker::Start);
-                let btn_text = state.start_date.format("%B %d, %Y").to_string();
-
-                if ui
-                    .selectable_label(is_start_open, format!("📅 {}", btn_text))
-                    .on_hover_text("Click to select date")
-                    .clicked()
-                {
-                    if is_start_open {
-                        state.active_picker = None;
-                    } else {
-                        state.active_picker = Some(ActiveDatePicker::Start);
-                        state.viewing_date = state.start_date;
-                    }
-                }
-            });
-
-            // Show inline calendar for start date
-            if state.active_picker == Some(ActiveDatePicker::Start) {
-                ui.indent("start_picker_indent", |ui| {
-                    let action = render_inline_date_picker(
-                        ui,
-                        "export_start",
-                        state.start_date,
-                        &mut state.viewing_date,
-                        None, // No constraint for start date
-                        today,
-                    );
-
-                    match action {
-                        DatePickerAction::Selected(date) => {
-                            state.start_date = date;
-                            // Ensure end date is not before start date
-                            if state.end_date < state.start_date {
-                                state.end_date = state.start_date;
-                            }
-                            state.active_picker = None;
-                        }
-                        DatePickerAction::Close => {
-                            state.active_picker = None;
-                        }
-                        DatePickerAction::None => {}
-                    }
-                });
-            }
-
-            ui.add_space(5.0);
-
-            // End date
-            ui.horizontal(|ui| {
-                ui.label("End Date:");
-                ui.add_space(16.0);
-
-                let is_end_open = state.active_picker == Some(ActiveDatePicker::End);
-                let btn_text = state.end_date.format("%B %d, %Y").to_string();
-
-                if ui
-                    .selectable_label(is_end_open, format!("📅 {}", btn_text))
-                    .on_hover_text("Click to select date")
-                    .clicked()
-                {
-                    if is_end_open {
-                        state.active_picker = None;
-                    } else {
-                        state.active_picker = Some(ActiveDatePicker::End);
-                        state.viewing_date = state.end_date;
-                    }
-                }
-            });
-
-            // Show inline calendar for end date
-            if state.active_picker == Some(ActiveDatePicker::End) {
-                ui.indent("end_picker_indent", |ui| {
-                    let action = render_inline_date_picker(
-                        ui,
-                        "export_end",
-                        state.end_date,
-                        &mut state.viewing_date,
-                        Some(state.start_date), // Constrain: end date cannot be before start
-                        today,
-                    );
-
-                    match action {
-                        DatePickerAction::Selected(date) => {
-                            state.end_date = date;
-                            state.active_picker = None;
-                        }
-                        DatePickerAction::Close => {
-                            state.active_picker = None;
-                        }
-                        DatePickerAction::None => {}
-                    }
-                });
-            }
-
-            // Quick range buttons
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.label("Quick select:");
-                if ui.small_button("This Month").clicked() {
-                    let start =
-                        NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
-                    let end = (start + chrono::Months::new(1)) - chrono::Duration::days(1);
-                    state.start_date = start;
-                    state.end_date = end;
-                    state.active_picker = None;
-                }
-                if ui.small_button("This Year").clicked() {
-                    let start = NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap_or(today);
-                    let end = NaiveDate::from_ymd_opt(today.year(), 12, 31).unwrap_or(today);
-                    state.start_date = start;
-                    state.end_date = end;
-                    state.active_picker = None;
-                }
-                if ui.small_button("Last 30 Days").clicked() {
-                    let end = today;
-                    let start = end - chrono::Duration::days(30);
-                    state.start_date = start;
-                    state.end_date = end;
-                    state.active_picker = None;
-                }
-            });
-
-            // Validation
-            let validation_error = if state.end_date < state.start_date {
-                Some("End date must be after start date")
-            } else {
-                None
-            };
-
-            if let Some(error) = validation_error {
-                ui.add_space(5.0);
-                ui.colored_label(egui::Color32::RED, error);
-            }
-
-            ui.add_space(15.0);
-            ui.separator();
-            ui.add_space(10.0);
+            // Let the picker expand on large displays without pushing the
+            // export and cancel buttons off the bottom of a short window.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height(super::form_body_height(ui))
+                .show(ui, |ui| render_date_range_fields(ui, state));
+            super::form_separator(ui);
 
             // Buttons
             ui.horizontal(|ui| {
-                let can_export = validation_error.is_none();
+                let can_export = state.end_date >= state.start_date;
 
                 ui.add_enabled_ui(can_export, |ui| {
                     if ui.button("Export...").clicked() {
@@ -239,6 +94,144 @@ pub fn render_export_range_dialog(
     }
 
     result
+}
+
+fn render_date_range_fields(ui: &mut egui::Ui, state: &mut ExportDialogState) {
+    let today = Local::now().date_naive();
+    ui.label("Select the date range for events to export:");
+    ui.add_space(10.0);
+
+    // Start date
+    ui.horizontal(|ui| {
+        ui.label("Start Date:");
+        ui.add_space(10.0);
+
+        let is_start_open = state.active_picker == Some(ActiveDatePicker::Start);
+        let btn_text = state.start_date.format("%B %d, %Y").to_string();
+
+        if ui
+            .selectable_label(is_start_open, format!("📅 {}", btn_text))
+            .on_hover_text("Click to select date")
+            .clicked()
+        {
+            if is_start_open {
+                state.active_picker = None;
+            } else {
+                state.active_picker = Some(ActiveDatePicker::Start);
+                state.viewing_date = state.start_date;
+            }
+        }
+    });
+
+    // Show inline calendar for start date
+    if state.active_picker == Some(ActiveDatePicker::Start) {
+        ui.indent("start_picker_indent", |ui| {
+            let action = render_inline_date_picker(
+                ui,
+                "export_start",
+                state.start_date,
+                &mut state.viewing_date,
+                None, // No constraint for start date
+                today,
+            );
+
+            match action {
+                DatePickerAction::Selected(date) => {
+                    state.start_date = date;
+                    // Ensure end date is not before start date
+                    if state.end_date < state.start_date {
+                        state.end_date = state.start_date;
+                    }
+                    state.active_picker = None;
+                }
+                DatePickerAction::Close => {
+                    state.active_picker = None;
+                }
+                DatePickerAction::None => {}
+            }
+        });
+    }
+
+    ui.add_space(5.0);
+
+    // End date
+    ui.horizontal(|ui| {
+        ui.label("End Date:");
+        ui.add_space(16.0);
+
+        let is_end_open = state.active_picker == Some(ActiveDatePicker::End);
+        let btn_text = state.end_date.format("%B %d, %Y").to_string();
+
+        if ui
+            .selectable_label(is_end_open, format!("📅 {}", btn_text))
+            .on_hover_text("Click to select date")
+            .clicked()
+        {
+            if is_end_open {
+                state.active_picker = None;
+            } else {
+                state.active_picker = Some(ActiveDatePicker::End);
+                state.viewing_date = state.end_date;
+            }
+        }
+    });
+
+    // Show inline calendar for end date
+    if state.active_picker == Some(ActiveDatePicker::End) {
+        ui.indent("end_picker_indent", |ui| {
+            let action = render_inline_date_picker(
+                ui,
+                "export_end",
+                state.end_date,
+                &mut state.viewing_date,
+                Some(state.start_date), // Constrain: end date cannot be before start
+                today,
+            );
+
+            match action {
+                DatePickerAction::Selected(date) => {
+                    state.end_date = date;
+                    state.active_picker = None;
+                }
+                DatePickerAction::Close => {
+                    state.active_picker = None;
+                }
+                DatePickerAction::None => {}
+            }
+        });
+    }
+
+    // Quick range buttons
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label("Quick select:");
+        if ui.small_button("This Month").clicked() {
+            let start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+            let end = (start + chrono::Months::new(1)) - chrono::Duration::days(1);
+            state.start_date = start;
+            state.end_date = end;
+            state.active_picker = None;
+        }
+        if ui.small_button("This Year").clicked() {
+            let start = NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap_or(today);
+            let end = NaiveDate::from_ymd_opt(today.year(), 12, 31).unwrap_or(today);
+            state.start_date = start;
+            state.end_date = end;
+            state.active_picker = None;
+        }
+        if ui.small_button("Last 30 Days").clicked() {
+            let end = today;
+            let start = end - chrono::Duration::days(30);
+            state.start_date = start;
+            state.end_date = end;
+            state.active_picker = None;
+        }
+    });
+
+    if state.end_date < state.start_date {
+        ui.add_space(5.0);
+        ui.colored_label(egui::Color32::RED, "End date must be after start date");
+    }
 }
 
 /// Result from the inline date picker

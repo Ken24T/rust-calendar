@@ -61,15 +61,9 @@ pub fn render_search_dialog(
         }
     }
 
-    egui::Window::new("🔍 Search Events")
+    super::form_window(ctx, "🔍 Search Events", [500.0, 450.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(500.0)
-        .default_height(450.0)
-        .min_width(400.0)
-        .min_height(300.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .min_size([400.0, 300.0])
         .show(ctx, |ui| {
             // Search input
             ui.horizontal(|ui| {
@@ -114,10 +108,10 @@ pub fn render_search_dialog(
 
             ui.separator();
 
-            // Results list
+            // Keep the action row visible when the calendar is short.
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(350.0)
+                .max_height(super::form_body_height(ui))
                 .show(ui, |ui| {
                     for event in &state.results {
                         let is_selected = state.selected_event == event.id;
@@ -259,8 +253,7 @@ pub fn render_search_dialog(
                     }
                 });
 
-            ui.add_space(8.0);
-            ui.separator();
+            super::form_separator(ui);
 
             // Action buttons
             ui.horizontal(|ui| {

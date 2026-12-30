@@ -142,12 +142,8 @@ pub fn render_countdown_category_manager_dialog(
 
     let mut dialog_open = state.open;
 
-    egui::Window::new("📂 Countdown Categories")
+    super::form_window(ctx, "📂 Countdown Categories", [620.0, 520.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_size([620.0, 520.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             // Error/success messages at top
             if let Some(ref error) = state.error_message {
@@ -169,6 +165,7 @@ pub fn render_countdown_category_manager_dialog(
                 })
                 .collect();
 
+            let body_height = super::form_body_height(ui);
             ui.columns(2, |columns| {
                 // LEFT: category list
                 columns[0].vertical(|ui| {
@@ -185,8 +182,7 @@ pub fn render_countdown_category_manager_dialog(
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .id_source("countdown_category_list")
-                                .max_height(220.0)
-                                .min_scrolled_height(220.0)
+                                .max_height(super::form_body_height(ui).min(220.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(160.0);
 
@@ -232,7 +228,7 @@ pub fn render_countdown_category_manager_dialog(
                 columns[1].vertical(|ui| {
                     egui::ScrollArea::vertical()
                         .id_source("category_editor_scroll")
-                        .max_height(ui.available_height() - 8.0)
+                        .max_height(body_height)
                         .show(ui, |ui| {
                     let is_editing = state.editing_category_id.is_some();
                     let is_default = state
@@ -504,9 +500,7 @@ pub fn render_countdown_category_manager_dialog(
                 });
             });
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
+            super::form_separator(ui);
 
             // Footer
             ui.horizontal(|ui| {

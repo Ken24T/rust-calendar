@@ -38,16 +38,8 @@ pub fn render_settings_dialog(
     let sync = &mut dialog_state.sync;
     let mut dialog_open = *show_dialog;
 
-    egui::Window::new("Settings")
+    super::dialogs::form_window(ctx, "Settings", [550.0, 720.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(550.0)
-        .max_width((ctx.screen_rect().width() - 24.0).max(320.0))
-        .default_height(720.0)
-        .min_height(220.0)
-        .max_height((ctx.screen_rect().height() - 48.0).max(220.0))
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             if let Some(error) = &dialog_state.error {
                 ui.colored_label(Color32::RED, RichText::new(error).strong());

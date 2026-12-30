@@ -103,12 +103,9 @@ pub fn render_category_manager_dialog(
     // Load categories
     let categories = service.list_all().unwrap_or_default();
 
-    egui::Window::new("📂 Manage Categories")
+    super::form_window(ctx, "📂 Manage Categories", [550.0, 380.0])
         .open(&mut dialog_open)
-        .collapsible(false)
         .resizable(false)
-        .fixed_size([550.0, 380.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             // Error/success messages at top
             if let Some(ref error) = state.error_message {
@@ -121,6 +118,7 @@ pub fn render_category_manager_dialog(
             }
 
             // Main content using columns for proper side-by-side layout
+            let body_height = super::form_body_height(ui);
             ui.columns(2, |columns| {
                 // LEFT COLUMN: Category list
                 columns[0].vertical(|ui| {
@@ -138,8 +136,7 @@ pub fn render_category_manager_dialog(
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .id_source("category_list")
-                                .max_height(220.0)
-                                .min_scrolled_height(220.0)
+                                .max_height(super::form_body_height(ui).min(220.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(180.0);
 
@@ -182,7 +179,8 @@ pub fn render_category_manager_dialog(
                 });
 
                 // RIGHT COLUMN: Editor
-                columns[1].vertical(|ui| {
+                let editor = egui::ScrollArea::vertical().max_height(body_height);
+                editor.show(&mut columns[1], |ui| {
                     let is_editing = state.editing_category.is_some();
                     let is_system = state
                         .editing_category
@@ -285,7 +283,7 @@ pub fn render_category_manager_dialog(
                     });
 
                     // Icon presets
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Presets:");
                         let icons = ["💼", "🏠", "🎂", "🎉", "👥", "⏰", "📅", "✈️"];
                         for icon in icons {
@@ -371,9 +369,7 @@ pub fn render_category_manager_dialog(
                 });
             });
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
+            super::form_separator(ui);
 
             // Footer
             ui.horizontal(|ui| {

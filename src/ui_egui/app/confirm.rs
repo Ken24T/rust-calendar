@@ -160,8 +160,6 @@ impl ConfirmDialogState {
                 ui.set_min_width(300.0);
                 ui.set_max_width(400.0);
 
-                ui.add_space(10.0);
-
                 // Warning icon for destructive actions
                 if action.is_destructive() {
                     ui.horizontal(|ui| {
@@ -186,9 +184,6 @@ impl ConfirmDialogState {
                 ui.horizontal(|ui| {
                     // Right-align buttons
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Add padding on the right side of Delete button
-                        ui.add_space(5.0);
-
                         // Confirm button
                         let confirm_button = if action.is_destructive() {
                             egui::Button::new(
@@ -213,8 +208,6 @@ impl ConfirmDialogState {
                         }
                     });
                 });
-
-                ui.add_space(5.0);
             });
 
         // Handle Escape key

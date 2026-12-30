@@ -5,6 +5,7 @@ use chrono::Duration;
 use egui::{vec2, Context, Event as Input, FullOutput, Pos2, RawInput, Rect, Vec2};
 
 mod scale;
+mod spacing;
 
 struct Editor {
     ctx: Context,
@@ -66,6 +67,10 @@ impl Editor {
     }
 
     fn button_on_row(&mut self, label: &str, row: Option<f32>) -> Pos2 {
+        self.label_rect(label, row).center()
+    }
+
+    fn label_rect(&mut self, label: &str, row: Option<f32>) -> Rect {
         for _ in 0..4 {
             self.frame(vec![]);
         }
@@ -83,7 +88,7 @@ impl Editor {
                         && row.is_none_or(|y| (y - rect.center().y).abs() < 8.0)
                         && s.clip_rect.intersect(screen).contains_rect(rect)
                     {
-                        return Some(rect.center());
+                        return Some(rect);
                     }
                 }
                 None
