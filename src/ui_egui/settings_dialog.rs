@@ -351,7 +351,8 @@ pub fn render_settings_dialog(
 
                 ui.horizontal(|ui| {
                     ui.add_space(label_width);
-                    ui.checkbox(&mut settings.show_ribbon, "Show ribbon");
+                    ui.checkbox(&mut settings.show_ribbon, "Show ribbon")
+                        .on_hover_text("Show all-day events and bookings covering a full day above the time grid.");
                 });
 
                 ui.horizontal(|ui| {

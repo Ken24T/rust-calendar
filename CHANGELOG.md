@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   access, schedule and last successful sync. Open **Sync history** for
   recent results in local time. Editing and Google sign-in each have
   their own form.
+- Calendar controls, the sidebar and date highlights now follow the selected
+  theme. The mini-calendar marks the selected date and outlines today when
+  you look at another date.
+- **View → Show Event Ribbon** now includes timed bookings covering a full
+  calendar day. The whole booking appears above the grid with its original
+  times. Short overnight appointments stay in the grid.
 - Countdown callouts now follow each card’s colours, with a matching
   header for the time remaining and a contrasting panel for details.
   Where the desktop allows, the callout appears outside the whole

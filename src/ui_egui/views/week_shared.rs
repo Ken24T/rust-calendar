@@ -1,4 +1,4 @@
-//! Shared time slots, interaction results and all-day bars for Day and both week views.
+//! Shared time slots, interaction results and ribbon bars for Day and both week views.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Align, Color32, CursorIcon, Rect, Sense, Vec2};
@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use super::event_change::{editable, Action};
 use super::event_gesture::{DropResult, GestureFrame};
 use super::palette::EventPalette;
+use super::ribbon::RibbonSegment;
 use super::{
     countdown_menu_state, is_synced_event, render_countdown_menu_items, AutoFocusRequest,
     CountdownMenuState, CountdownRequest,
@@ -92,13 +93,14 @@ pub fn maybe_focus_slot(
 /// Day view has no adjacent date columns and passes no column date.
 pub(super) fn render_ribbon_event(
     ui: &mut egui::Ui,
-    event: &Event,
+    segment: RibbonSegment<'_>,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
     gesture: &mut GestureFrame,
     synced_event_ids: &HashSet<i64>,
-    current_date: Option<NaiveDate>,
 ) -> EventInteractionResult {
+    let event = segment.event;
+    let current_date = segment.column;
     let show_left_handle = current_date == Some(event.start.date_naive());
     let show_right_handle = current_date == Some(super::event_display_end_date(event));
     let mut result = EventInteractionResult::default();
@@ -164,9 +166,9 @@ pub(super) fn render_ribbon_event(
                 }
 
                 let display_title = if is_synced {
-                    format!("🔒 {}", event.title)
+                    format!("🔒 {}", segment.title())
                 } else {
-                    event.title.clone()
+                    segment.title()
                 };
 
                 let title_width = ui.available_width().max(0.0);
@@ -183,32 +185,21 @@ pub(super) fn render_ribbon_event(
         })
         .response;
 
-    let can_resize =
-        editable(event, is_synced) && !colors.is_past && (show_left_handle || show_right_handle);
+    // Ribbon handles change all-day dates. Timed bookings retain their exact endpoints.
+    let can_resize = event.all_day
+        && editable(event, is_synced)
+        && !colors.is_past
+        && (show_left_handle || show_right_handle);
     let response = response.interact(if can_resize {
         Sense::click_and_drag()
     } else {
         Sense::click()
     });
 
-    // Add tooltip with days-until info for future events
-    let interactive_response = if event.start > now {
-        let days_until = (event.start.date_naive() - now.date_naive()).num_days();
-        let tooltip = if days_until == 0 {
-            format!("{}\nToday", event.title)
-        } else if days_until == 1 {
-            format!("{}\nTomorrow", event.title)
-        } else {
-            format!("{}\n{} days from now", event.title, days_until)
-        };
-        let tooltip = if is_synced {
-            format!("{}\n🔒 Synced read-only event", tooltip)
-        } else {
-            tooltip
-        };
-        response.on_hover_text(tooltip)
-    } else if is_synced {
-        response.on_hover_text("🔒 Synced read-only event")
+    let interactive_response = if !event.all_day || event.start > now || is_synced {
+        response.on_hover_ui(|ui| {
+            ui.label(segment.tooltip(now, is_synced));
+        })
     } else {
         response
     };

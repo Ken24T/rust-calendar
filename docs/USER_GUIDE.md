@@ -125,10 +125,16 @@ shrinks. Widen the window to restore your preferred sidebar width.
 
 ## All-Day Event Ribbon
 
-Choose **View → Show All-Day Events Ribbon** to see all-day events above the
-time grid in Day, Week and Work Week. In Day view, scroll the ribbon separately
-when there are many events. Hiding the ribbon leaves timed events in the grid
-and all-day events in Month view.
+Choose **View → Show Event Ribbon** in Day, Week or Work Week. The ribbon
+shows all-day events and multi-day bookings that cover a complete local day
+from midnight to midnight. Short overnight appointments stay in the grid.
+
+For example, a booking from noon on Friday to noon on Sunday appears
+in the ribbon on all three days. The first and last dates show the
+original times. Hover over any part of the booking to see both dates and
+times. Day view shows the full range and lets you scroll a busy ribbon
+separately. Hiding the ribbon returns timed bookings to the grid. Month
+view always shows both kinds of events.
 
 An all-day event stays at full brightness through its last day. For example,
 a trip from Monday to Wednesday stays bright on all three days until Thursday
@@ -479,7 +485,7 @@ the saved ones.
 - **Show week numbers** — in Week and Work Week the header shows the
   ISO week of the first visible date. The status bar always shows the
   selected date's ISO week, which can differ from the header.
-- **Show ribbon** — all-day events ribbon
+- **Show ribbon** — all-day events and bookings covering a complete day
 - [Tray and XWayland options](#system-tray) — close behaviour and window placement
 
 ### Card (Countdown)

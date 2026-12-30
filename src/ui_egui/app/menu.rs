@@ -201,7 +201,10 @@ impl CalendarApp {
             }
 
             if ui
-                .checkbox(&mut self.show_ribbon, "Show All-Day Events Ribbon")
+                .checkbox(&mut self.show_ribbon, "Show Event Ribbon")
+                .on_hover_text(
+                    "Show all-day events and bookings covering a full day above the time grid.",
+                )
                 .clicked()
             {
                 self.settings.show_ribbon = self.show_ribbon;

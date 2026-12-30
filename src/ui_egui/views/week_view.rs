@@ -2,13 +2,14 @@
 //! an in-progress gesture. The date strip, ribbon and grid share one layout.
 use super::event_gesture::GestureFrame;
 use super::palette::{DayStripPalette, TimeGridPalette};
+use super::ribbon::{split_events, RibbonSegment};
 use super::slot_interactions::SlotInteractions;
 use super::time_grid::render_time_grid;
 use super::week_columns::WeekColumns;
 use super::week_shared::{get_week_start, render_ribbon_event, EventInteractionResult};
 use super::{
     event_display_end_date, filter_events_by_category, filter_events_by_sync_scope,
-    is_ribbon_event, load_read_only_synced_event_ids, AutoFocusRequest, CountdownRequest,
+    load_read_only_synced_event_ids, AutoFocusRequest, CountdownRequest,
 };
 use crate::models::{event::Event, settings::Settings};
 use crate::services::database::Database;
@@ -86,7 +87,7 @@ impl WeekView<'_> {
             self.synced_only,
             self.synced_source_id,
         );
-        let (all_day, timed): (Vec<_>, Vec<_>) = events.into_iter().partition(is_ribbon_event);
+        let (ribbon, timed) = split_events(events, self.show_ribbon);
         let read_only = load_read_only_synced_event_ids(self.database, None);
         let view = match self.kind {
             WeekKind::Full => DragView::Week,
@@ -102,11 +103,11 @@ impl WeekView<'_> {
             .inner_margin(Margin::symmetric(0.0, 10.0))
             .show(ui, |ui| {
                 columns.header(ui, self.settings, &palette);
-                if self.show_ribbon && !all_day.is_empty() {
+                if self.show_ribbon && !ribbon.is_empty() {
                     result.merge(self.render_ribbon(
                         ui,
                         &columns,
-                        &all_day,
+                        &ribbon,
                         &mut gesture,
                         &read_only,
                     ));
@@ -182,12 +183,15 @@ impl WeekView<'_> {
                                 if let Some(event) = lane[index] {
                                     result.merge(render_ribbon_event(
                                         ui,
-                                        event,
+                                        RibbonSegment {
+                                            event,
+                                            column: Some(date),
+                                            time_format: &self.settings.time_format,
+                                        },
                                         self.countdown_requests,
                                         self.active_countdown_events,
                                         gesture,
                                         read_only,
-                                        Some(date),
                                     ));
                                 }
                             },
@@ -201,7 +205,7 @@ impl WeekView<'_> {
     }
 }
 
-/// Pack all-day bars into visible columns. An overlap on a hidden weekend
+/// Pack ribbon bars into visible columns. An overlap on a hidden weekend
 /// leaves both bars free to use the same row. Midnight ends are exclusive.
 pub(super) fn ribbon_lanes<'a>(
     dates: &[NaiveDate],

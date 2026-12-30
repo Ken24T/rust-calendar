@@ -4,12 +4,13 @@ use std::collections::HashSet;
 
 use super::event_gesture::GestureFrame;
 use super::palette::{DayStripPalette, TimeGridPalette};
+use super::ribbon::{split_events, RibbonSegment};
 use super::slot_interactions::SlotInteractions;
 use super::time_grid::render_time_rows;
 use super::week_shared::{render_ribbon_event, EventInteractionResult, TIME_LABEL_WIDTH};
 use super::{
-    filter_events_by_category, filter_events_by_sync_scope, is_ribbon_event,
-    load_read_only_synced_event_ids, AutoFocusRequest, CountdownRequest,
+    filter_events_by_category, filter_events_by_sync_scope, load_read_only_synced_event_ids,
+    AutoFocusRequest, CountdownRequest,
 };
 
 use crate::models::event::Event;
@@ -51,7 +52,7 @@ impl DayView {
         // Get events for this day
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
-        let (all_day, timed): (Vec<_>, Vec<_>) = events.into_iter().partition(is_ribbon_event);
+        let (ribbon, timed) = split_events(events, settings.show_ribbon);
         let synced_event_ids = load_read_only_synced_event_ids(database, None);
         let mut gesture = GestureFrame::begin(ui.ctx(), DragView::Day, *current_date);
 
@@ -119,18 +120,26 @@ impl DayView {
 
         ui.add_space(8.0);
 
-        if settings.show_ribbon && !all_day.is_empty() {
-            Self::show_ribbon(ui, *current_date, |ui| {
-                for event in &all_day {
+        if settings.show_ribbon && !ribbon.is_empty() {
+            let heading = if ribbon.iter().all(|event| event.all_day) {
+                "All day"
+            } else {
+                "Events"
+            };
+            Self::show_ribbon(ui, *current_date, heading, |ui| {
+                for event in &ribbon {
                     // Day has no adjacent date columns to resize into.
                     let interaction = render_ribbon_event(
                         ui,
-                        event,
+                        RibbonSegment {
+                            event,
+                            column: None,
+                            time_format: &settings.time_format,
+                        },
                         countdown_requests,
                         active_countdown_events,
                         &mut gesture,
                         &synced_event_ids,
-                        None,
                     );
                     result.merge(interaction);
                 }
@@ -166,12 +175,17 @@ impl DayView {
     }
 
     /// Keep the ribbon above the grid and scroll it separately on busy days.
-    fn show_ribbon(ui: &mut egui::Ui, date: NaiveDate, rows: impl FnOnce(&mut egui::Ui)) {
+    fn show_ribbon(
+        ui: &mut egui::Ui,
+        date: NaiveDate,
+        heading: &str,
+        rows: impl FnOnce(&mut egui::Ui),
+    ) {
         let max_height = (ui.available_height() / 3.0).max(22.0);
         ui.horizontal_top(|ui| {
             ui.add_sized(
                 [TIME_LABEL_WIDTH, 20.0],
-                egui::Label::new(egui::RichText::new("All day").small().strong()),
+                egui::Label::new(egui::RichText::new(heading).small().strong()),
             );
             ui.vertical(|ui| {
                 egui::ScrollArea::vertical()

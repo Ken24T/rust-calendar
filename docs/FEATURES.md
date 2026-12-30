@@ -29,9 +29,11 @@ A summary of the features available in Rust Calendar.
 - Resizable (150–300 px), dockable left or right
 - Toggle with `Ctrl+\`
 
-## All-Day Event Ribbon
+## Event Ribbon
 
-- Show or hide all-day events above the Day, Week and Work Week time grids
+- Show all-day events and timed bookings covering a complete local day
+  above the Day, Week and Work Week time grids
+- Hover over any part of a timed booking to see its original start and finish
 - Scroll a busy Day ribbon separately from the time grid
 - Dim completed all-day events across calendar views after their final day
 

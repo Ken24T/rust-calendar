@@ -66,6 +66,7 @@ mod month_day_cell;
 pub mod month_view;
 mod palette;
 pub mod quarter_view;
+mod ribbon;
 mod slot_interactions;
 mod time_grid;
 mod time_grid_cell;

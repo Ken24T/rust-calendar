@@ -115,8 +115,18 @@ pub fn filter_events_by_category(events: Vec<Event>, filter: Option<&str>) -> Ve
     }
 }
 
+/// A multi-day timed booking belongs in the ribbon when it covers a
+/// complete local date. Count midnights so daylight saving does not turn a
+/// short overnight appointment into a full day or exclude a 23-hour Sunday.
 pub fn is_ribbon_event(event: &Event) -> bool {
-    event.all_day
+    if event.all_day {
+        return true;
+    }
+    let midnights = (event.end.date_naive() - event.start.date_naive()).num_days();
+    midnights >= 2
+        || (midnights == 1
+            && event.start.time() == NaiveTime::MIN
+            && event.end.time() != NaiveTime::MIN)
 }
 
 pub fn event_display_end_date(event: &Event) -> NaiveDate {

@@ -215,3 +215,68 @@ fn ribbons_can_share_a_row_when_the_only_overlap_is_hidden() {
     };
     assert!(row("Trip") < row("Leave"));
 }
+
+#[test]
+fn timed_booking_uses_the_ribbon_across_new_year_and_keeps_its_times() {
+    use chrono::TimeZone;
+    let ctx = Context::default();
+    let mut app = calendar(&ctx);
+    app.settings.show_sidebar = false;
+    app.settings.first_day_of_week = 1;
+    app.settings.time_format = "12h".into();
+    app.show_ribbon = true;
+    app.settings.show_ribbon = true;
+    let start = Local.with_ymd_and_hms(2027, 12, 24, 15, 0, 0).unwrap();
+    let end = Local.with_ymd_and_hms(2028, 1, 1, 11, 0, 0).unwrap();
+    let service = app.context.event_service();
+    service
+        .create(Event::new("Trip", start, end).unwrap())
+        .unwrap();
+    let within = NaiveDate::from_ymd_opt(2027, 12, 29).unwrap();
+
+    for (view, date, columns, endpoint) in [
+        (ViewType::Week, start.date_naive(), 3, "3:00 pm"),
+        (ViewType::Week, within, 6, "11:00 am"),
+        (ViewType::WorkWeek, within, 5, ""),
+        (
+            ViewType::Day,
+            within,
+            1,
+            "24 Dec 2027, 3:00 pm – 1 Jan 2028, 11:00 am",
+        ),
+    ] {
+        app.current_view = view;
+        app.current_date = date;
+        let visible = labels(&ctx, &mut app, 1440., 650.);
+        let top = visible.iter().find(|(s, _)| s == "00:00").unwrap().1.top();
+        let trip: Vec<_> = visible.iter().filter(|(s, _)| s.contains("Trip")).collect();
+        assert_eq!(trip.len(), columns, "{view:?} {date} {trip:?}");
+        assert!(trip.iter().all(|(_, r)| r.bottom() < top), "{trip:?}");
+        assert!(trip.iter().any(|(s, _)| s.contains(endpoint)), "{trip:?}");
+    }
+
+    app.settings.time_format = "24h".into();
+    let shown = labels(&ctx, &mut app, 1200., 650.);
+    assert!(shown
+        .iter()
+        .any(|(s, _)| s.contains("24 Dec 2027, 15:00 – 1 Jan 2028, 11:00")));
+    app.settings.show_ribbon = false;
+    app.show_ribbon = false;
+    for view in [ViewType::Day, ViewType::Week, ViewType::WorkWeek] {
+        app.current_view = view;
+        let hidden = labels(&ctx, &mut app, 1440., 650.);
+        assert!(
+            hidden.iter().any(|(s, _)| s == "Trip"),
+            "{view:?} missing from grid"
+        );
+        assert!(!hidden
+            .iter()
+            .any(|(s, _)| s.contains("Trip") && s.contains("15:00")));
+    }
+    let saved = app.context.event_service().events_for_day(within).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        (saved[0].start, saved[0].end, saved[0].all_day),
+        (start, end, false)
+    );
+}

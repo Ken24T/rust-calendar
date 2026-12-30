@@ -32,11 +32,12 @@ with local-first data storage and no cloud dependencies.
 - Configurable positioning (left, right, or hidden) and adjustable width
 - Auto-updates as you navigate the calendar
 
-### All-Day Event Ribbon
+### Event Ribbon
 
-- Optional ribbon above the time grid in Day, Week and Work Week
-- Single-day and multi-day events stay bright through the final day, then dim
-  across calendar views
+- Show all-day events and bookings covering a complete local day above
+  the time grid in Day, Week and Work Week
+- Keep the original start and finish times for multi-day bookings
+- All-day events stay bright through the final day, then dim across views
 
 ### Countdown Timers
 
