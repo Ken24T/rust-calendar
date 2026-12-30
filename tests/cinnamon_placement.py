@@ -162,7 +162,7 @@ def exercise(app, db):
     print("Verified native Cinnamon maximised startup preserves normal placement")
 
 
-def main(app):
+def main(app, scenario=exercise):
     home = Path.home()
     assert home == Path.cwd() and home.parent == Path("/tmp") and home.name.startswith("calendar-wayland.")
     assert home / "run" == Path(os.environ["XDG_RUNTIME_DIR"]) and "DISPLAY" not in os.environ
@@ -182,7 +182,7 @@ def main(app):
     path, = home.rglob("calendar.db")
     db = sqlite3.connect(path)
     try:
-        exercise(app, db)
+        scenario(app, db)
     finally:
         db.close()
     path.unlink()

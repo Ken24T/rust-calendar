@@ -261,6 +261,15 @@ Only numeric identifiers and coordinates enter the script. Title matching
 runs locally. An ambiguous layout or unavailable desktop leaves placement
 to the compositor. Window origins use desktop coordinates at every zoom.
 
+Cinnamon and Muffin signal changes to monitors and work areas over D-Bus.
+A private GLib context receives these signals even with the tray disabled.
+With multiple monitors, the app also records positions when focus returns
+after a drag. After a display change, the app checks the bound windows
+against the new work areas. Temporary positions stay separate from saved
+positions. The calendar subtracts its measured frame decorations from the
+destination work area before converting the available content size to
+egui points.
+
 `container/interaction.rs` uses the same target rectangles to highlight
 and accept a drop. The countdown service validates a category's new order
 and replaces only its positions in the shared list.

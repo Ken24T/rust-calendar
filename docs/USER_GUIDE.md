@@ -415,10 +415,16 @@ where you put the main calendar, individual cards, the shared window and
 each category window. Changing the zoom leaves their top-left positions
 alone. A window near a screen edge may move inward to fit the work area.
 
-If a monitor is missing at launch, Cinnamon can place the window on an
-available screen. Leave it there to keep the original position, or move it
-to save a new one. When Cinnamon's placement controls are unavailable,
-the desktop chooses the positions and the calendar keeps the saved ones.
+If you unplug a monitor or start with it disconnected, Cinnamon moves
+the windows to an available screen. The calendar shrinks if needed to
+keep the status bar above the panel. Reconnect the monitor to return the
+windows to their saved positions and restore the calendar's usual size.
+
+You can also quit while the monitor is disconnected. Leave the windows
+where Cinnamon put them to keep their original positions, or move one
+before quitting to save a new position. When Cinnamon's placement controls
+are unavailable, the desktop chooses the positions and the calendar keeps
+the saved ones.
 
 - **Default view** — which view to show on startup
 - **Show sidebar** and sidebar position

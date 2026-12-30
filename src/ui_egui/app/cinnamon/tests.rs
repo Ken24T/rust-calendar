@@ -1,4 +1,4 @@
-use super::{desktop::Window, layout::target, CountdownService, Desktop, Key, Placement};
+use super::{desktop::Window, layout, CountdownService, Desktop, Key, Placement};
 use crate::services::countdown::CountdownCardGeometry as Geometry;
 
 fn saved(x: f32, y: f32) -> Geometry {
@@ -52,16 +52,21 @@ fn frame_uses_the_best_monitor_and_excludes_the_panel() {
         (1767., 640., [1660, 607]),
         (45., -2., [45, 0]),
     ] {
-        assert_eq!(target(&w, Some(saved(x, y)), &areas), Some((result, false)));
+        let target = layout::target(&w, Some(saved(x, y)), &areas, false).unwrap();
+        assert_eq!(target.point, result);
+        assert_eq!(target.content_limit, [1920, 1005]);
+        assert!(!target.temporary);
     }
-    assert_eq!(target(&w, None, &[]), None);
+    assert_eq!(layout::target(&w, None, &[], false), None);
     let mut unmapped = window(2, "Not mapped");
     unmapped.content = [0, 0];
-    assert_eq!(target(&unmapped, Some(saved(45., 30.)), &areas), None);
     assert_eq!(
-        target(&w, Some(saved(f32::MAX, f32::MIN)), &areas),
-        Some(([830, 321], true))
+        layout::target(&unmapped, Some(saved(45., 30.)), &areas, false),
+        None
     );
+    let fallback = layout::target(&w, Some(saved(f32::MAX, f32::MIN)), &areas, false).unwrap();
+    assert!(fallback.temporary);
+    assert_eq!(fallback.point, [830, 321]);
 }
 
 #[test]
@@ -80,6 +85,96 @@ fn missing_monitor_keeps_the_original_until_a_deliberate_move() {
     d.windows[0].frame[0] = 540;
     placement.capture(&mut service, &d, |_| true);
     assert_eq!(service.container_geometry(), Some(saved(540., 321.)));
+}
+
+#[test]
+fn unplug_and_reconnect_only_restore_the_displaced_window() {
+    let mut service = CountdownService::new();
+    let original = saved(2210., 110.);
+    service.update_container_geometry(original);
+    service.update_app_window_geometry(saved(70., 100.));
+    let mut placement = Placement {
+        active: vec![Key::Calendar, Key::Shared],
+        ..Default::default()
+    };
+    let mut d = desktop(vec![
+        window(12, "Countdown Cards"),
+        window(4, "Rust Calendar"),
+    ]);
+    let second = [1920, 0, 1920, 1040];
+    d.areas.push(second);
+    placement.bind(&service, &d);
+
+    // Cinnamon has moved the countdown. The calendar was already on the
+    // primary at a different location from its last saved position.
+    d.areas.pop();
+    d.windows[0].frame[0] = 290;
+    placement.capture(&mut service, &d, |k| *k == Key::Shared);
+    assert_eq!(service.container_geometry(), Some(original));
+    assert!(placement.bind(&service, &d).is_empty());
+    placement.capture(&mut service, &d, |k| *k == Key::Shared);
+    assert_eq!(service.container_geometry(), Some(original));
+
+    d.areas.push(second);
+    d.windows.reverse();
+    placement.capture(&mut service, &d, |k| *k == Key::Shared);
+    assert_eq!(service.container_geometry(), Some(original));
+    assert_eq!(placement.bind(&service, &d), vec![(12, 2210, 110)]);
+    d.windows[1].frame[..2].copy_from_slice(&[2210, 110]);
+    assert!(placement.bind(&service, &d).is_empty());
+    placement.capture(&mut service, &d, |_| true);
+    assert_eq!(service.app_window_geometry(), Some(saved(830., 321.)));
+}
+
+#[test]
+fn calendar_fits_below_title_bar_and_above_panel_then_recovers_normal_size() {
+    let mut service = CountdownService::new();
+    let normal = Geometry {
+        width: 1440.,
+        height: 900.,
+        ..saved(1320., 50.)
+    };
+    service.update_app_window_geometry(normal);
+    let mut placement = Placement {
+        active: vec![Key::Calendar],
+        ..Default::default()
+    };
+    let mut d = desktop(vec![window(7, "Rust Calendar")]);
+    let second = [1280, 0, 1920, 1080];
+    d.areas = vec![[0, 0, 1280, 760], second];
+    d.windows[0].frame = [0, 0, 1440, 935];
+    d.windows[0].content = [1440, 900];
+    assert_eq!(placement.bind(&service, &d), vec![(7, 1320, 50)]);
+    assert_eq!(placement.root_content_limit, Some([1920, 1045]));
+
+    d.areas.pop();
+    d.windows[0].frame = [16, 10, 1264, 787];
+    d.windows[0].content = [1264, 752];
+    assert_eq!(placement.bind(&service, &d), vec![(7, 0, 0)]);
+    assert_eq!(placement.root_content_limit, Some([1280, 725]));
+    d.windows[0].frame = [0, 0, 1280, 760];
+    d.windows[0].content = [1280, 725];
+    placement.capture(&mut service, &d, |_| true);
+    assert_eq!(service.app_window_geometry(), Some(normal));
+    d.areas.push(second);
+    assert_eq!(placement.bind(&service, &d), vec![(7, 1320, 50)]);
+    assert_eq!(placement.root_content_limit, Some([1920, 1045]));
+}
+
+#[test]
+fn normal_calendar_size_drives_placement_during_a_transient_configure() {
+    let mut w = window(1, "Rust Calendar");
+    w.frame = [0, 0, 1280, 800];
+    w.content = [1280, 765];
+    let normal = Geometry {
+        width: 884.,
+        height: 668.,
+        ..saved(1948., 42.)
+    };
+    let plan = layout::target(&w, Some(normal), &[[1920, 0, 1280, 800]], true).unwrap();
+    assert_eq!(plan.point, [1948, 42]);
+    assert_eq!(plan.content_limit, [1280, 765]);
+    assert!(!plan.temporary);
 }
 
 #[test]

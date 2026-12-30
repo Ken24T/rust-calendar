@@ -598,6 +598,20 @@ after tray exits, including independent zoom and maximised startup.
 tests/wayland_launch.sh target/release/rust-calendar --cinnamon
 ```
 
+For monitor recovery, use a Cinnamon build with dummy outputs and
+fractional scaling support. The next test uses `gsettings` in a private
+profile and changes only the nested compositor's two virtual outputs.
+It checks 100% paired with 100%, 125%, 150% and 200%, then a 150% primary
+with a 100% secondary. It verifies full frames fit the remaining work area,
+windows on the primary stay put, and the same windows return to their
+saved positions and sizes. It also checks a full restart, moving a category
+window just before disconnection, quitting with the monitor absent and
+operation with the tray disabled.
+
+```bash
+tests/wayland_launch.sh target/release/rust-calendar --cinnamon-monitors
+```
+
 On a disposable Cinnamon Wayland profile, enable the tray and show two
 countdowns in a category window. Set 150%, maximise the calendar and click
 the title-bar **−**. Choose **Exit** in the tray. Launch again and check

@@ -114,21 +114,59 @@ impl Key {
     }
 }
 
-/// Compare outer frames against the work area in the same logical units.
-/// Neither calendar zoom nor countdown zoom scales a desktop coordinate.
+/// All dimensions here are Cinnamon logical pixels, independent of app zoom.
+#[derive(Debug, PartialEq)]
+pub(super) struct Target {
+    pub point: [i32; 2],
+    pub temporary: bool,
+    pub content_limit: [i32; 2],
+}
+
 pub(super) fn target(
     window: &Window,
     saved: Option<Geometry>,
     areas: &[[i32; 4]],
-) -> Option<([i32; 2], bool)> {
+    calendar: bool,
+) -> Option<Target> {
     let [left, top, width, height] = window.frame;
     if width < 1 || height < 1 || window.content.iter().any(|&n| n < 1) {
         return None;
     }
-    let [x, y] = saved
-        .filter(Geometry::is_plausible)
-        .map_or([left, top], |g| [g.x.round() as i32, g.y.round() as i32]);
-    let (overlap, area) = areas
+    let decoration = [
+        (width - window.content[0]).max(0),
+        (height - window.content[1]).max(0),
+    ];
+    let saved = saved.filter(Geometry::is_plausible);
+    let [mut x, mut y] = saved.map_or([left, top], |g| [g.x.round() as i32, g.y.round() as i32]);
+    // The calendar may still have its previous monitor's dimensions. Fit
+    // the requested normal frame on the destination, including its title bar.
+    let [width, height] = saved.filter(|_| calendar).map_or([width, height], |g| {
+        [
+            (g.width.round() as i32).saturating_add(decoration[0]),
+            (g.height.round() as i32).saturating_add(decoration[1]),
+        ]
+    });
+    let (overlap, mut area) = best_area(areas, [x, y, width, height])?;
+    let temporary = overlap == 0 && saved.is_some();
+    if temporary {
+        // Use the compositor's fallback screen and origin, but still clamp
+        // against the size the calendar will request after its next frame.
+        [x, y] = [left, top];
+        area = best_area(areas, window.frame)?.1;
+    }
+    let [ax, ay, aw, ah] = area;
+    Some(Target {
+        point: [
+            x.clamp(ax, ax.saturating_add((aw - width).max(0))),
+            y.clamp(ay, ay.saturating_add((ah - height).max(0))),
+        ],
+        temporary,
+        content_limit: [aw - decoration[0], ah - decoration[1]],
+    })
+}
+
+fn best_area(areas: &[[i32; 4]], [x, y, width, height]: [i32; 4]) -> Option<(i64, [i32; 4])> {
+    areas
         .iter()
         .copied()
         .filter(|a| a[2] > 0 && a[3] > 0)
@@ -139,19 +177,5 @@ pub(super) fn target(
             let dy = ((y + height).min(ay + ah) - y.max(ay)).max(0);
             (dx * dy, area)
         })
-        .max_by_key(|(overlap, _)| *overlap)?;
-    if overlap == 0 && saved.is_some() {
-        // Preserve the missing monitor's coordinates unless the user moves
-        // the compositor's fallback while the display is disconnected.
-        let (fallback, _) = target(window, None, areas)?;
-        return Some((fallback, true));
-    }
-    let [ax, ay, aw, ah] = area;
-    Some((
-        [
-            x.clamp(ax, ax.saturating_add((aw - width).max(0))),
-            y.clamp(ay, ay.saturating_add((ah - height).max(0))),
-        ],
-        false,
-    ))
+        .max_by_key(|(overlap, _)| *overlap)
 }

@@ -57,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Cinnamon Wayland, reconnecting a monitor returns the calendar and
+  countdown windows to their saved positions. Quitting while the monitor
+  is disconnected preserves those positions if you leave the windows in
+  place. The calendar fits above the panel on a smaller screen and recovers
+  its usual size when the monitor returns.
 - Countdown windows keep their saved height when Cinnamon on Wayland
   adds the title bar late during startup.
 - Clicking **×** on a countdown window minimises just that window. Grouped

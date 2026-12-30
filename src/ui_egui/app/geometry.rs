@@ -8,6 +8,7 @@ const MIN_ROOT_HEIGHT: f32 = 220.0;
 #[derive(Default)]
 pub(super) struct RootPlacement {
     display: Option<(f32, Option<egui::Vec2>)>,
+    content_limit: Option<[i32; 2]>,
     zoom: Option<f32>,
     temporary: Option<CountdownCardGeometry>,
     settling: u8,
@@ -61,10 +62,32 @@ impl CalendarApp {
             )
         });
         let previous_display = placement.display.replace(display);
+        #[cfg(target_os = "linux")]
+        let content_limit = if let Some(cinnamon) = &mut self.cinnamon {
+            // The scale event can precede the new work area. Let Cinnamon
+            // remeasure this frame before issuing a size for the old display.
+            if previous_display.is_some_and(|old| old != display)
+                && cinnamon.root_content_limit.is_some()
+            {
+                cinnamon.schedule_reflow();
+                placement.settling = 3;
+                ctx.request_repaint();
+                return;
+            }
+            cinnamon.root_content_limit
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        let content_limit = None;
         let pending = self.state.pending_root_geometry.take();
-        if pending.is_none() && previous_display == Some(display) {
+        if pending.is_none()
+            && previous_display == Some(display)
+            && placement.content_limit == content_limit
+        {
             return;
         }
+        placement.content_limit = content_limit;
         // A new profile has no saved position. A Wayland compositor can
         // also report the monitor for the first time after the initial frame.
         let requested =
@@ -91,7 +114,18 @@ impl CalendarApp {
         if !Self::is_plausible_root_geometry(&scale_rect(saved, zoom)) {
             return;
         }
-        let target = self.state.displays.root_target(ctx, saved);
+        let target = match content_limit {
+            Some([width, height])
+                if width >= MIN_ROOT_WIDTH as i32 && height >= MIN_ROOT_HEIGHT as i32 =>
+            {
+                CountdownCardGeometry {
+                    width: saved.width.min(width as f32 / zoom),
+                    height: saved.height.min(height as f32 / zoom),
+                    ..saved
+                }
+            }
+            _ => self.state.displays.root_target(ctx, saved),
+        };
         // Only suppress writes for a recovery we actually requested. A later
         // drag through a monitor edge must not lock out future geometry saves.
         placement.temporary = requested

@@ -254,3 +254,57 @@ fn interface_scale_preserves_the_saved_window_on_a_scaled_desktop() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cinnamon_scale_change_waits_for_the_destination_work_area() {
+    use crate::services::countdown::CountdownCardGeometry;
+    use egui::{ViewportCommand, ViewportId};
+
+    let mut editor = Editor::new(vec2(1440., 900.));
+    let saved = CountdownCardGeometry {
+        x: 1320.,
+        y: 50.,
+        width: 1440.,
+        height: 900.,
+    };
+    editor
+        .app
+        .context
+        .countdown_service_mut()
+        .update_app_window_geometry(saved);
+    editor.app.cinnamon = Some(Default::default());
+    let mut resize = |scale, limit| {
+        editor.app.cinnamon.as_mut().unwrap().root_content_limit = Some(limit);
+        let mut input = RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let out = editor
+            .ctx
+            .run(input, |ctx| editor.app.apply_pending_root_geometry(ctx));
+        out.viewport_output[&ViewportId::ROOT]
+            .commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                ViewportCommand::InnerSize(size) => Some(*size),
+                _ => None,
+            })
+    };
+
+    let large = [1920, 1045];
+    let small = [1280, 725];
+    assert_eq!(resize(1., large), Some(vec2(1440., 900.)));
+    // Muffin has already shrunk the window. Replaying the old size here
+    // would briefly cover the panel until the new monitor data arrives.
+    assert_eq!(resize(1.5, large), None);
+    assert_eq!(resize(1.5, small), Some(vec2(1280., 725.)));
+    assert_eq!(resize(1., small), None);
+    assert_eq!(resize(1., large), Some(vec2(1440., 900.)));
+    assert_eq!(
+        editor.app.context.countdown_service().app_window_geometry(),
+        Some(saved)
+    );
+}
