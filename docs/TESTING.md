@@ -610,6 +610,13 @@ tray host disappears.
 tests/wayland_launch.sh target/release/rust-calendar --cinnamon-tray
 ```
 
+Also check on a hardware-accelerated Cinnamon Wayland desktop. Software
+rendering in the nested session can miss stalls when a window is covered.
+Enable XWayland in a disposable calendar, open Week view and place one
+countdown window entirely behind the calendar. Scroll the time grid and
+switch weeks with the arrows and toolbar buttons. Repeat with the countdown
+visible. Both cases should respond promptly, without one-second pauses.
+
 For monitor recovery, use a Cinnamon build with dummy outputs and
 fractional scaling support. The next test uses `gsettings` in a private
 profile and changes only the nested compositor's two virtual outputs.

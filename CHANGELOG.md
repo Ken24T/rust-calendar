@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On XWayland, covering a countdown window no longer makes the calendar
+  pause between clicks, scrolling and date changes.
 - On X11 and XWayland, closing the calendar to the tray with **×** now
   leaves countdown cards visible without keeping a taskbar button.
   **Show Calendar** returns the window to the position you left it in.

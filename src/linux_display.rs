@@ -130,21 +130,29 @@ fn select(
 }
 
 pub(super) fn configure(
-    mut options: eframe::NativeOptions,
+    options: eframe::NativeOptions,
     prefer_xwayland: bool,
     args: &[OsString],
 ) -> eframe::Result<eframe::NativeOptions> {
     let display = select(wayland_session(), prefer_xwayland, args, xwayland_available);
+    configure_display(options, display)
+}
+
+fn configure_display(
+    mut options: eframe::NativeOptions,
+    display: Display,
+) -> eframe::Result<eframe::NativeOptions> {
     match display {
-        Display::XWayland => {
-            options.event_loop_builder = Some(Box::new(|builder| {
-                builder.with_x11();
-            }));
-        }
-        Display::Wayland => {
-            // Waiting for a covered Wayland surface can block the shared GL
-            // thread. Let egui schedule repaints instead.
+        Display::Wayland | Display::XWayland => {
+            // All windows share one rendering thread. Cinnamon can throttle
+            // a covered countdown to one swap per second on either backend,
+            // stalling input in the calendar. Let egui schedule repaints.
             options.vsync = false;
+            if display == Display::XWayland {
+                options.event_loop_builder = Some(Box::new(|builder| {
+                    builder.with_x11();
+                }));
+            }
         }
         Display::Default => {
             if std::env::var_os("DISPLAY").is_some() && !has_x11_keyboard() {
@@ -160,6 +168,16 @@ pub(super) fn configure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covered_countdowns_must_not_block_the_shared_renderer_on_wayland() {
+        for display in [Display::XWayland, Display::Wayland] {
+            let xwayland = display == Display::XWayland;
+            let options = configure_display(eframe::NativeOptions::default(), display).unwrap();
+            assert!(!options.vsync, "blocking buffer swap, XWayland={xwayland}");
+            assert_eq!(options.event_loop_builder.is_some(), xwayland);
+        }
+    }
 
     #[test]
     fn automatic_selection_never_probes_x11() {
