@@ -85,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linked countdowns keep the event name or your custom card title after
+  a restart or sync. Cards that automatically picked up a location now
+  show the event name again.
+- On Cinnamon Wayland, Rust Calendar retries window placement if the
+  desktop is still starting at sign-in. It checks each move before
+  accepting the window's position for future launches.
 - On Cinnamon Wayland, reconnecting a monitor returns the calendar and
   countdown windows to their saved positions. Quitting while the monitor
   is disconnected preserves those positions if you leave the windows in

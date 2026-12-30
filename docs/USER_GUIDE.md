@@ -139,6 +139,12 @@ begins, when the whole trip dims.
 Create a countdown timer for any future event by ticking **Create countdown
 card** in the event dialog.
 
+A linked card uses the event name. To give the card its own title,
+right-click it, choose **Card settings**, edit **Countdown title** and
+choose **Apply**. To follow the event name again, choose **Reset to event
+name** and then **Apply**. Changing the card title leaves the event name
+and location alone.
+
 Countdown cards appear as small floating windows showing the time remaining
 until an event starts. You can:
 
@@ -447,6 +453,10 @@ choose **File → Exit** or **Exit** in the tray menu. Rust Calendar remembers
 where you put the main calendar, individual cards, the shared window and
 each category window. Changing the zoom leaves their top-left positions
 alone. A window near a screen edge may move inward to fit the work area.
+
+At sign-in, the windows may appear together while Cinnamon starts.
+Rust Calendar retries placement automatically. Give the desktop a few
+seconds to restore the layout before moving the cards.
 
 If you unplug a monitor or start with it disconnected, Cinnamon moves
 the windows to an available screen. The calendar shrinks if needed to

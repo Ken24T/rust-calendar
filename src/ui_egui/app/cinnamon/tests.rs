@@ -237,3 +237,93 @@ fn equal_titles_use_stable_window_identity_or_skip_ambiguous_matches() {
         }
     );
 }
+
+#[test]
+fn late_desktop_restores_both_groups_without_moving_a_confirmed_window_twice() {
+    use crate::services::countdown::CountdownCategory;
+    use std::time::Duration;
+
+    let mut service = CountdownService::new();
+    let mut group = |name: &str, x, y| {
+        Key::Category(
+            service
+                .add_category(CountdownCategory {
+                    name: name.into(),
+                    container_geometry: Some(saved(x, y)),
+                    cards_only: true,
+                    ..Default::default()
+                })
+                .id,
+        )
+    };
+    let first = group("Trips", 1100., 4.);
+    let second = group("Work", 1630., 510.);
+    let mut placement = Placement {
+        active: vec![first, second],
+        ..Default::default()
+    };
+    let mut elapsed = Duration::ZERO;
+    while elapsed < Duration::from_secs(3) {
+        elapsed += placement
+            .try_place(&service, None, |_| unreachable!())
+            .unwrap();
+    }
+    let mut d = desktop(vec![window(11, "Trips"), window(12, "Work")]);
+    let retry = placement.try_place(&service, Some(&d), |moves| {
+        assert!(moves.contains(&(11, 1100, 4)));
+        assert!(moves.contains(&(12, 1630, 510)));
+        vec![11] // Only the first move took effect.
+    });
+    assert!(retry.is_some());
+    // Even if we quit now, never save the second window's default position.
+    d.windows[0].frame[..2].copy_from_slice(&[1100, 4]);
+    service.mark_clean();
+    placement.capture(&mut service, &d, |_| true);
+    assert!(!service.is_dirty());
+
+    d.windows[0].frame[0] = 925; // User moved the first group during the retry.
+    assert_eq!(
+        placement.try_place(&service, Some(&d), |moves| {
+            assert_eq!(moves, &[(12, 1630, 510)]);
+            vec![12]
+        }),
+        None
+    );
+    d.windows[1].frame[..2].copy_from_slice(&[1630, 510]);
+    placement.capture(&mut service, &d, |_| true);
+    assert_eq!(first.info(&service).unwrap().1, Some(saved(925., 4.)));
+    assert_eq!(second.info(&service).unwrap().1, Some(saved(1630., 510.)));
+}
+
+#[test]
+fn unavailable_desktop_stops_retrying_until_a_notification() {
+    let mut service = CountdownService::new();
+    service.update_container_geometry(saved(50., 110.));
+    let mut placement = Placement {
+        active: vec![Key::Shared],
+        ..Default::default()
+    };
+    let empty = desktop(Vec::new());
+    for _ in 0..super::RETRY_MS.len() {
+        assert!(placement
+            .try_place(&service, Some(&empty), |_| unreachable!())
+            .is_some());
+    }
+    assert_eq!(
+        placement.try_place(&service, None, |_| unreachable!()),
+        None
+    );
+    placement.schedule_reflow();
+    assert!(placement
+        .try_place(&service, None, |_| unreachable!())
+        .is_some());
+    let d = desktop(vec![window(8, "Countdown Cards")]);
+    assert_eq!(
+        placement.try_place(&service, Some(&d), |moves| {
+            assert_eq!(moves, &[(8, 50, 110)]);
+            vec![8]
+        }),
+        None
+    );
+    assert_eq!(placement.bound[&Key::Shared].sequence, 8);
+}

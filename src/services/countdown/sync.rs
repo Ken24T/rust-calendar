@@ -13,20 +13,12 @@ use super::service::CountdownService;
 impl CountdownService {
     pub(crate) fn sync_from_event(&mut self, event: &crate::models::event::Event) {
         if let Some(event_id) = event.id {
-            let location_label = event
-                .location
-                .as_deref()
-                .map(str::trim)
-                .filter(|loc| !loc.is_empty())
-                .map(|loc| loc.to_string());
-
             let event_color = event
                 .color
                 .as_ref()
                 .and_then(|hex| crate::services::countdown::RgbaColor::from_hex_str(hex));
 
             self.sync_title_for_event(event_id, event.title.clone());
-            self.sync_title_override_for_event(event_id, location_label);
             self.sync_event_color_for_event(event_id, event_color);
             if !event.is_recurring() {
                 self.sync_event_window(event_id, event.start, event.end);
@@ -34,9 +26,11 @@ impl CountdownService {
         }
     }
 
-    /// Synchronize stored card titles with the latest event label.
-    /// Only updates cards that are still using the automatic event title (no override).
+    /// A linked card follows the event name unless the user supplied a title.
     pub fn sync_title_for_event(&mut self, event_id: i64, title: impl Into<String>) {
+        // Previous versions saved the event location as an automatic override.
+        // Only clear generated labels, even if a manual title matches the location.
+        self.sync_title_override_for_event(event_id, None);
         let title = title.into();
         let mut changed = false;
         for card in self
@@ -78,7 +72,6 @@ impl CountdownService {
         }
     }
 
-    #[allow(dead_code)]
     pub fn sync_title_override_for_event(&mut self, event_id: i64, label: Option<String>) {
         let mut changed = false;
         for card in self
@@ -91,7 +84,7 @@ impl CountdownService {
                 continue;
             }
 
-            if card.title_override != label {
+            if card.title_override != label || card.auto_title_override != label.is_some() {
                 card.title_override = label.clone();
                 card.auto_title_override = label.is_some();
                 changed = true;

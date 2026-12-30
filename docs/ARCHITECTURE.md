@@ -346,6 +346,13 @@ Only numeric identifiers and coordinates enter the script. Title matching
 runs locally. An ambiguous layout or unavailable desktop leaves placement
 to the compositor. Window origins use desktop coordinates at every zoom.
 
+During login, the session bus can become available before Cinnamon
+answers layout requests. Placement retries missing windows at increasing
+intervals for about 32 seconds. A signal when Cinnamon acquires its bus
+name also wakes placement. Each move returns the sequence numbers of
+windows that reached their targets. Only confirmed bindings can update
+saved positions. Restoring one late window leaves the others in place.
+
 Cinnamon and Muffin signal changes to monitors and work areas over D-Bus.
 A private GLib context receives these signals even with the tray disabled.
 With multiple monitors, the app also records positions when focus returns

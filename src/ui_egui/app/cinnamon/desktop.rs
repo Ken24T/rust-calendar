@@ -73,27 +73,29 @@ pub(super) fn read() -> Option<Desktop> {
     Some(desktop)
 }
 
-pub(super) fn move_windows(moves: &[(u32, i32, i32)]) -> bool {
-    if moves.is_empty() {
-        return true;
-    }
+pub(super) fn move_windows(moves: &[(u32, i32, i32)]) -> Vec<u32> {
     let Ok(points) = serde_json::to_string(moves) else {
-        return false;
+        return Vec::new();
     };
     // One request for the whole layout. Move without focusing, changing the
     // size or bringing a minimised calendar back to the foreground.
     let script = format!(
         r#"(()=>{{
-        const own = {};
+        const own = {}, confirmed = [];
         for (const [seq, x, y] of {points}) {{
             const w = own.find(w=>w.get_stable_sequence()===seq);
-            if (w && !w.get_maximized() && !w.is_fullscreen()) w.move_frame(false, x, y);
+            if (!w || w.get_maximized() || w.is_fullscreen()) continue;
+            w.move_frame(false, x, y);
+            const frame = w.get_frame_rect();
+            if (frame.x === x && frame.y === y) confirmed.push(seq);
         }}
-        return true;
+        return confirmed;
     }})()"#,
         own_windows()
     );
-    evaluate(&script).as_deref() == Some("true")
+    evaluate(&script)
+        .and_then(|result| serde_json::from_str(&result).ok())
+        .unwrap_or_default()
 }
 
 /// Frames and work areas in Cinnamon logical pixels, relative to the

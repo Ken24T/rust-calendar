@@ -19,7 +19,9 @@ impl MonitorWatch {
         let changed = Rc::new(Cell::new(false));
         let subscriptions = context
             .with_thread_default(|| {
-                [
+                // Autostart can precede the desktop service itself. Its arrival
+                // wakes an incomplete restore even after the last timed retry.
+                let mut subscriptions: Vec<_> = [
                     ("org.Cinnamon", "/org/Cinnamon"),
                     (
                         "org.cinnamon.Muffin.DisplayConfig",
@@ -39,7 +41,22 @@ impl MonitorWatch {
                         move |_, _, _, _, _, _| flag.set(true),
                     )
                 })
-                .collect()
+                .collect();
+                let flag = changed.clone();
+                subscriptions.push(connection.signal_subscribe(
+                    Some("org.freedesktop.DBus"),
+                    Some("org.freedesktop.DBus"),
+                    Some("NameOwnerChanged"),
+                    Some("/org/freedesktop/DBus"),
+                    Some("org.Cinnamon"),
+                    gio::DBusSignalFlags::NONE,
+                    move |_, _, _, _, _, parameters| {
+                        if !parameters.child_get::<String>(2).is_empty() {
+                            flag.set(true);
+                        }
+                    },
+                ));
+                subscriptions
             })
             .ok()?;
         Some(Self {

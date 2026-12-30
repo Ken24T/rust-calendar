@@ -16,7 +16,7 @@ impl CalendarApp {
     /// manual labels, appearance or an individual occurrence with its master.
     pub(crate) fn load_linked_events(
         countdown_service: &mut CountdownService,
-        database: &'static Database,
+        database: &Database,
     ) {
         let mut seen_ids = HashSet::new();
         let mut event_ids = Vec::new();
@@ -39,18 +39,10 @@ impl CalendarApp {
         for event_id in event_ids {
             match event_service.get(event_id) {
                 Ok(Some(event)) => {
-                    let location_label = event
-                        .location
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|loc| !loc.is_empty())
-                        .map(|loc| loc.to_string());
-
                     if !event.is_recurring() {
                         countdown_service.sync_event_window(event_id, event.start, event.end);
                     }
-                    countdown_service.sync_title_for_event(event_id, event.title.clone());
-                    countdown_service.sync_title_override_for_event(event_id, location_label);
+                    countdown_service.sync_title_for_event(event_id, event.title);
                 }
                 Ok(None) => {
                     log::warn!(
@@ -131,4 +123,65 @@ impl CalendarApp {
     pub(crate) fn sync_cards_from_event(&mut self, event: &Event) {
         self.context.countdown_service_mut().sync_from_event(event);
     }
+}
+
+#[test]
+fn linked_titles_survive_restart_reset_and_event_changes() {
+    use chrono::{Duration, Local};
+
+    let db = Database::new(":memory:").unwrap();
+    db.initialize_schema().unwrap();
+    let conn = db.connection();
+    let start = Local::now() + Duration::days(8);
+    let mut event = Event::new("Team outing", start, start + Duration::hours(2)).unwrap();
+    event.location = Some("Harbour".into());
+    let mut event = EventService::new(conn).create(event).unwrap();
+    let mut cards = CountdownService::load_from_database(conn).unwrap();
+    let id = cards.create_card(
+        event.id,
+        "Team outing",
+        start,
+        Some(start),
+        Some(event.end),
+        None,
+        Some("Keep this note".into()),
+        160.,
+        120.,
+    );
+    // Earlier releases saved the location as an automatic title.
+    cards.set_auto_title_override(id, event.location.clone());
+    cards.save_to_database(conn).unwrap();
+    let reload = || {
+        let mut cards = CountdownService::load_from_database(conn).unwrap();
+        CalendarApp::load_linked_events(&mut cards, &db);
+        cards
+    };
+    let mut cards = reload();
+    assert_eq!(cards.cards()[0].effective_title(), "Team outing");
+    assert!(!cards.cards()[0].auto_title_override);
+    cards.save_to_database(conn).unwrap();
+    assert!(!reload().is_dirty());
+
+    // The exact same label chosen by the user is a manual override.
+    cards.set_title_override(id, event.location.clone());
+    cards.save_to_database(conn).unwrap();
+    let mut cards = reload();
+    event.location = Some("Jetty".into());
+    cards.sync_from_event(&event);
+    assert_eq!(cards.cards()[0].effective_title(), "Harbour");
+
+    // Typing the event name and using Reset to event name both clear the override.
+    cards.set_title_override(id, None);
+    cards.save_to_database(conn).unwrap();
+    let mut cards = reload();
+    assert_eq!(cards.cards()[0].effective_title(), "Team outing");
+    event.title = "Team lunch".into();
+    cards.sync_from_event(&event);
+    assert_eq!(cards.cards()[0].effective_title(), "Team lunch");
+    assert_eq!(cards.cards()[0].comment.as_deref(), Some("Keep this note"));
+    let original = EventService::new(conn)
+        .get(event.id.unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.location.as_deref(), Some("Harbour"));
 }

@@ -14,6 +14,11 @@ use layout::Key;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+// At login the Wayland windows can appear several seconds before Cinnamon
+// answers layout queries. Keep the quick retries for normal launches, then
+// back off for about half a minute. Successful layouts stop immediately.
+const RETRY_MS: &[u64] = &[90, 90, 90, 250, 500, 1000, 2000, 4000, 8000, 8000, 8000];
+
 #[derive(Clone, Copy)]
 struct Binding {
     sequence: u32,
@@ -41,7 +46,7 @@ pub(super) struct Placement {
     bound: HashMap<Key, Binding>,
     next: Option<Instant>,
     layout_frame: u64,
-    attempts: u8,
+    attempts: usize,
     waiting_for_normal: bool,
 }
 
@@ -128,7 +133,7 @@ impl Placement {
         self.card_scale = card_scale;
         if layout_changed {
             self.schedule_mapping(ctx);
-        } else if notified {
+        } else if notified && ctx.frame_nr() >= self.layout_frame {
             self.schedule_reflow();
         } else if refocused {
             // The drag has already finished. Waiting for the initial mapping
@@ -147,30 +152,45 @@ impl Placement {
             ctx.request_repaint_after(delay);
             return;
         }
-        self.next = None;
-        let mut retry = true;
-        if let Some(desktop) = desktop::read().filter(|d| !d.areas.is_empty()) {
-            let previous_limit = self.root_content_limit;
-            let moves = self.bind(service, &desktop);
-            if self.root_content_limit != previous_limit {
-                ctx.request_repaint();
+        let previous_limit = self.root_content_limit;
+        let desktop = desktop::read();
+        if self.watch.is_none() && desktop.is_some() {
+            self.watch = monitors::MonitorWatch::new();
+        }
+        self.next = self
+            .try_place(service, desktop.as_ref(), desktop::move_windows)
+            .map(|delay| {
+                ctx.request_repaint_after(delay);
+                Instant::now() + delay
+            });
+        if self.root_content_limit != previous_limit {
+            ctx.request_repaint();
+        }
+    }
+
+    fn try_place(
+        &mut self,
+        service: &CountdownService,
+        desktop: Option<&Desktop>,
+        move_windows: impl FnOnce(&[(u32, i32, i32)]) -> Vec<u32>,
+    ) -> Option<Duration> {
+        if let Some(desktop) = desktop.filter(|d| !d.areas.is_empty()) {
+            let moves = self.bind(service, desktop);
+            if !moves.is_empty() {
+                let confirmed = move_windows(&moves);
+                // A successful bus call need not mean every move took effect.
+                // Never save a default position over an unconfirmed window.
+                self.bound.retain(|_, b| {
+                    !moves.iter().any(|m| m.0 == b.sequence) || confirmed.contains(&b.sequence)
+                });
             }
-            retry = false;
-            if !desktop::move_windows(&moves) {
-                // Do not replace saved positions with the compositor's
-                // defaults if it declined or timed out during placement.
-                self.bound
-                    .retain(|_, b| !moves.iter().any(|m| m.0 == b.sequence));
+            if self.bound.len() + usize::from(self.waiting_for_normal) >= self.active.len() {
+                return None;
             }
         }
+        let delay = *RETRY_MS.get(self.attempts)?;
         self.attempts += 1;
-        if (retry || self.bound.len() + usize::from(self.waiting_for_normal) < self.active.len())
-            && self.attempts < 4
-        {
-            let delay = Duration::from_millis(90);
-            self.next = Some(Instant::now() + delay);
-            ctx.request_repaint_after(delay);
-        }
+        Some(Duration::from_millis(delay))
     }
 
     fn bind(&mut self, service: &CountdownService, desktop: &Desktop) -> Vec<(u32, i32, i32)> {
