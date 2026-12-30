@@ -1,11 +1,11 @@
-//! Status bar component showing view info, date, event count, and contextual hints.
+//! Status bar component showing calendar details and sync status.
 //!
 //! The status bar displays:
 //! - Current view type and date
 //! - Event counts (today's events + visible period events)
 //! - Next upcoming event with countdown
 //! - Calendar zoom and save/sync status
-//! - Contextual keyboard shortcuts based on current state
+//! - A close hint while a dialog is open
 
 use super::state::ViewType;
 use super::CalendarApp;
@@ -136,7 +136,7 @@ impl CalendarApp {
         }
     }
 
-    /// Render the current zoom, save status, next event and keyboard hints
+    /// Render the current zoom, save status, next event and dialog close hint
     fn render_status_right(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         // Allocate essential information from the right edge first. A long
         // sync message or event title must never cover the date or search.
@@ -154,11 +154,10 @@ impl CalendarApp {
             ui.separator();
             self.render_next_event(ui, is_dark);
         }
-        self.render_contextual_hints(ui, hint_text_color(is_dark));
+        self.render_dialog_close_hint(ui);
     }
 
-    /// Render contextual keyboard hints based on current app state
-    fn render_contextual_hints(&self, ui: &mut egui::Ui, hint_color: Color32) {
+    fn render_dialog_close_hint(&self, ui: &mut egui::Ui) {
         let any_dialog_open = self.show_event_dialog
             || self.show_settings_dialog
             || self.state.show_search_dialog
@@ -167,15 +166,14 @@ impl CalendarApp {
             || self.state.show_about_dialog
             || self.confirm_dialog.is_open();
 
-        let hint = if any_dialog_open {
-            "Esc: Close"
-        } else {
-            "Ctrl+N: New   ·   D/W/M: View   ·   Arrows: Navigate"
-        };
+        if !any_dialog_open {
+            return;
+        }
+
         let galley = ui.painter().layout_no_wrap(
-            hint.to_owned(),
+            "Esc: Close".to_owned(),
             egui::TextStyle::Small.resolve(ui.style()),
-            hint_color,
+            hint_text_color(self.active_theme.is_dark),
         );
         let gap = ui.spacing().item_spacing.x;
         if galley.size().x + 2.0 * gap <= ui.available_width() {

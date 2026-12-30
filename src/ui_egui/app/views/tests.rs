@@ -410,14 +410,13 @@ fn status_text_does_not_overlap_on_scaled_displays() {
             );
         }
         assert!(row.iter().any(|(text, _)| text.contains("sync")), "{row:?}");
+        for hint in ["Ctrl+N", "D/W/M", "Arrows", "Esc: Close"] {
+            assert!(!row.iter().any(|(text, _)| text.contains(hint)), "{row:?}");
+        }
         if width >= 1280.0 {
             assert!(
                 row.iter()
                     .any(|(text, _)| text.contains("Upcoming conference")),
-                "{row:?}"
-            );
-            assert!(
-                row.iter().any(|(text, _)| text.contains("Ctrl+N")),
                 "{row:?}"
             );
         }
@@ -427,5 +426,21 @@ fn status_text_does_not_overlap_on_scaled_displays() {
                 "overlap at {width}: {pair:?}"
             );
         }
+    }
+}
+
+#[test]
+fn status_bar_shows_the_close_hint_only_while_a_dialog_is_open() {
+    let ctx = Context::default();
+    let mut app = calendar(&ctx);
+    for open in [true, false] {
+        app.show_event_dialog = open;
+        let visible = labels(&ctx, &mut app, 1280., 525.);
+        assert_eq!(
+            visible
+                .iter()
+                .any(|(text, rect)| text == "Esc: Close" && rect.center().y > 501.),
+            open
+        );
     }
 }

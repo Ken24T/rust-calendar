@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sidebar event titles, dates and times match the larger status bar text
   and follow the calendar zoom. Upcoming Events uses the space below the
   agenda. The status bar shows the zoom percentage during live previews.
+- Removed the permanent shortcut list from the status bar. The keyboard
+  shortcuts still work, and open dialogs keep their Escape hint.
 - **Settings → View** has separate **Calendar scale** and **Countdown scale**
   controls. Preview and save each percentage from 80% to 150%. Countdowns
   start at 100% and keep their own scale when you zoom the calendar.
