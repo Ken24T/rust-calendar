@@ -57,6 +57,10 @@ impl Displays {
         checked_before
     }
 
+    pub(super) fn monitors(&self) -> &[MonitorRect] {
+        &self.monitors
+    }
+
     pub(super) fn primary_origin(&self, ctx: &Context) -> (f32, f32) {
         self.monitors.first().map_or((0.0, 0.0), |m| {
             let scale = ctx.native_pixels_per_point().unwrap_or(1.0);

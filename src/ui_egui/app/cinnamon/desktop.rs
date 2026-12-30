@@ -95,3 +95,37 @@ pub(super) fn move_windows(moves: &[(u32, i32, i32)]) -> bool {
     );
     evaluate(&script).as_deref() == Some("true")
 }
+
+/// Frames and work areas in Cinnamon logical pixels, relative to the
+/// hovered client's surface (below any client-side decorations).
+pub(in crate::ui_egui::app) fn callout_bounds() -> Option<(egui::Rect, egui::Rect, Vec<egui::Rect>)>
+{
+    let script = format!(
+        r#"(()=>{{
+        const [x,y]=global.get_pointer();
+        const own={}.filter(w=>!w.minimized && w.showing_on_its_workspace());
+        const w=own.reverse().find(w=>{{
+            const b=w.get_buffer_rect();
+            return x>=b.x && x<b.x+b.width && y>=b.y && y<b.y+b.height;
+        }});
+        if (!w) return null;
+        const b=w.get_buffer_rect(), rect=r=>[r.x-b.x,r.y-b.y,r.width,r.height];
+        return [rect(w.get_frame_rect()),rect(w.get_work_area_for_monitor(w.get_monitor())),
+                own.filter(o=>o!==w).map(o=>rect(o.get_frame_rect()))];
+    }})()"#,
+        own_windows()
+    );
+    let (frame, area, others): ([i32; 4], [i32; 4], Vec<[i32; 4]>) =
+        serde_json::from_str(&evaluate(&script)?).ok()?;
+    let rect = |[x, y, w, h]: [i32; 4]| {
+        egui::Rect::from_min_size(
+            egui::pos2(x as f32, y as f32),
+            egui::vec2(w as f32, h as f32),
+        )
+    };
+    Some((
+        rect(frame),
+        rect(area),
+        others.into_iter().map(rect).collect(),
+    ))
+}

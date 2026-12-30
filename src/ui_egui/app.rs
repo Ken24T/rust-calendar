@@ -132,8 +132,9 @@ pub struct CalendarApp {
 }
 
 impl eframe::App for CalendarApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.handle_update(ctx);
+        self.present_callout(ctx, frame);
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {

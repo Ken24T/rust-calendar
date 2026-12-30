@@ -42,6 +42,8 @@ pub(super) struct CountdownRenderSnapshot {
 
 #[derive(Default)]
 pub(in super::super) struct CountdownUiState {
+    #[cfg(target_os = "linux")]
+    pub(super) callout: Option<super::tooltip::wayland::Host>,
     pub(super) window_backend: WindowBackend,
     pending_geometry: HashMap<CountdownCardId, PendingGeometryState>,
     pub(super) open_settings: HashSet<CountdownCardId>,

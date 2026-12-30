@@ -263,6 +263,20 @@ also handles temporary adjustments and native moves, keeping presentation
 state out of the database. Registering the container background before the
 cards lets a gap move the whole window while a card retains its drop targets.
 
+All countdown layouts use `countdown/tooltip.rs` for the text and colours.
+The hovered card requests a callout for one frame. After rendering the
+countdown windows, the root checks all four sides of the full frame and
+prefers the closest position with the least overlap with other calendar
+windows. X11 and Windows use a non-activating, click-through viewport.
+
+On Cinnamon Wayland, `countdown/tooltip/wayland.rs` attaches a subsurface
+to the window under the pointer. A guest queue borrows the event loop's
+display. The surface has an empty input region and uses glyphs from the
+card's font atlas. Placement reads the frame and work area through the
+same bounded Cinnamon adapter as window restoration. An unchanged hover
+reuses the surface without polling Cinnamon. A missing request releases
+it. If placement fails, that hover uses the original in-window painter.
+
 On native Cinnamon Wayland, `app/cinnamon.rs` binds the visible layout to
 Cinnamon window sequence numbers after startup or a layout change. It
 captures positions before retiring a viewport and at exit. The desktop
@@ -373,6 +387,16 @@ controls all colours used by the UI layer.
   `log::error!`)
 - A database open failure stops normal startup and reports the error.
   The isolated launch check explicitly uses an empty in-memory database.
+
+## Countdown callout design review
+
+Window placement and Wayland drawing have separate modules so the
+placement rules can be tested without a compositor. The countdown
+state owns only the live display connection and surface for this feature.
+The [user guide](USER_GUIDE.md#countdown-timers) keeps hover behaviour
+beside the card controls, where readers look for it. The
+[changelog](../CHANGELOG.md) retains a single chronological release
+history with a short entry for this change.
 
 ## Verification
 

@@ -8,6 +8,7 @@ mod tests;
 
 use super::{windowing::WindowBackend, CountdownUiState};
 use crate::services::countdown::CountdownService;
+pub(super) use desktop::callout_bounds;
 use desktop::Desktop;
 use layout::Key;
 use std::collections::HashMap;

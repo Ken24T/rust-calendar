@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Countdown callouts now follow each card’s colours, with a matching
   header for the time remaining and a contrasting panel for details.
+  Where the desktop allows, the callout appears outside the whole
+  countdown window so the numbers stay visible.
 - Right-click a countdown and choose **Cards only** to hide its window
   frame, background and toolbar. Drag a standalone card or the gaps
   between grouped cards to move the window. Each window remembers its

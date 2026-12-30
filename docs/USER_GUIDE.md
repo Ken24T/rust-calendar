@@ -164,8 +164,15 @@ until an event starts. You can:
   is unavailable on native Wayland.
 
 Hover over a countdown number to see the time remaining, dates and notes.
-The callout uses that card's colours and adjusts the text for readability.
-If the details end in an ellipsis, enlarge the window to see more.
+The callout uses the card's colours. It appears outside the whole
+countdown window, including in **Cards only** mode. Near a screen edge
+it can switch sides to keep the details in view. Move the pointer away
+to dismiss it.
+
+If there's too little room or the desktop can't position the callout,
+it appears inside the window. This includes native Wayland desktops
+other than Cinnamon. To read a shortened note, right-click the card and
+open **Card settings → Event Body**.
 
 With visual warnings enabled, the card pulses red as the target approaches.
 At zero it pulses green for ten seconds, then stays green until you dismiss
