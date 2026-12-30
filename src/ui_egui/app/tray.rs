@@ -340,6 +340,12 @@ impl CalendarApp {
             return;
         }
 
+        // Closing skips the usual calendar frame. Save a move or resize
+        // that arrived with the close request before unmapping the window.
+        if self.window_backend == WindowBackend::X11 {
+            self.capture_root_geometry(ctx);
+        }
+
         // Save pixel position for restore, then move off-screen
         #[cfg(target_os = "windows")]
         {
@@ -379,6 +385,9 @@ impl CalendarApp {
             #[cfg(not(target_os = "windows"))]
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
 
+            if self.window_backend == WindowBackend::X11 {
+                self.restore_x11_tray_position(ctx);
+            }
             self.hidden_to_tray = false;
 
             log::info!("Main window restored from system tray (tray icon kept alive)");

@@ -360,9 +360,10 @@ and restart Rust Calendar for tray hiding.
 - **File → Exit** or **Exit** in the tray quits the app.
 
 On **X11** and **XWayland**, the countdown windows also leave the taskbar
-when you click **×**. Their taskbar entries return with **Show Calendar**.
-A pinned shortcut stays on the panel until you unpin it. If the tray is
-unavailable or disappears, Rust Calendar keeps the window accessible.
+when you click **×**. **Show Calendar** restores the calendar where you
+left it and brings back the countdown taskbar entries. A pinned shortcut
+stays on the panel until you unpin it. If the tray is unavailable or
+disappears, Rust Calendar keeps the window accessible.
 
 On **native Wayland**, **×** requests normal minimisation. **Show Calendar**
 asks the desktop to bring the calendar forward. Some desktops highlight

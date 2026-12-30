@@ -91,7 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On X11 and XWayland, closing the calendar to the tray with **×** now
   leaves countdown cards visible without keeping a taskbar button.
-  **Show Calendar** brings the window back. **−** still minimises normally.
+  **Show Calendar** returns the window to the position you left it in.
+  **−** still minimises normally.
 - Linked countdowns keep the event name or your custom card title after
   a restart or sync. Cards that automatically picked up a location now
   show the event name again.

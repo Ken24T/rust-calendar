@@ -31,6 +31,72 @@ fn wayland_never_suppresses_rendering_after_close() {
 }
 
 #[test]
+fn x11_show_uses_the_last_desktop_position_and_ignores_the_remap_frame() {
+    use crate::services::countdown::CountdownCardGeometry;
+    let ctx = Context::default();
+    let (_dir, mut app) = test_app(&ctx, WindowBackend::X11);
+    ctx.options_mut(|o| o.zoom_factor = 1.5);
+    let saved = CountdownCardGeometry {
+        x: -1050.,
+        y: 90.,
+        width: 960.,
+        height: 720.,
+    };
+    app.context
+        .countdown_service_mut()
+        .update_app_window_geometry(saved);
+    app.hidden_to_tray = true;
+    let mut input = egui::RawInput::default();
+    let centered = egui::Rect::from_min_size(egui::pos2(200., 150.), egui::vec2(640., 480.));
+    let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+    root.inner_rect = Some(centered);
+    root.outer_rect = Some(centered);
+    let frame = ctx.run(input.clone(), |ctx| {
+        app.request_main_window(ctx);
+        app.capture_root_geometry(ctx);
+    });
+    let position = Command::OuterPosition(egui::pos2(-700., 60.));
+    let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
+    assert!(commands.contains(&Command::Visible(true)));
+    assert!(commands.contains(&position));
+    assert!(!commands.iter().any(|c| matches!(c, Command::InnerSize(_))));
+    let next = ctx.run(input, |ctx| app.capture_root_geometry(ctx));
+    assert!(next.viewport_output[&ViewportId::ROOT]
+        .commands
+        .contains(&position));
+    assert_eq!(
+        app.context.countdown_service().app_window_geometry(),
+        Some(saved)
+    );
+}
+
+#[test]
+fn x11_show_leaves_display_recovery_and_ordinary_minimise_alone() {
+    use crate::services::countdown::CountdownCardGeometry;
+    let ctx = Context::default();
+    let (_dir, mut app) = test_app(&ctx, WindowBackend::X11);
+    let saved = CountdownCardGeometry {
+        x: 1500.,
+        y: 20.,
+        width: 900.,
+        height: 600.,
+    };
+    app.context
+        .countdown_service_mut()
+        .update_app_window_geometry(saved);
+    for hidden in [false, true] {
+        app.hidden_to_tray = hidden;
+        app.state.pending_root_geometry = hidden.then_some(saved);
+        let frame = ctx.run(Default::default(), |ctx| app.request_main_window(ctx));
+        let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
+        assert!(!commands
+            .iter()
+            .any(|c| matches!(c, Command::OuterPosition(_))));
+        assert_eq!(app.state.pending_root_geometry, hidden.then_some(saved));
+    }
+}
+
+#[test]
 fn minimised_startup_orders_root_commands_once_and_keeps_cards_available() {
     let ctx = Context::default();
     let (_dir, mut app) = test_app(&ctx, WindowBackend::Wayland);

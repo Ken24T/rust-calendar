@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import time
 
 from cinnamon_placement import cinnamon, main
 from wayland_lifecycle import activate_existing, output, tray, wait_for
@@ -55,6 +56,29 @@ def expect(proc, cards, *, hidden=False, minimized=False):
         raise AssertionError((hidden, minimized, cards, state(proc))) from error
 
 
+def calendar_frame(proc):
+    return next((row[4:] for row in state(proc) if row[0]), None)
+
+
+def expect_frame(proc, expected):
+    # Cinnamon can initially report the old frame, then centre the window
+    # after it is mapped. Wait for the actual frame to settle after focus.
+    since = None
+
+    def steady():
+        nonlocal since
+        if calendar_frame(proc) != expected:
+            since = None
+            return False
+        since = since or time.monotonic()
+        return time.monotonic() - since >= 0.4
+
+    try:
+        wait_for(proc, "calendar position after tray restore", steady)
+    except TimeoutError as error:
+        raise AssertionError((expected, calendar_frame(proc))) from error
+
+
 def stop_test_watcher():
     # Cinnamon starts the watcher on its own private bus. Pin its PID and
     # verify the disposable profile before simulating loss of the panel.
@@ -88,7 +112,8 @@ def exercise(app, db):
         db.execute("""UPDATE settings SET minimize_to_tray=1, prefer_xwayland=1,
                       show_countdown_cards=1, ui_scale_percent=120, countdown_scale_percent=100""")
         db.execute("""UPDATE countdown_settings SET display_mode='CategoryContainers',
-                      app_window_minimized=1, app_window_maximized=0, category_toolbars_hidden=1""")
+                      app_window_minimized=1, app_window_maximized=0, category_toolbars_hidden=1,
+                      app_window_x=82, app_window_y=23, app_window_width=1160, app_window_height=710""")
         db.execute("INSERT INTO countdown_categories(id, name) VALUES (2, 'Second')")
         for index, rect in enumerate(cards, start=1):
             db.execute("""UPDATE countdown_categories SET cards_only=1, container_x=?, container_y=?,
@@ -114,24 +139,45 @@ def exercise(app, db):
             expect(proc, expected, minimized=True)
             windows(proc, "root.unminimize(); root.activate(global.get_current_time()); return true;")
             expect(proc, expected)
-            for _ in range(2):
+            for x, y in [(127, 99), (563, 181)]:
+                windows(proc, f"root.move_frame(true, {x}, {y}); return true;")
+                wait_for(proc, "calendar move", lambda: calendar_frame(proc)[:2] == [x, y])
+                moved = calendar_frame(proc)
                 windows(proc, "root.delete(global.get_current_time()); return true;")
                 expect(proc, expected, hidden=True)
                 tray(proc, "Show Calendar")
                 expect(proc, expected)
-            print("Verified", mode, "minimise, close, taskbar, card positions and Show Calendar")
+                expect_frame(proc, moved)
+            print("Verified", mode, "minimise, close, taskbar and restored calendar and card positions")
             windows(proc, "root.delete(global.get_current_time()); return true;")
             expect(proc, expected, hidden=True)
             if mode == "CategoryContainers":
                 activate_existing(app, Path.cwd(), dict(os.environ, RUST_LOG="rust_calendar=info"))
                 expect(proc, expected)
-                print("Verified a second launch restores the existing calendar")
+                expect_frame(proc, moved)
+                print("Verified a second launch restores the existing calendar in place")
+                windows(proc, "root.maximize(imports.gi.Meta.MaximizeFlags.BOTH); return true;")
+                wait_for(proc, "maximised calendar", lambda: windows(proc, "return !!root.get_maximized();"))
+                maximized = calendar_frame(proc)
+                expect_frame(proc, maximized)
+                windows(proc, "root.delete(global.get_current_time()); return true;")
+                expect(proc, expected, hidden=True)
+                tray(proc, "Show Calendar")
+                expect(proc, expected)
+                expect_frame(proc, maximized)
+                assert windows(proc, "return !!root.get_maximized();")
+                windows(proc, "root.unmaximize(imports.gi.Meta.MaximizeFlags.BOTH); return true;")
+                expect_frame(proc, moved)
+                print("Verified maximisation and normal bounds across tray restore")
             if mode == "Container":
                 stop_test_watcher()
                 expect(proc, expected)
+                expect_frame(proc, moved)
                 print("Verified calendar and taskbar recovery after tray loss")
             tray(proc, "Exit")
             assert proc.wait(timeout=8) == 0
+        saved = db.execute("SELECT app_window_x, app_window_y FROM countdown_settings").fetchone()
+        assert [round(n) for n in saved] == moved[:2], (saved, moved)
 
 
 if __name__ == "__main__":

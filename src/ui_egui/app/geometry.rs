@@ -38,6 +38,34 @@ pub(super) fn scale_rect(mut g: CountdownCardGeometry, factor: f32) -> Countdown
 }
 
 impl CalendarApp {
+    /// Cinnamon treats a remapped X11 window like a new window and may
+    /// centre it. Reuse the startup correction while the frame reappears,
+    /// without resizing it or recording the compositor's temporary position.
+    pub(super) fn restore_x11_tray_position(&mut self, ctx: &egui::Context) {
+        let placement = &mut self.state.root_placement;
+        placement.settling = 3;
+        if self.exit_requested {
+            return;
+        }
+        let service = self.context.countdown_service();
+        if service.app_window_maximized() {
+            // Remapping can also discard the window manager's unmaximised
+            // bounds. Apply them when the user returns to a normal window.
+            self.state.pending_root_geometry = service.app_window_geometry();
+            placement.maximization = Maximization::Initial;
+        } else if self.state.pending_root_geometry.is_none() {
+            // Let a display change queued while hidden take precedence.
+            if let Some(saved) = placement
+                .temporary
+                .or_else(|| service.app_window_geometry())
+            {
+                let origin = egui::pos2(saved.x, saved.y) / ctx.zoom_factor();
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn apply_pending_root_geometry(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| {
             let v = i.viewport();

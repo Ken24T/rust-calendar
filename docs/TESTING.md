@@ -601,8 +601,10 @@ tests/wayland_launch.sh target/release/rust-calendar --cinnamon
 For tray hiding, install XWayland and the XApp StatusNotifier watcher
 (`xapp-sn-watcher`) as well. This private session checks that **−** keeps
 the taskbar button, **×** leaves the cards visible without a taskbar
-entry, and **Show Calendar** restores the window. It checks all three
-countdown layouts and removes the test tray host to verify recovery.
+entry, and **Show Calendar** restores the window where you last moved it.
+The test checks the calendar frame and countdown positions in all three
+layouts. It also checks the saved position on exit and recovery when the
+tray host disappears.
 
 ```bash
 tests/wayland_launch.sh target/release/rust-calendar --cinnamon-tray
