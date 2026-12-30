@@ -73,13 +73,57 @@ fn record_run(db: &Database, source_id: i64, duration: i64) {
         .unwrap();
 }
 
+fn frame(
+    ctx: &egui::Context,
+    db: &Database,
+    state: &mut CalendarSyncState,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_calendar_sync_section(ui, &mut Settings::default(), db, state);
+            });
+        },
+    )
+}
+
+fn open_history(ctx: &egui::Context, db: &Database, state: &mut CalendarSyncState) {
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let pos = frame(ctx, db, state, vec![])
+        .shapes
+        .into_iter()
+        .find_map(|shape| match shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Sync history" => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            db,
+            state,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    }
+}
+
 fn render(ctx: &egui::Context, db: &Database, state: &mut CalendarSyncState) -> Vec<String> {
-    let output = ctx.run(egui::RawInput::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            render_calendar_sync_section(ui, 180.0, &mut Settings::default(), db, state);
-        });
-    });
-    output
+    frame(ctx, db, state, vec![])
         .shapes
         .into_iter()
         .filter_map(|shape| match shape.shape {
@@ -87,6 +131,46 @@ fn render(ctx: &egui::Context, db: &Database, state: &mut CalendarSyncState) -> 
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn summary_keeps_the_last_success_visible_after_a_failed_download() {
+    let db = database();
+    let id = add_source(&db, "Family").id.unwrap();
+    let service = CalendarSourceService::new(db.connection());
+    service
+        .update_sync_status(id, Some("success"), None)
+        .unwrap();
+    record_run(&db, id, 1500);
+    let ctx = egui::Context::default();
+    let mut state = CalendarSyncState::default();
+    let labels = render(&ctx, &db, &mut state);
+    assert!(labels.iter().any(|s| s == "Sync history"));
+    assert!(!labels.iter().any(|s| matches!(
+        s.as_str(),
+        "Desktop client ID" | "Calendar name" | "Private link (ICS)"
+    ) || s.ends_with("1.5 s")));
+    let time = labels
+        .iter()
+        .find_map(|s| s.strip_prefix("Last synced "))
+        .unwrap();
+
+    for (status, visible) in [("failed", "Sync failed"), ("backoff", "Waiting to retry")] {
+        service
+            .update_sync_status(
+                id,
+                Some(status),
+                Some("Failed to fetch ICS from private-url after 3 attempts"),
+            )
+            .unwrap();
+        let labels = render(&ctx, &db, &mut state);
+        assert!(labels.iter().any(|s| s == visible));
+        assert!(labels
+            .iter()
+            .any(|s| s.starts_with("Could not download this calendar.")));
+        assert!(labels.contains(&format!("Last successful sync {time}")));
+        assert!(!labels.iter().any(|s| s.contains("private-url")));
+    }
 }
 
 #[test]
@@ -119,7 +203,7 @@ fn one_history_query_per_source_per_frame() {
     assert_eq!(
         labels
             .iter()
-            .filter(|s| s.starts_with("Last duration:"))
+            .filter(|s| s.starts_with("Last synced "))
             .count(),
         1
     );
@@ -127,14 +211,27 @@ fn one_history_query_per_source_per_frame() {
 
     record_run(&db, second, 9);
     let labels = render(&ctx, &db, &mut state);
-    assert!(labels.iter().any(|s| s == "Last duration: 9 ms"));
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|s| s.starts_with("Last synced "))
+            .count(),
+        2
+    );
     assert_eq!(reads.swap(0, Ordering::Relaxed), 2);
 
     CalendarSourceService::new(db.connection())
         .delete(first)
         .unwrap();
     let labels = render(&ctx, &db, &mut state);
-    assert!(!labels.iter().any(|s| s == "Last duration: 5 ms"));
+    assert!(!labels.iter().any(|s| s == "Alpha"));
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|s| s.starts_with("Last synced "))
+            .count(),
+        1
+    );
     assert_eq!(reads.load(Ordering::Relaxed), 1);
 }
 
@@ -147,16 +244,15 @@ fn worker_commit_refreshes_the_three_newest_runs_and_the_summary_together() {
     let id = add_source(&db, "Fixture").id.unwrap();
     let ctx = egui::Context::default();
     let (tx, rx) = mpsc::channel();
-    let mut state = CalendarSyncState {
-        source_sync_in_progress_id: Some(id),
-        source_sync_result_rx: Some(rx),
-        ..CalendarSyncState::new()
-    };
+    let mut state = CalendarSyncState::new();
     for duration in [71, 52, 93] {
         record_run(&db, id, duration);
     }
+    open_history(&ctx, &db, &mut state);
+    state.source_sync_in_progress_id = Some(id);
+    state.source_sync_result_rx = Some(rx);
     let before = render(&ctx, &db, &mut state);
-    assert!(before.iter().any(|s| s == "Last duration: 93 ms"));
+    assert!(before.iter().any(|s| s.ends_with("93 ms")));
 
     // The worker uses a second connection. Its commit can change history
     // without changing any events linked to a countdown.
@@ -197,16 +293,16 @@ fn worker_commit_refreshes_the_three_newest_runs_and_the_summary_together() {
     let after = render(&ctx, &db, &mut state);
     let history: Vec<_> = after
         .iter()
-        .filter(|s| s.starts_with("success |"))
+        .filter(|s| s.starts_with("Synced  ·"))
         .collect();
     assert_eq!(history.len(), 3);
-    assert_eq!(history[0], "success | 17 ms | +1 ~0 -0 =4 skip 2 err 0");
-    assert!(history[1].starts_with("success | 93 ms"));
-    assert!(history[2].starts_with("success | 52 ms"));
-    assert!(after.iter().any(|s| s == "Last duration: 17 ms"));
+    assert!(history[0].ends_with("17 ms"));
+    assert!(history[1].ends_with("93 ms"));
+    assert!(history[2].ends_with("52 ms"));
     assert!(after
         .iter()
-        .any(|s| s == "Last run summary: +1 ~0 -0 =4 skipped:2 errors:0"));
+        .any(|s| s == "1 added  ·  4 unchanged  ·  2 skipped"));
+    assert!(after.iter().any(|s| s.starts_with("Last synced ")));
 }
 
 #[test]
@@ -217,17 +313,17 @@ fn replacing_the_calendar_on_an_existing_source_clears_history_and_summary() {
     let mut source = add_source(&db, "Original");
     record_run(&db, source.id.unwrap(), 77);
     let before = render(&ctx, &db, &mut state);
-    assert!(before.iter().any(|s| s == "Recent sync runs:"));
+    assert!(before.iter().any(|s| s == "Sync history"));
 
     source.ics_url = source.ics_url.replace("Original", "Replacement");
     CalendarSourceService::new(db.connection())
         .update(&source)
         .unwrap();
     let after = render(&ctx, &db, &mut state);
-    assert!(after.iter().any(|s| s == "Capability: read_only"));
-    assert!(!after.iter().any(|s| s == "Recent sync runs:"
-        || s.starts_with("Last duration:")
-        || s.starts_with("Last run summary:")));
+    assert!(after.iter().any(|s| s == "Read only"));
+    assert!(!after.iter().any(|s| s == "Sync history"
+        || s.starts_with("Last synced ")
+        || s.starts_with("Synced  ·")));
 }
 
 #[test]
@@ -250,7 +346,7 @@ fn a_history_error_does_not_hide_other_diagnostics_or_show_a_partial_summary() {
     );
     assert!(labels
         .iter()
-        .any(|s| s.starts_with("Failed to load sync history:")));
-    assert!(labels.iter().any(|s| s == "Last error: Offline"));
-    assert!(!labels.iter().any(|s| s.starts_with("Last run summary:")));
+        .any(|s| s.starts_with("Could not load sync history.")));
+    assert!(labels.iter().any(|s| s == "Offline"));
+    assert!(!labels.iter().any(|s| s.starts_with("Synced  ·")));
 }

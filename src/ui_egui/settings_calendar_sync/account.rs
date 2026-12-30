@@ -93,9 +93,8 @@ impl AccountState {
         });
     }
 
-    pub fn render(&mut self, ui: &mut egui::Ui, db: &Database) {
+    pub fn render(&mut self, ui: &mut egui::Ui, db: &Database, clock: super::history::Clock) {
         ui.heading("Google account");
-        ui.label("Read-only subscriptions work without sign-in. Connect to edit Google events.");
         let Ok(account) = GoogleAccountService::status(db.connection()) else {
             ui.colored_label(
                 ui.visuals().error_fg_color,
@@ -110,56 +109,64 @@ impl AccountState {
             );
         } else if account.is_connected() {
             ui.label(format!(
-                "Saved account: {}",
+                "Connected as {}",
                 account.account_email.as_deref().unwrap_or_default()
             ));
-            if let Some(expiry) = &account.expires_at {
-                ui.small(format!("Access token expires {expiry}"));
-            }
+        } else {
+            ui.label("You can view calendars without signing in. Connect to send edits to Google.");
         }
         let busy = self.busy();
+        let linked = account.has_credential || account.legacy_pending;
+        let heading = if linked {
+            "Manage Google account"
+        } else {
+            "Set up Google sign-in"
+        };
         ui.add_enabled_ui(!busy, |ui| {
-            egui::Grid::new("google_client").show(ui, |ui| {
-                ui.label("Desktop client ID");
+            super::fields::disclosure(ui, heading, |ui| {
+                if let Some(expiry) = &account.expires_at {
+                    ui.label(format!("Access token expires {}", clock.local(expiry)));
+                }
+                ui.label(
+                    "Use the details from your Google Cloud desktop app. \
+                     Never enter your Google password.",
+                );
                 let id = self
                     .id
                     .get_or_insert_with(|| account.oauth_client_id.clone().unwrap_or_default());
-                ui.add(
-                    egui::TextEdit::singleline(id)
-                        .desired_width(350.0)
-                        .hint_text("…apps.googleusercontent.com"),
+                super::fields::text(
+                    ui,
+                    "Desktop client ID",
+                    id,
+                    "Ends in .apps.googleusercontent.com",
+                    false,
                 );
-                ui.end_row();
-                ui.label("Client secret");
-                ui.add(
-                    egui::TextEdit::singleline(&mut *self.secret)
-                        .password(true)
-                        .desired_width(350.0)
-                        .hint_text("From your Google Desktop app, if issued"),
+                super::fields::text(
+                    ui,
+                    "Client secret",
+                    &mut self.secret,
+                    "Only if Google provided one",
+                    true,
                 );
-                ui.end_row();
-            });
-            ui.horizontal_wrapped(|ui| {
-                let configured = self.id.as_ref().is_some_and(|id| !id.trim().is_empty());
-                if ui
-                    .add_enabled(configured, egui::Button::new("Connect / Reconnect"))
-                    .clicked()
-                {
-                    self.start(db, Action::Connect);
-                }
-                let linked = account.has_credential || account.legacy_pending;
-                if ui
-                    .add_enabled(linked, egui::Button::new("Refresh Token"))
-                    .clicked()
-                {
-                    self.start(db, Action::Refresh);
-                }
-                if ui
-                    .add_enabled(linked, egui::Button::new("Disconnect"))
-                    .clicked()
-                {
-                    self.start(db, Action::Disconnect);
-                }
+                ui.horizontal_wrapped(|ui| {
+                    let configured = self.id.as_ref().is_some_and(|id| !id.trim().is_empty());
+                    let action = if linked { "Reconnect" } else { "Connect" };
+                    if ui
+                        .add_enabled(configured, egui::Button::new(action))
+                        .on_disabled_hover_text("Enter the desktop client ID to continue.")
+                        .clicked()
+                    {
+                        self.start(db, Action::Connect);
+                    }
+                    if linked {
+                        if ui.button("Refresh Token").clicked() {
+                            self.start(db, Action::Refresh);
+                        }
+                        if ui.button("Disconnect").clicked() {
+                            self.start(db, Action::Disconnect);
+                        }
+                    }
+                });
             });
         });
         if let Some(cancel) = &self.cancel {

@@ -464,7 +464,6 @@ pub fn render_settings_dialog(
 
                 settings_calendar_sync::render_calendar_sync_section(
                     ui,
-                    label_width,
                     settings,
                     database,
                     sync,

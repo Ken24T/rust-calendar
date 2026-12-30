@@ -19,28 +19,26 @@ In practical terms, this means:
 
 ## Health Signals In Settings
 
-The calendar sync settings section now shows:
+In **Settings → Calendar Sync**, each calendar shows its access, sync
+frequency or paused state, and last successful sync. A failed attempt
+also shows the error. Expand **Sync history** for the three most recent
+attempts, their local times, durations and results.
 
-- the latest source status
-- recent sync runs with status, duration, counters, and any recorded error
-- outbound queue counts for writable sources
-- the latest outbound failure when a queue item is stuck
-
-Use these signals before taking recovery actions. They distinguish temporary API
-pressure from durable sync-identity problems.
+Writable calendars show counts for edits waiting, sending, failed or
+sent. If an edit is stuck, check the latest outbound error.
 
 ## Pause, resume or remove a subscription
 
-In **Settings → Calendar Sync**, wait for any active sync or sign-in
-to finish. Select **Update** on the source to apply your changes. The
-**Save** button at the bottom of Settings applies preferences such as
-**Startup delay**. Closing Settings does not undo a completed source update.
+In **Settings → Calendar Sync**, wait for any active sync or sign-in to
+finish. Choose **Edit calendar**. **Update** applies changes immediately.
+The **Save** button at the bottom of Settings applies preferences such as
+the wait after startup. Closing Settings does not undo a completed update.
 
 | Goal | Action | Result |
 | --- | --- | --- |
-| Stop syncing temporarily | Clear **Enabled**, leave **Read/write** unchanged and select **Update**. | The app keeps the links, queued edits and conflicts. Linked events become read-only. Manual sync and previews are disabled. |
-| Resume | Tick **Enabled** and select **Update**. | Scheduled sync resumes and may send pending edits. |
-| Stop sending edits | Resolve open conflicts and finish pending or failed pushes. Clear **Read/write** and select **Update**. | The source can still download events. The app blocks this change while edits or conflicts remain outstanding. |
+| Stop syncing temporarily | Clear **Sync this calendar**, leave **Send edits to Google** unchanged and select **Update**. | The app keeps the links, queued edits and conflicts. Linked events become read-only. Manual sync and previews are disabled. |
+| Resume | Tick **Sync this calendar** and select **Update**. | Scheduled sync resumes and may send pending edits. |
+| Stop sending edits | Resolve open conflicts and finish pending or failed pushes. Clear **Send edits to Google** and select **Update**. | The source can still download events. The app blocks this change while edits or conflicts remain outstanding. |
 | Detach this calendar | Select **Remove…** and check the name. Choose **Cancel** to keep it or **Remove source** to confirm. | Confirmation discards this source's links, unsent edits and conflicts. Local events remain and Google events are unchanged. |
 
 **Preview Sync** and **Sync Now** use the saved settings of an enabled
@@ -48,12 +46,12 @@ source. Preview checks incoming changes without applying them or sending
 edits. A writable sync processes queued edits before downloading changes.
 Adding or enabling a source can start scheduled sync without a preview.
 
-Changing the date range or **Read/write** setting starts a fresh download
+Changing the date range or **Send edits to Google** setting starts a fresh download
 on the next API sync. Renaming or pausing a source preserves its sync token.
 
 ## Backoff And Quota Behaviour
 
-If Google returns HTTP 429 or 503, the source status shows `backoff`.
+If Google returns HTTP 429 or 503, the calendar shows **Waiting to retry**.
 Scheduled sync rounds a numeric `Retry-After` delay up to whole minutes and starts
 the wait when that source finishes. Other calendars keep their own schedules.
 After sleep, each overdue source gets one catch-up check. A source still in
@@ -67,7 +65,7 @@ calendar checks the remote event before repeating the write.
 
 1. Leave the source enabled.
 2. Wait for the next scheduled retry window.
-3. Check recent sync runs to confirm the source returns to `success`.
+3. Open **Sync history** and check that the latest result is **Synced**.
 
 Normal `backoff` indicates temporary quota or availability pressure. Let the
 scheduled retry run before attempting manual recovery.
@@ -84,25 +82,26 @@ Preview leaves the cards untouched.
 
 The Google access token grants API access. The separate sync token records
 where the next incremental download starts. When sign-in fails, unlock the
-desktop credential store and select **Refresh Token**. If the grant has
-expired or been revoked, select **Connect / Reconnect**. Keep the source and
-its event mappings intact.
+desktop credential store. Under **Google account**, choose **Manage Google
+account** and select **Refresh Token**. If the grant has expired or been
+revoked, select **Reconnect**. Keep the source and its event mappings intact.
 
 ### Restore a missing private link
 
 1. Unlock the desktop credential store. For a writable calendar, check the
    account email and [reconnect if necessary](GOOGLE_OAUTH_SETUP.md#recover-a-connection).
-2. Find the existing source. If you need to review unsent edits first,
-   clear **Enabled** and select **Update** to keep the source paused.
-3. Paste the private address from the original calendar into **ICS URL**
-   and select **Update**. Leaving the field blank keeps the saved link.
+2. Choose **Edit calendar** on the existing calendar. To review edits
+   before syncing, clear **Sync this calendar** and select **Update**.
+   Reopen **Edit calendar** when ready.
+3. Paste the original calendar's address into **Private link (ICS)** and
+   select **Update**. Leaving the field blank keeps the saved link.
 4. If the old link is unavailable, the app may ask you to confirm the
    identity. Select **Reconnect same calendar** only after verifying the
    address. Queued edits can go to that calendar when syncing resumes.
    If in doubt, close Settings to discard the unconfirmed change.
 5. When ready, enable the source, select **Update** and check **Preview Sync**.
 
-Use **Add Source** for a different calendar. An existing source with linked
+Use **Add Google calendar** for a different calendar. An existing source with linked
 data cannot transfer those links or edits to a different calendar ID.
 
 ## Sync Token Recovery
@@ -211,8 +210,8 @@ manual recovery step.
 
 When a writable source shows trouble:
 
-1. Check `Last status` and the recent sync run history.
-2. If the status is `backoff`, wait for the scheduled retry.
+1. Check the calendar summary and open **Sync history**.
+2. If you see **Waiting to retry**, allow the scheduled retry to run.
 3. If the latest outbound error is transient, use `Retry Failed Pushes`.
 4. If the latest outbound error says `missing remote_event_id`, use
    `Disconnect Broken Mapping` only if you want to preserve the local event and

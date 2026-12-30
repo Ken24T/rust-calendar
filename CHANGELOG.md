@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Settings → Calendar Sync** shows saved calendars first, with their
+  access, schedule and last successful sync. Open **Sync history** for
+  recent results in local time. Editing and Google sign-in each have
+  their own form.
 - Countdown callouts now follow each card’s colours, with a matching
   header for the time remaining and a contrasting panel for details.
   Where the desktop allows, the callout appears outside the whole

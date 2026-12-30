@@ -1,8 +1,8 @@
 # Connect Google Calendar
 
 A read-only subscription needs the calendar's ICS address. To send edits back
-to Google, connect an account and enable **Read/write** for the source. The
-app uses one Google account per local calendar database.
+to Google, connect an account and enable **Send edits to Google** for that calendar.
+The app uses one Google account per local calendar database.
 
 ## Prepare a desktop client
 
@@ -27,22 +27,25 @@ the ones you configure here. See [Google's Calendar permissions](https://develop
 ## Sign in and check the connection
 
 1. Unlock your desktop credential store. Open **Settings** with **Ctrl+S** and
-   scroll to **Google account**.
+   scroll to **Google account**. Choose **Set up Google sign-in** or, if
+   an account is already linked, **Manage Google account**.
 2. Enter the **Desktop client ID** ending in `.apps.googleusercontent.com`.
    Enter the matching **Client secret** if Google supplied one. Never enter
    your Google password, access token or refresh token in Rust Calendar.
-3. Select **Connect / Reconnect**. Keep Settings open and finish sign-in in
+3. Select **Connect** or **Reconnect**. Keep Settings open and finish sign-in in
    your default browser on the same computer within five minutes. Choose the
    account with access to the target calendar and review the permissions.
 4. Return to Rust Calendar and check the email shown under **Google account**.
    Use **Cancel sign-in** to abandon an attempt. Closing Settings also cancels
    a pending browser sign-in.
 5. Under **Calendar Sync**, choose the calendar you want to edit.
-   - For a new source, enter **Name** and **Private ICS URL**, tick
-     **Read/write (send edits to Google)** and select **Add Source**.
-   - For an existing source, leave **ICS URL** blank to keep its saved link.
-     Tick **Read/write** and select **Update**. A paused source stays paused
-     until you tick **Enabled** and select **Update**.
+   - Choose **Add Google calendar** for a new subscription. Enter a
+     **Calendar name** and **Private link (ICS)**. Tick **Send edits to
+     Google** and select **Add calendar**.
+   - For a saved calendar, choose **Edit calendar**. Leave **Private link
+     (ICS)** blank to keep the saved link. Tick **Send edits to Google**
+     and select **Update**. To resume a paused calendar, also tick
+     **Sync this calendar** before updating.
 6. On an enabled source, use **Preview Sync** to check incoming changes
    without sending edits. **Sync Now** can send queued edits to Google.
    Enabled sources also sync automatically, even if you skip the preview.
@@ -71,9 +74,9 @@ store is unavailable.
 
 | Symptom | What to do |
 | --- | --- |
-| The browser does not open or sign-in times out | Check the default browser, allow local loopback connections and select **Connect / Reconnect** again. |
+| The browser does not open or sign-in times out | Check the default browser, allow local loopback connections and select **Connect** or **Reconnect** again. |
 | Google refuses access | Check the desktop client ID and secret, test user, Calendar API and event permissions. |
-| The access token has expired | The app normally refreshes it automatically. Use **Refresh Token** to check it manually. Reconnect if Google has revoked access or the saved credential is missing. |
+| The access token has expired | The app normally refreshes it automatically. Open **Manage Google account** and choose **Refresh Token** to check it manually. Reconnect if Google has revoked access or the saved credential is missing. |
 | A restored source is missing its private link | Unlock the credential store and [restore the original link](GOOGLE_CALENDAR_STAGE2_OPERATIONS.md#restore-a-missing-private-link) on the existing source. Check the calendar identity before allowing queued edits to resume. |
 
 New backups exclude saved tokens, the client secret and private subscription

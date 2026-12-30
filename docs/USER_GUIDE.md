@@ -499,38 +499,48 @@ Open **Settings → Calendar Sync**. A private ICS subscription can
 download events without Google sign-in. Unlock your desktop credential
 store before adding a private link.
 
-1. Under **Add Google Calendar source**, enter a **Name** and the **Private ICS URL**.
-   Choose the **Poll interval** and **Sync window**.
-2. Leave **Read/write (send edits to Google)** clear for a read-only feed.
+1. Select **Add Google calendar** and enter a **Calendar name**.
+   In Google Calendar, open the calendar's settings and copy its secret
+   address in iCal format. Paste it into **Private link (ICS)**.
+2. Set **Check every** to choose how often to sync. **Include events**
+   sets how many days to look back and ahead.
+3. Leave **Send edits to Google** clear for a read-only subscription.
    To send edits, [connect your Google account](GOOGLE_OAUTH_SETUP.md#sign-in-and-check-the-connection)
    first, check the email and tick the box.
-3. Select **Add Source**. The new subscription is enabled and can sync
-   automatically. **Startup delay** sets how long to wait after launching
-   the app. Choose **Save** to keep that preference.
+4. Select **Add calendar**. The subscription can sync automatically.
+
+The wait at the top of **Calendar Sync** applies once when the app starts.
+Choose **Save** to keep that preference.
 
 #### Change or check a subscription
 
-On an existing source, leave **ICS URL** blank to keep its link. Select
-**Update** to apply changes to that source immediately. If the controls
-are unavailable, wait for sync or sign-in to finish.
+Each calendar shows its access, how often it syncs and when it last
+synced. **Sync history** shows the last three attempts in local time.
+If an attempt fails, you can still see when the last sync succeeded.
 
+- Choose **Edit calendar** to make changes. Leave **Private link (ICS)**
+  blank to keep the saved link. **Update** applies your changes immediately.
+  **Cancel edit** discards unsaved changes. If the controls are unavailable,
+  wait for sync or sign-in to finish.
 - **Preview Sync** shows incoming changes without applying them or sending
   your edits. Automatic sync can run without a preview.
-- **Sync Now** runs a sync using the saved settings. A writable source
-  can send queued edits to Google. Check recent runs and the outbound
-  queue for errors.
+- **Sync Now** runs a sync using the saved settings. A writable calendar
+  can send queued edits to Google.
 - If a private link is missing, enter the original calendar's address and
   select **Update**. Choose **Reconnect same calendar** only if you can
   verify the address. Unsent edits could go to that calendar. For a
-  different calendar, use **Add Source**.
+  different calendar, use **Add Google calendar**.
 
 #### Pause or remove a subscription
 
-- To **pause**, clear **Enabled** and select **Update**. Keep **Read/write**
-  unchanged. Your unsent edits stay queued. Linked events are read-only
-  while paused. To resume, tick **Enabled** and select **Update**.
+Choose **Edit calendar** on the calendar you want to change.
+
+- To **pause**, clear **Sync this calendar** and select **Update**. Leave
+  **Send edits to Google** unchanged. Your unsent edits stay queued.
+  Linked events are read-only while paused. To resume, tick **Sync this
+  calendar** and select **Update**.
 - To switch to **read-only**, finish pending pushes and resolve conflicts
-  first. Then clear **Read/write** and select **Update**.
+  first. Then clear **Send edits to Google** and select **Update**.
 - To **remove**, select **Remove…** and check the calendar name. **Cancel**
   keeps the source. **Remove source** keeps local events and leaves Google
   events unchanged, but discards this source's links, unsent edits and

@@ -59,6 +59,62 @@ fn show_sources(editor: &mut Editor) {
     assert_eq!(editor.ctx.pixels_per_point(), 1.25);
 }
 
+// Separate movement from the press across large jumps in a scroll area.
+fn click(editor: &mut Editor, label: &str) {
+    let pos = editor.button(label);
+    editor.frame(vec![Input::PointerMoved(pos)]);
+    editor.click_at(pos);
+}
+
+#[test]
+fn add_calendar_discards_cancelled_input_and_starts_read_only() {
+    let mut editor = Editor::new(vec2(1136., 608.));
+    editor.ctx.set_pixels_per_point(1.25);
+    let service = CalendarSourceService::new(editor.app.context.database().connection());
+    show_sources(&mut editor);
+
+    let link = "https://calendar.google.com/calendar/ical/example/public/basic.ics";
+    for submit in [false, true] {
+        click(&mut editor, "Add Google calendar");
+        // Let the scroll animation finish before targeting the two text fields.
+        for _ in 0..20 {
+            editor.frame(vec![]);
+        }
+        if !submit {
+            click(&mut editor, "Add calendar");
+            editor.button("Enter a calendar name.");
+            assert!(service.list_all().unwrap().is_empty());
+        }
+        // Hints are only visible when their fields are empty.
+        click(&mut editor, "e.g. Work");
+        editor.frame(vec![Input::Paste("Work".into())]);
+        click(&mut editor, "Paste the calendar’s iCal address");
+        editor.frame(vec![Input::Paste(link.into())]);
+        if submit {
+            click(&mut editor, "Add calendar");
+        } else {
+            click(&mut editor, "Cancel");
+            assert!(service.list_all().unwrap().is_empty());
+        }
+    }
+    let sources = service.list_all().unwrap();
+    assert_eq!(sources.len(), 1);
+    let created = &sources[0];
+    assert_eq!(created.name, "Work");
+    assert_eq!(created.ics_url, link);
+    assert!(created.enabled);
+    assert_eq!(
+        created.sync_capability,
+        crate::models::calendar_source::SYNC_CAPABILITY_READ_ONLY
+    );
+    assert_eq!(created.poll_interval_minutes, 15);
+    assert_eq!(
+        (created.sync_past_days, created.sync_future_days),
+        (90, 365)
+    );
+    assert!(editor.app.state.settings_dialog_state.sync.sources_changed);
+}
+
 #[test]
 fn paused_subscription_keeps_edits_until_removal_is_confirmed() {
     let (mut editor, id) = subscription(false);
@@ -67,24 +123,26 @@ fn paused_subscription_keeps_edits_until_removal_is_confirmed() {
     let queue = OutboundSyncService::new(conn);
     let pending = || queue.queue_stats_for_source(id).unwrap().pending;
     show_sources(&mut editor);
-    editor.click("Preview Sync");
-    editor.click("Sync Now");
+    click(&mut editor, "Preview Sync");
+    click(&mut editor, "Sync Now");
     assert!(!manual_worker_active(&editor));
-    editor.click("Remove…");
+    click(&mut editor, "Edit calendar");
+    click(&mut editor, "Remove…");
     assert_eq!(pending(), 1);
-    editor.click("Cancel");
+    click(&mut editor, "Cancel");
     assert!(editor.app.show_settings_dialog);
     assert_eq!(pending(), 1);
-    editor.click("Remove…");
+    click(&mut editor, "Remove…");
     editor.button("Remove source");
-    editor.click("✖ Cancel");
+    click(&mut editor, "✖ Cancel");
     assert!(!editor.app.show_settings_dialog);
 
     show_sources(&mut editor);
-    editor.click("Remove…");
+    click(&mut editor, "Edit calendar");
+    click(&mut editor, "Remove…");
     assert!(sources.get_by_id(id).unwrap().is_some());
     assert_eq!(pending(), 1);
-    editor.click("Remove source");
+    click(&mut editor, "Remove source");
     assert!(sources.get_by_id(id).unwrap().is_none());
     assert_eq!(pending(), 0);
     let local = EventService::new(conn)
@@ -102,7 +160,8 @@ fn pause_keeps_edits_and_reenabling_wakes_the_scheduler() {
     let queue = OutboundSyncService::new(conn);
     let source = || sources.get_by_id(id).unwrap().unwrap();
     show_sources(&mut editor);
-    editor.click("Enabled");
+    editor.click("Edit calendar");
+    editor.click("Sync this calendar");
     editor.click("Preview Sync");
     editor.click("Sync Now");
     assert!(!manual_worker_active(&editor));
@@ -120,7 +179,8 @@ fn pause_keeps_edits_and_reenabling_wakes_the_scheduler() {
     editor.app.state.settings_dialog_state.sync.sources_changed = false;
     editor.app.calendar_sync_idle = true;
     show_sources(&mut editor);
-    editor.click("Enabled");
+    editor.click("Edit calendar");
+    editor.click("Sync this calendar");
     editor.click("Update");
     assert!(source().enabled);
     editor.app.run_calendar_sync_scheduler(&editor.ctx);
@@ -148,14 +208,15 @@ fn a_pending_edit_blocks_read_only_but_allows_a_pause() {
     let saved = || sources.get_by_id(id).unwrap().unwrap();
 
     show_sources(&mut editor);
-    editor.click("Read/write");
+    editor.click("Edit calendar");
+    editor.click("Send edits to Google");
     editor.click("Update");
     assert_eq!(saved().sync_capability, SYNC_CAPABILITY_READ_WRITE);
     assert_eq!(queue.queue_stats_for_source(id).unwrap().pending, 1);
 
     show_sources(&mut editor);
-    editor.click("Read/write");
-    editor.click("Enabled");
+    editor.click("Send edits to Google");
+    editor.click("Sync this calendar");
     editor.click("Update");
     assert!(!saved().enabled);
     assert_eq!(saved().sync_capability, SYNC_CAPABILITY_READ_WRITE);
@@ -179,11 +240,12 @@ fn reconnecting_a_missing_link_keeps_the_edit_and_requires_fresh_confirmation() 
     let saved = || sources.get_by_id(id).unwrap().unwrap();
     let enter_link = |editor: &mut Editor| {
         show_sources(editor);
+        editor.click("Edit calendar");
         editor.button("Update");
-        editor.click("Leave blank to keep the saved link");
+        editor.click("Paste the calendar’s iCal address");
         editor.frame(vec![Input::Paste(LINK.into())]);
         editor.click("Update");
-        // The error and identity warning push the confirmation below the fold.
+        // Keep the confirmation visible after the identity warning appears.
         show_sources(editor);
         editor.button("Reconnect same calendar");
         assert_eq!(saved().ics_url, MISSING_FEED);
@@ -204,7 +266,7 @@ fn reconnecting_a_missing_link_keeps_the_edit_and_requires_fresh_confirmation() 
 
 #[test]
 fn scheduled_sync_cannot_overlap_a_preview_or_sign_in() {
-    for action in ["Preview Sync", "Connect / Reconnect"] {
+    for action in ["Preview Sync", "Connect"] {
         let (mut editor, _) = subscription(true);
         // A missing grant blocks the preview before any provider call. An
         // invalid client ID rejects sign-in before the browser can open.
@@ -214,6 +276,10 @@ fn scheduled_sync_cannot_overlap_a_preview_or_sign_in() {
             [],
         )
         .unwrap();
+        if action == "Connect" {
+            show_sources(&mut editor);
+            editor.click("Set up Google sign-in");
+        }
         editor.app.calendar_sync_in_progress = true;
         show_sources(&mut editor);
         editor.click(action);
@@ -296,7 +362,8 @@ fn failed_settings_save_keeps_the_source_draft_until_cancel_even_when_history_ch
     let conn = editor.app.context.database().connection();
     let sources = CalendarSourceService::new(conn);
     show_sources(&mut editor);
-    editor.click("Enabled");
+    editor.click("Edit calendar");
+    editor.click("Sync this calendar");
 
     conn.pragma_update(None, "query_only", true).unwrap();
     editor.click("💾 Save");
@@ -309,13 +376,14 @@ fn failed_settings_save_keeps_the_source_draft_until_cancel_even_when_history_ch
     )
     .unwrap();
     show_sources(&mut editor);
-    editor.button("Last duration: 42 ms");
-    editor.button("Select Update to apply these changes before syncing.");
+    editor.button("Sync history");
+    editor.button("Choose Update to apply these changes before syncing.");
     assert!(sources.get_by_id(id).unwrap().unwrap().enabled);
     editor.click("✖ Cancel");
     assert!(!editor.app.show_settings_dialog);
 
     show_sources(&mut editor);
+    editor.click("Edit calendar");
     editor.click("Update");
     assert!(sources.get_by_id(id).unwrap().unwrap().enabled);
     editor.click("💾 Save");

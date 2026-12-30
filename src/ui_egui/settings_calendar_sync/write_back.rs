@@ -8,7 +8,6 @@ use crate::models::sync_conflict::{
 use crate::services::database::Database;
 use crate::services::outbound_sync::OutboundSyncService;
 use crate::services::sync_conflict::SyncConflictService;
-use egui::Color32;
 
 pub(super) fn render(
     ui: &mut egui::Ui,
@@ -32,16 +31,20 @@ fn render_queue(
         Ok(stats) => stats,
         Err(err) => {
             ui.colored_label(
-                Color32::LIGHT_RED,
+                ui.visuals().error_fg_color,
                 format!("Failed to load outbound queue stats: {err}"),
             );
             return;
         }
     };
-    ui.label(format!(
-        "Outbound queue: pending {} processing {} failed {} completed {}",
-        stats.pending, stats.processing, stats.failed, stats.completed
-    ));
+    if let Some(counts) = super::history::counts(&[
+        (stats.pending, "waiting"),
+        (stats.processing, "sending"),
+        (stats.failed, "failed"),
+        (stats.completed, "sent"),
+    ]) {
+        ui.label(format!("Edits to Google  ·  {counts}"));
+    }
     if stats.failed == 0 {
         return;
     }
@@ -69,7 +72,10 @@ fn render_queue(
     let Some(error) = &operation.last_error else {
         return;
     };
-    ui.colored_label(Color32::LIGHT_RED, format!("Last outbound error: {error}"));
+    ui.colored_label(
+        ui.visuals().error_fg_color,
+        format!("Last outbound error: {error}"),
+    );
     let Some(id) = operation.id else {
         return;
     };
@@ -101,21 +107,21 @@ fn render_conflicts(
         Ok(count) => count,
         Err(err) => {
             ui.colored_label(
-                Color32::LIGHT_RED,
+                ui.visuals().error_fg_color,
                 format!("Failed to load conflict count: {err}"),
             );
             return;
         }
     };
-    ui.label(format!("Open conflicts: {count}"));
     if count == 0 {
         return;
     }
+    ui.strong(format!("Conflicts to review  ·  {count}"));
     let conflicts = match service.list_open_for_source(source_id, 3) {
         Ok(conflicts) => conflicts,
         Err(err) => {
             ui.colored_label(
-                Color32::LIGHT_RED,
+                ui.visuals().error_fg_color,
                 format!("Failed to load open conflicts: {err}"),
             );
             return;
