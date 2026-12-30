@@ -3,7 +3,8 @@ use super::super::card_rendering::{render_card_content, CardStyle, CardUiAction}
 use super::super::container_layout::{
     ContainerLayout, CARD_PADDING, MIN_CARD_HEIGHT, MIN_CARD_WIDTH,
 };
-use super::super::frame::{drag_window, hint, WindowFrame};
+use super::super::frame::{drag_window, WindowFrame};
+use super::super::tooltip::hint;
 use super::interaction::DragState;
 use super::{ContainerAction, ContainerWindow};
 use crate::services::countdown::{ContainerSortMode, CountdownCardState, CountdownCategory};

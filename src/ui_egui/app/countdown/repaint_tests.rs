@@ -19,7 +19,17 @@ fn a_small_individual_card_moves_even_when_the_tooltip_covers_the_pointer() {
 
     let mut service = CountdownService::new();
     let start = Local::now() + chrono::Duration::days(25);
-    service.create_card(None, "Trip", start, None, None, None, None, 120., 110.);
+    service.create_card(
+        None,
+        "Trip",
+        start,
+        None,
+        None,
+        None,
+        Some("Long notes ".repeat(30)),
+        120.,
+        110.,
+    );
     let card = &service.cards()[0];
     let id = ViewportId::from_hash_of("test_individual");
     let ctx = Context::default();
@@ -49,11 +59,17 @@ fn a_small_individual_card_moves_even_when_the_tooltip_covers_the_pointer() {
     draw(0., vec![]);
     draw(0.1, vec![Event::PointerMoved(pointer)]);
     let hovered = draw(1., vec![]);
-    assert!(hovered
+    let details = hovered
         .shapes
         .iter()
-        .any(|s| matches!(&s.shape, egui::Shape::Text(t)
-        if t.galley.text().contains("Target:"))));
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().contains("Target:") => Some(t),
+            _ => None,
+        })
+        .expect("the card should show its callout");
+    assert!(details.galley.elided);
+    assert!(Rect::from_min_size(Pos2::ZERO, vec2(120., 110.))
+        .contains_rect(Rect::from_min_size(details.pos, details.galley.size())));
     let pressed = draw(
         1.1,
         vec![Event::PointerButton {

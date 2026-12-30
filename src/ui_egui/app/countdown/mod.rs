@@ -12,6 +12,7 @@ mod settings;
 mod state;
 mod state_settings;
 mod sync;
+mod tooltip;
 
 pub(super) use state::{CountdownUiState, OpenEventDialogRequest};
 

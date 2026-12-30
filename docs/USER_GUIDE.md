@@ -163,6 +163,10 @@ until an event starts. You can:
   cards, the shared container and category containers. The reset command
   is unavailable on native Wayland.
 
+Hover over a countdown number to see the time remaining, dates and notes.
+The callout uses that card's colours and adjusts the text for readability.
+If the details end in an ellipsis, enlarge the window to see more.
+
 With visual warnings enabled, the card pulses red as the target approaches.
 At zero it pulses green for ten seconds, then stays green until you dismiss
 it or auto-dismiss removes it. Reopening an old card does not restart the pulse.

@@ -1,4 +1,5 @@
 //! Shared window controls for individual cards and both container layouts.
+use super::tooltip::hint;
 use super::CountdownUiState;
 use crate::services::countdown::{CountdownDisplayMode, CountdownService, CountdownWindow};
 use egui::{CursorIcon, Ui, ViewportBuilder, ViewportCommand};
@@ -89,53 +90,6 @@ pub(super) fn drag_window(response: &egui::Response) {
     {
         response.ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
-}
-
-/// An egui tooltip area can cover the pointer in a small native viewport,
-/// intercepting the next press. Paint the hint without creating a hit target.
-pub(super) fn hint(ui: &Ui, response: &egui::Response, text: impl FnOnce() -> String) {
-    let Some(pointer) = response.hover_pos() else {
-        return;
-    };
-    let ctx = ui.ctx();
-    if ctx.is_using_pointer() {
-        return;
-    }
-    let idle = ctx.input(|i| {
-        i.pointer
-            .time_since_last_movement()
-            .min(i.time_since_last_scroll())
-    });
-    let remaining = ui.style().interaction.tooltip_delay - idle;
-    if remaining > 0. {
-        ctx.request_repaint_after_secs(remaining);
-        return;
-    }
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, response.id));
-    let screen = ctx.screen_rect();
-    let popup = egui::Frame::popup(ui.style());
-    let margin = popup.total_margin();
-    let width = ui
-        .spacing()
-        .tooltip_width
-        .min(screen.width() - margin.sum().x)
-        .max(1.);
-    let color = ui.visuals().text_color();
-    let galley = painter.layout(
-        text(),
-        egui::TextStyle::Body.resolve(ui.style()),
-        color,
-        width,
-    );
-    let size = galley.size() + margin.sum();
-    let mut pos = pointer + egui::vec2(8., 16.);
-    if pos.y + size.y > screen.bottom() {
-        pos.y = pointer.y - size.y - 8.;
-    }
-    pos = pos.min(screen.max - size).max(screen.min);
-    let rect = egui::Rect::from_min_size(pos, size);
-    painter.add(popup.paint(rect));
-    painter.galley((rect - margin).min, galley, color);
 }
 
 impl CountdownUiState {

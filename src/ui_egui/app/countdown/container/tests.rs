@@ -14,6 +14,7 @@ struct Fixture {
     ids: [CountdownCardId; 3],
     size: Vec2,
     labels: std::collections::HashMap<String, Pos2>,
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Fixture {
@@ -61,6 +62,7 @@ impl Fixture {
             ids,
             size,
             labels: Default::default(),
+            shapes: Vec::new(),
         };
         f.frame(vec![]);
         f.frame(vec![]);
@@ -108,8 +110,9 @@ impl Fixture {
             .commands
             .contains(&ViewportCommand::StartDrag);
         self.labels.clear();
-        for clipped in output.shapes {
-            if let egui::Shape::Text(text) = clipped.shape {
+        self.shapes = output.shapes;
+        for clipped in &self.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
                 self.labels.insert(
                     text.galley.text().into(),
                     text.visual_bounding_rect().center(),
@@ -165,6 +168,54 @@ impl Fixture {
         self.button(toggle, true);
         assert!(!self.moved_window);
         self.button(toggle, false)
+    }
+}
+
+#[test]
+fn callout_follows_the_hovered_card_across_light_and_dark_neighbours() {
+    use crate::services::countdown::RgbaColor;
+    use egui::{Color32, Shape};
+
+    for mode in [None, Some(ContainerSortMode::Manual)] {
+        let mut f = Fixture::new(mode, LayoutOrientation::Landscape);
+        f.presentation = WindowFrame::CardsOnly;
+        f.ctx
+            .style_mut(|style| style.interaction.tooltip_delay = 0.);
+        f.service.notification_config_mut().enabled = false;
+        let [a, b, _] = f.ids;
+        let green = RgbaColor::new(19, 108, 11, 255);
+        let navy = RgbaColor::new(20, 44, 70, 255);
+        let blue = RgbaColor::new(132, 209, 252, 255);
+        let lime = RgbaColor::new(152, 255, 94, 255);
+        for (id, top, text, body, days) in
+            [(a, green, lime, lime, navy), (b, blue, navy, navy, blue)]
+        {
+            f.service.set_title_bg_color(id, top);
+            f.service.set_title_fg_color(id, text);
+            f.service.set_body_bg_color(id, body);
+            f.service.set_days_fg_color(id, days);
+        }
+        f.frame(vec![]);
+        for (id, title, details) in [(a, lime, navy), (b, navy, blue), (a, lime, navy)] {
+            let point = f.state.layout.get_card_rect(id).unwrap().center();
+            f.frame(vec![Event::PointerMoved(point)]);
+            f.frame(vec![]);
+            let colours: Vec<_> = f
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t)
+                        if t.galley.text().contains("Target:")
+                            || t.galley.text().contains("remaining") =>
+                    {
+                        Some(t.galley.job.sections[0].format.color)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let colour = |c: RgbaColor| Color32::from_rgb(c.r, c.g, c.b);
+            assert_eq!(colours, [colour(title), colour(details)]);
+        }
     }
 }
 
