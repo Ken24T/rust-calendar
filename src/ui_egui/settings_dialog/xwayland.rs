@@ -9,7 +9,7 @@ pub(super) fn compatibility_option(
         egui::Checkbox::new(preference, "Use XWayland compatibility mode"),
     );
     if wayland_desktop {
-        ui.weak("Save, then exit from the File menu and reopen the app.");
+        ui.weak("For tray hiding on Wayland, enable this option, save, then use File → Exit and reopen the app.");
         response.on_hover_text(
             "Allows tray hiding and window placement. Cinnamon can already restore positions \
              on native Wayland. Changing this option requires a restart.",

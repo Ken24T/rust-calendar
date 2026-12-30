@@ -349,22 +349,26 @@ Rust Calendar includes light and dark themes.
 
 ## System Tray
 
-In **Edit → Settings → View**, tick **Minimise to system tray on close** to
-keep countdown cards and scheduled sync running when you click **×**. With
-the option off, closing the main window exits Rust Calendar.
+In **Edit → Settings → View**, enable **Hide calendar in the tray on close**.
+On a Wayland desktop, also [enable XWayland](#use-xwayland-for-this-calendar)
+and restart Rust Calendar for tray hiding.
 
-- On **native Wayland**, **×** requests normal minimisation. Use the taskbar or
-  window switcher to return. **Show Calendar** in the tray asks the desktop
-  to bring the calendar forward. Some desktops highlight its taskbar button
-  instead. The desktop places windows, so previously saved positions are
-  kept for use on desktops that support them. If the tray menu won’t open,
-  launch Rust Calendar again to bring back the existing window. You can
-  then use **File → Exit** to quit.
-- On **X11**, **XWayland** and **Windows**, **×** hides the main window.
-  Use the tray menu’s **Show Calendar** to restore it. On Linux, if the tray
-  is unavailable or disappears, the calendar stays accessible and displays
-  a warning.
-- To quit completely, choose **File → Exit** or **Exit** in the tray menu.
+- **×** hides the calendar. Countdown cards stay visible and scheduled
+  sync continues. With the setting off, **×** quits the app.
+- **−** minimises the calendar to the taskbar as usual.
+- **Show Calendar** in the tray brings the calendar back.
+- **File → Exit** or **Exit** in the tray quits the app.
+
+On **X11** and **XWayland**, the countdown windows also leave the taskbar
+when you click **×**. Their taskbar entries return with **Show Calendar**.
+A pinned shortcut stays on the panel until you unpin it. If the tray is
+unavailable or disappears, Rust Calendar keeps the window accessible.
+
+On **native Wayland**, **×** requests normal minimisation. **Show Calendar**
+asks the desktop to bring the calendar forward. Some desktops highlight
+the taskbar button instead. Use the taskbar or window switcher to return.
+If the tray menu won’t open, launch Rust Calendar again to request the
+existing window.
 
 To start with just the countdowns on **Cinnamon Wayland**, enable
 **View → Show Countdown Cards** and the tray option above. Minimise the
@@ -384,7 +388,7 @@ Native Wayland is the default on Wayland desktops. Cinnamon can restore
 positions directly. If you want to hide the calendar to a working tray or
 need placement on another desktop, open **Edit → Settings → View** and
 tick **Use XWayland compatibility mode**.
-For hiding, also tick **Minimise to system tray on close**. Choose **Save**,
+For hiding, also tick **Hide calendar in the tray on close**. Choose **Save**,
 then **File → Exit** and reopen Rust Calendar. The setting applies to this
 calendar only. On an X11 desktop the checkbox is disabled because X11
 already supports these features. Your saved choice is kept for Wayland.

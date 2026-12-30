@@ -65,6 +65,8 @@ pub(super) fn viewport_builder_for_settings(
 ) -> egui::ViewportBuilder {
     let mut builder = calendar_viewport()
         .with_title(format!("Settings: {}", card.effective_title()))
+        // Keep an open editor independently accessible when cards leave the X11 taskbar.
+        .with_window_type(egui::X11WindowType::Dialog)
         .with_resizable(true)
         .with_min_inner_size(egui::vec2(COUNTDOWN_SETTINGS_MIN_WIDTH, 400.0));
 

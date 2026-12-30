@@ -598,6 +598,16 @@ after tray exits, including independent zoom and maximised startup.
 tests/wayland_launch.sh target/release/rust-calendar --cinnamon
 ```
 
+For tray hiding, install XWayland and the XApp StatusNotifier watcher
+(`xapp-sn-watcher`) as well. This private session checks that **−** keeps
+the taskbar button, **×** leaves the cards visible without a taskbar
+entry, and **Show Calendar** restores the window. It checks all three
+countdown layouts and removes the test tray host to verify recovery.
+
+```bash
+tests/wayland_launch.sh target/release/rust-calendar --cinnamon-tray
+```
+
 For monitor recovery, use a Cinnamon build with dummy outputs and
 fractional scaling support. The next test uses `gsettings` in a private
 profile and changes only the nested compositor's two virtual outputs.
@@ -687,7 +697,7 @@ and record the time of the last sync run.
   tray enabled. Pin Rust Calendar and enable window grouping. Launch it
   from the pin and open a countdown. Check that both windows appear under
   the same calendar icon. Launch again and check for a duplicate button.
-  Turn on **Minimise to system tray on close**. Close and
+  Turn on **Hide calendar in the tray on close**. Close and
   restore three times using **Show Calendar**. Record whether the window
   returns or the desktop requests attention. Check that a scheduled run
   occurs while minimised. Use **Exit** in the tray to quit.

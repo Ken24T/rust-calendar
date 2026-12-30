@@ -134,6 +134,10 @@ pub struct CalendarApp {
 impl eframe::App for CalendarApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.handle_update(ctx);
+        #[cfg(target_os = "linux")]
+        if let Some(tray) = &mut self.tray_icon {
+            tray.sync_taskbar(frame, self.hidden_to_tray);
+        }
         self.present_callout(ctx, frame);
     }
 

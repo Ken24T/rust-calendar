@@ -18,6 +18,8 @@ pub(super) struct CalendarTray {
     _icon: tray_icon::TrayIcon,
     #[cfg(target_os = "linux")]
     host: linux::TrayHost,
+    #[cfg(target_os = "linux")]
+    taskbar: taskbar::CountdownTaskbar,
 }
 
 impl CalendarTray {
@@ -35,6 +37,8 @@ impl CalendarTray {
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod taskbar;
 
 // ── Platform helpers ──────────────────────────────────────────────────────
 
@@ -225,6 +229,8 @@ impl CalendarApp {
                     _icon: tray,
                     #[cfg(target_os = "linux")]
                     host: linux::TrayHost::watch(),
+                    #[cfg(target_os = "linux")]
+                    taskbar: taskbar::CountdownTaskbar::default(),
                 })
             }
             Err(e) => {
@@ -247,8 +253,7 @@ impl CalendarApp {
             }
         }
 
-        // If the panel disappears, restore a usable window. eframe stops
-        // dispatching redraws to a minimised X11 window, including tray events.
+        // If the panel disappears, restore the calendar and the taskbar entries.
         if self.hidden_to_tray && !self.can_hide_to_tray() {
             self.restore_from_tray(ctx);
             self.tray_unavailable();
@@ -380,10 +385,10 @@ impl CalendarApp {
         }
     }
 
-    /// On Wayland, offer Exit even when the user presses the native minus
-    /// button before the calendar has ever received a close request.
+    /// On Linux, make the tray available before the first close and let the
+    /// panel watcher initialise while the calendar is still visible.
     pub(super) fn sync_tray_to_settings(&mut self, ctx: &egui::Context) {
-        if self.settings.minimize_to_tray && self.window_backend == WindowBackend::Wayland {
+        if self.settings.minimize_to_tray && cfg!(target_os = "linux") {
             self.ensure_tray_icon(ctx);
         } else if !self.settings.minimize_to_tray && self.tray_icon.is_some() {
             self.restore_from_tray(ctx);

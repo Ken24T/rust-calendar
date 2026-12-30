@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Native Wayland and optional XWayland smoke tests inside a private X server.
 set -euo pipefail
-if (( $# < 1 || $# > 2 )) || [[ $# == 2 && ! $2 =~ ^--(xwayland|lifecycle|cinnamon|cinnamon-monitors)$ ]]; then
-    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland|--lifecycle|--cinnamon|--cinnamon-monitors]" >&2
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && ! $2 =~ ^--(xwayland|lifecycle|cinnamon|cinnamon-tray|cinnamon-monitors)$ ]]; then
+    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland|--lifecycle|--cinnamon|--cinnamon-tray|--cinnamon-monitors]" >&2
     exit 2
 fi
 binary=$(realpath -- "$1")
@@ -16,6 +16,9 @@ elif [[ ${2:-} == --lifecycle ]]; then
     tools+=(python3 xdotool xwininfo busctl)
 elif [[ ${2:-} == --cinnamon* ]]; then
     tools+=(cinnamon /usr/bin/python3 busctl)
+    if [[ $2 == --cinnamon-tray ]]; then
+        tools+=(Xwayland)
+    fi
     screen=2120x1250x24
     if [[ $2 == --cinnamon-monitors ]]; then
         tools+=(gsettings)
@@ -54,7 +57,11 @@ if [[ $2 == --cinnamon* ]]; then
         export MUFFIN_DEBUG_DUMMY_MONITOR_SCALES=1,1
         gsettings set org.cinnamon.muffin experimental-features "['scale-monitor-framebuffer']"
     fi
-    cinnamon --nested --wayland --no-x11 --sm-disable </dev/null &
+    if [[ $2 == --cinnamon-tray ]]; then
+        cinnamon --nested --wayland --sm-disable </dev/null &
+    else
+        cinnamon --nested --wayland --no-x11 --sm-disable </dev/null &
+    fi
 else
     muffin --nested --wayland --no-x11 --sm-disable </dev/null &
 fi
@@ -88,6 +95,10 @@ check_backend() {
 }
 if [[ $2 == --cinnamon-monitors ]]; then
     /usr/bin/python3 -Bu "$3/cinnamon_monitors.py" "$app" "$wm" </dev/null
+    kill -0 "$wm"
+    exit 0
+elif [[ $2 == --cinnamon-tray ]]; then
+    /usr/bin/python3 -Bu "$3/cinnamon_tray.py" "$app" "$outer_display" </dev/null
     kill -0 "$wm"
     exit 0
 elif [[ $2 == --cinnamon ]]; then
