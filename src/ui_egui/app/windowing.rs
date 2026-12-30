@@ -11,6 +11,13 @@ pub(super) enum WindowBackend {
     Other,
 }
 
+#[derive(Clone, Copy)]
+struct InitialCorrection {
+    reported: egui::Vec2,
+    target: egui::Vec2,
+    sent_at: Option<f64>,
+}
+
 impl WindowBackend {
     /// XWayland has an X11 handle even inside a Wayland session.
     pub(super) fn detect(display: &impl HasDisplayHandle) -> Self {
@@ -106,15 +113,15 @@ impl WindowBackend {
         current: CountdownCardGeometry,
     ) -> Option<CountdownCardGeometry> {
         // The first Wayland configure can include the client-side title bar
-        // in the requested inner size. Let the frame settle, then reapply
-        // the saved size once. Never send repeated resize commands.
+        // in the requested inner size. Let the frame settle before correcting
+        // it, then allow one retry if the same configure is replayed.
         const INITIAL_LAYOUT_FRAME: u64 = 3;
         let frame = ctx.frame_nr();
         let key = ctx.viewport_id().0.with("initial_window_size");
         let pending = key.with("decoration_delay");
         if frame == 0 {
             ctx.data_mut(|data| {
-                data.remove::<egui::Vec2>(key);
+                data.remove::<InitialCorrection>(key);
                 data.remove::<(egui::Vec2, f64)>(pending);
             });
         }
@@ -148,17 +155,36 @@ impl WindowBackend {
                     && ctx.input(|input| input.time) <= until
             });
         if frame == INITIAL_LAYOUT_FRAME || late_decoration {
-            ctx.data_mut(|data| data.insert_temp(key, size));
+            let correction = InitialCorrection {
+                reported: size,
+                target,
+                sent_at: Some(ctx.input(|input| input.time)),
+            };
+            ctx.data_mut(|data| data.insert_temp(key, correction));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
             ctx.request_repaint();
             return None;
         }
-        // Muffin may send the same initial size again on a focus change.
-        // Keep the saved layout until we see an actual new size.
-        if ctx.data(|data| data.get_temp::<egui::Vec2>(key)) == Some(size) {
-            return None;
+        // On a minimised launch Cinnamon can replay the original configure
+        // when focus returns. Reissue the client size only for that exact
+        // pair of sizes during startup. A user resize or zoom cancels it.
+        if let Some(mut correction) = ctx.data(|data| data.get_temp::<InitialCorrection>(key)) {
+            if correction.reported == size && correction.target == target {
+                if let Some(start) = correction.sent_at {
+                    let elapsed = ctx.input(|input| input.time) - start;
+                    if elapsed < 0.2 {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    } else if elapsed < 1.5 {
+                        correction.sent_at = None;
+                        ctx.data_mut(|data| data.insert_temp(key, correction));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+                        ctx.request_repaint();
+                    }
+                }
+                return None;
+            }
+            ctx.data_mut(|data| data.remove::<InitialCorrection>(key));
         }
-        ctx.data_mut(|data| data.remove::<egui::Vec2>(key));
         Some(current)
     }
 
@@ -239,6 +265,42 @@ mod tests {
         }
         assert_eq!(commands, [ViewportCommand::InnerSize(vec2(247., 373.))]);
         assert_eq!(measurement.unwrap().height, 301.);
+    }
+
+    #[test]
+    fn wayland_retries_a_replayed_startup_size_only_once() {
+        let saved = CountdownCardGeometry {
+            width: 340.,
+            height: 465.,
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let mut requests = Vec::new();
+        for frame in 0..10 {
+            let size = match frame {
+                4 => vec2(340., 465.),
+                9 => vec2(350., 405.),
+                _ => vec2(340., 430.),
+            };
+            let input = RawInput {
+                time: Some(frame as f64 * 0.12),
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                let measured = WindowBackend::Wayland.measure(ctx, Some(saved));
+                if frame == 9 {
+                    assert_eq!(measured.unwrap().height, 405.);
+                } else if frame != 4 {
+                    assert_eq!(measured, None);
+                }
+            });
+            requests.extend(output.viewport_output[&ViewportId::ROOT].commands.clone());
+        }
+        assert_eq!(
+            requests,
+            vec![ViewportCommand::InnerSize(vec2(340., 465.)); 2]
+        );
     }
 
     #[test]

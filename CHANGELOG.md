@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cinnamon on native Wayland restores positions for the calendar,
+  individual countdowns, the shared window and each category window.
+  Resizing an individual card immediately before exiting saves its new
+  size even when the normal resize delay has yet to expire.
 - Right-click a card and choose **Hide toolbars** or **Show toolbars**
   for all category windows. Rust Calendar remembers the choice on restart.
 - Calendar headings show the month and year. The selected view stays

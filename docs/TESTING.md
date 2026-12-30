@@ -587,6 +587,17 @@ launcher name (`rust-calendar`). The temporary profile is removed on exit.
 tests/wayland_launch.sh target/release/rust-calendar --lifecycle
 ```
 
+For native Cinnamon placement, install Cinnamon with nested Wayland
+support, `busctl` and PyGObject for the system Python. This test launches
+a private Cinnamon session with a 1920 × 1080 monitor. It moves and resizes
+the calendar, two individual cards with matching titles, a shared window
+and a category window. It checks actual frame positions and content sizes
+after tray exits, including independent zoom and maximised startup.
+
+```bash
+tests/wayland_launch.sh target/release/rust-calendar --cinnamon
+```
+
 On a disposable Cinnamon Wayland profile, enable the tray and show two
 countdowns in a category window. Set 150%, maximise the calendar and click
 the title-bar **−**. Choose **Exit** in the tray. Launch again and check

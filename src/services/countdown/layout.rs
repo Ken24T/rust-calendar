@@ -55,6 +55,8 @@ impl CountdownService {
         geometry: CountdownCardGeometry,
     ) -> bool {
         if let Some(card) = self.cards.iter_mut().find(|card| card.id == id) {
+            // An explicit final measurement supersedes a queued resize.
+            self.pending_geometry.retain(|(pending, _)| *pending != id);
             card.geometry = geometry;
             self.dirty = true;
             return true;

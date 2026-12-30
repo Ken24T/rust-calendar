@@ -11,8 +11,8 @@ pub(super) fn compatibility_option(
     if wayland_desktop {
         ui.weak("Save, then exit from the File menu and reopen the app.");
         response.on_hover_text(
-            "Allows the calendar to hide in the system tray and remember window positions \
-             on Wayland desktops. Requires an application restart.",
+            "Allows tray hiding and window placement. Cinnamon can already restore positions \
+             on native Wayland. Changing this option requires a restart.",
         )
     } else {
         ui.weak("You're already using X11. Compatibility mode is unnecessary.");

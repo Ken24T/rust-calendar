@@ -368,7 +368,7 @@ impl CalendarApp {
                 let can_position = self.window_backend != super::windowing::WindowBackend::Wayland;
                 if ui
                     .add_enabled(can_position, egui::Button::new(reset_label))
-                    .on_disabled_hover_text("Wayland controls window positions")
+                    .on_disabled_hover_text("Reset is unavailable on native Wayland")
                     .on_hover_text(
                         "Reset all cards and containers to defaults on the primary monitor",
                     )

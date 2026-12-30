@@ -87,6 +87,11 @@ impl CountdownUiState {
         state
     }
 
+    #[cfg(target_os = "linux")]
+    pub(in super::super) fn category_rendered(&self, id: CountdownCategoryId) -> bool {
+        self.containers.contains_key(&Some(id))
+    }
+
     /// Reset container state so it will re-initialize on next render
     pub(in super::super) fn reset_container_state(&mut self) {
         self.containers.clear();

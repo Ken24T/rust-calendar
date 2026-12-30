@@ -40,7 +40,7 @@ A summary of the features available in Rust Calendar.
 - Desktop countdown widgets for upcoming events
 - Individual windows, one shared window or a window for each category
 - Closing a countdown window minimises it and preserves its cards and layout
-- Show or hide cards from the View menu. Native Wayland controls placement.
+- Show or hide cards from the View menu without losing their layout.
 - Customisable accent colours, font sizes, and dimensions
 - Always-on-top option where supported by the window manager
 - Auto-create on ICS import (optional)
@@ -109,7 +109,8 @@ A summary of the features available in Rust Calendar.
 ## System Tray
 
 - On Windows, X11 and XWayland, closing the calendar can hide it to a working tray.
-- On Linux, select XWayland per calendar to restore saved positions on a Wayland desktop.
+- Cinnamon can restore the calendar and countdown positions on native
+  Wayland. XWayland is optional for desktops that lack this support.
 - Native Wayland requests minimisation. Restore the window from the taskbar
   or window switcher. Tray support varies by desktop.
 - On Cinnamon Wayland, exiting while minimised restores the calendar to

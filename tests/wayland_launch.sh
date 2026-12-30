@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # Native Wayland and optional XWayland smoke tests inside a private X server.
 set -euo pipefail
-if (( $# < 1 || $# > 2 )) || [[ $# == 2 && $2 != --xwayland && $2 != --lifecycle ]]; then
-    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland|--lifecycle]" >&2
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && $2 != --xwayland && $2 != --lifecycle && $2 != --cinnamon ]]; then
+    echo "Usage: tests/wayland_launch.sh path/to/rust-calendar [--xwayland|--lifecycle|--cinnamon]" >&2
     exit 2
 fi
 binary=$(realpath -- "$1")
 test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 [[ -x $binary && -f $binary ]] || { echo "Missing executable $binary" >&2; exit 1; }
 tools=(dbus-run-session xvfb-run xauth muffin)
+screen=1680x1060x24
 if [[ ${2:-} == --xwayland ]]; then
     tools+=(Xwayland mcookie cc)
 elif [[ ${2:-} == --lifecycle ]]; then
     tools+=(python3 xdotool xwininfo busctl)
+elif [[ ${2:-} == --cinnamon ]]; then
+    tools+=(cinnamon /usr/bin/python3 busctl)
+    screen=2120x1250x24
 fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
@@ -20,7 +24,11 @@ done
 # Keep runtime paths short enough for Unix domain sockets. Never use the
 # user's D-Bus session, desktop profile, working directory or keyring.
 profile=$(mktemp -d /tmp/calendar-wayland.XXXXXXXX)
-trap 'rm -rf -- "$profile"' EXIT
+cleanup() {
+    # A nested Cinnamon helper can finish a shader cache write on exit.
+    rm -rf -- "$profile" 2>/dev/null || { sleep .3; rm -rf -- "$profile"; }
+}
+trap cleanup EXIT
 cd "$profile"
 mkdir -m 700 run data config cache tmp
 if ! env -i PATH="$PATH" HOME="$profile" XDG_RUNTIME_DIR="$profile/run" \
@@ -28,11 +36,16 @@ if ! env -i PATH="$PATH" HOME="$profile" XDG_RUNTIME_DIR="$profile/run" \
     XDG_CACHE_HOME="$profile/cache" TMPDIR="$profile/tmp" LANG=C.UTF-8 \
     GIO_USE_VFS=local GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
     timeout --kill-after=4s 120s dbus-run-session -- xvfb-run -a \
-    -s '-screen 0 1680x1060x24 -nolisten tcp' \
+    -s "-screen 0 $screen -nolisten tcp" \
     bash -seu -o pipefail -- "$binary" "${2:-}" "$test_dir" > session.log 2>&1 <<'NESTED'
 app=$1
 outer_display=$DISPLAY
-muffin --nested --wayland --no-x11 --sm-disable </dev/null &
+if [[ $2 == --cinnamon ]]; then
+    export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_TYPE=wayland NO_AT_BRIDGE=1
+    MUFFIN_DEBUG_DUMMY_MODE_SPECS=1920x1080 cinnamon --nested --wayland --no-x11 --sm-disable </dev/null &
+else
+    muffin --nested --wayland --no-x11 --sm-disable </dev/null &
+fi
 wm=$!
 trap 'kill "$wm" 2>/dev/null || true; wait "$wm" || true' EXIT
 for _ in {1..120}; do
@@ -61,6 +74,11 @@ check_backend() {
     kill -0 "$wm"
     echo "Verified $backend with DISPLAY=${DISPLAY:-unset} ${*:-default}"
 }
+if [[ $2 == --cinnamon ]]; then
+    /usr/bin/python3 -Bu "$3/cinnamon_placement.py" "$app" </dev/null
+    kill -0 "$wm"
+    exit 0
+fi
 check_backend Wayland
 check_backend Wayland --x11
 DISPLAY=:65533 check_backend Wayland --x11

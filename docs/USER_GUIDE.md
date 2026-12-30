@@ -157,8 +157,8 @@ until an event starts. You can:
   for a smaller screen or a higher display scale.
 - To keep cards on the primary screen, choose **View → Countdown Cards →
   Reset Card Positions**. This resets sizes and positions for individual
-  cards, the shared container and category containers. Native Wayland
-  controls window placement, so this command is unavailable there.
+  cards, the shared container and category containers. The reset command
+  is unavailable on native Wayland.
 
 With visual warnings enabled, the card pulses red as the target approaches.
 At zero it pulses green for ten seconds, then stays green until you dismiss
@@ -341,9 +341,10 @@ option enabled so the app can remember its own minimise request.
 
 ### Use XWayland for this calendar
 
-Native Wayland is the default on Wayland desktops. To restore saved window
-positions or hide the calendar to a working tray, open **Edit → Settings →
-View** and tick **Use XWayland compatibility mode**.
+Native Wayland is the default on Wayland desktops. Cinnamon can restore
+positions directly. If you want to hide the calendar to a working tray or
+need placement on another desktop, open **Edit → Settings → View** and
+tick **Use XWayland compatibility mode**.
 For hiding, also tick **Minimise to system tray on close**. Choose **Save**,
 then **File → Exit** and reopen Rust Calendar. The setting applies to this
 calendar only. On an X11 desktop the checkbox is disabled because X11
@@ -408,9 +409,16 @@ shrink with their contents. If you quit with the calendar maximised, it
 opens maximised next time. **Restore** returns to the previous window
 size. Quit at that size to keep it for the next launch.
 
-Native Wayland lets the desktop choose where windows open. See
-[XWayland](#use-xwayland-for-this-calendar) for saved window positions
-on Linux.
+On **Cinnamon with native Wayland**, move and resize your windows, then
+choose **File → Exit** or **Exit** in the tray menu. Rust Calendar remembers
+where you put the main calendar, individual cards, the shared window and
+each category window. Changing the zoom leaves their top-left positions
+alone. A window near a screen edge may move inward to fit the work area.
+
+If a monitor is missing at launch, Cinnamon can place the window on an
+available screen. Leave it there to keep the original position, or move it
+to save a new one. When Cinnamon's placement controls are unavailable,
+the desktop chooses the positions and the calendar keeps the saved ones.
 
 - **Default view** — which view to show on startup
 - **Show sidebar** and sidebar position

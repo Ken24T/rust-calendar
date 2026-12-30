@@ -1,4 +1,6 @@
 mod backup;
+#[cfg(target_os = "linux")]
+mod cinnamon;
 mod confirm;
 #[path = "app/context.rs"]
 mod context;
@@ -65,6 +67,8 @@ pub struct CalendarApp {
     pending_focus: Option<AutoFocusRequest>,
     /// Countdown window and dialogs
     countdown_ui: CountdownUiState,
+    #[cfg(target_os = "linux")]
+    cinnamon: Option<cinnamon::Placement>,
     /// Aggregated dialog/control state
     state: AppState,
     /// Toast notification manager

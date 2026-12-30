@@ -130,6 +130,8 @@ impl CalendarApp {
             event_to_edit: None,
             pending_focus: None,
             countdown_ui,
+            #[cfg(target_os = "linux")]
+            cinnamon: super::cinnamon::Placement::new(window_backend),
             state: AppState::new(backup_manager_state, pending_root_geometry),
             toast_manager: ToastManager::new(),
             confirm_dialog: ConfirmDialogState::new(),
@@ -288,7 +290,22 @@ impl CalendarApp {
         if !self.hidden_to_tray {
             self.render_calendar_window(ctx);
         }
-        self.render_countdown_windows(ctx);
+        let countdown_scale = self
+            .state
+            .settings_dialog_state
+            .countdown_scale(&self.settings);
+        self.render_countdown_windows(ctx, countdown_scale);
+        #[cfg(target_os = "linux")]
+        if let Some(placement) = &mut self.cinnamon {
+            placement.update(
+                ctx,
+                self.context.countdown_service_mut(),
+                self.settings
+                    .show_countdown_cards
+                    .then_some(&self.countdown_ui),
+                countdown_scale,
+            );
+        }
         self.flush_pending_event_bodies();
         if !self.hidden_to_tray {
             self.handle_dialogs(ctx);
@@ -347,7 +364,7 @@ impl CalendarApp {
         }
     }
 
-    fn render_countdown_windows(&mut self, ctx: &egui::Context) {
+    fn render_countdown_windows(&mut self, ctx: &egui::Context, countdown_scale: u16) {
         if !self.settings.show_countdown_cards {
             return;
         }
@@ -357,9 +374,7 @@ impl CalendarApp {
             self.context.countdown_service_mut(),
             self.settings.default_card_width,
             self.settings.default_card_height,
-            self.state
-                .settings_dialog_state
-                .countdown_scale(&self.settings),
+            countdown_scale,
         );
 
         // Handle requests to open event dialog from countdown cards

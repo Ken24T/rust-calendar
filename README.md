@@ -42,9 +42,8 @@ with local-first data storage and no cloud dependencies.
 
 - Tear events from the calendar to create desktop countdown widgets
 - Individual floating windows, combined container, or category containers mode
-- Floating countdowns with saved sizes. On native Wayland the compositor
-  controls window placement and stacking. X11 and Windows can restore
-  saved positions.
+- Floating countdowns remember their sizes. Cinnamon on native Wayland,
+  X11 and Windows also support restoring window positions.
 - Category containers with collapsible headers, sort modes, and quick-add
 - Four-tier visual inheritance: Global → Template → Category → Card
 - Reusable card templates (colours, fonts, default dimensions)

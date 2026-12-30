@@ -249,8 +249,17 @@ after drawing all windows. Each viewport keeps its own layout and drag state.
 
 `container_layout/placement.rs` calculates the expanded size, the visible
 size and any change to save. `container.rs` asks the desktop for placement
-and sends resize requests on transitions. Wayland controls window positions.
-A temporary monitor fallback never replaces the saved coordinates.
+and sends resize requests on transitions. A temporary monitor fallback
+keeps the saved coordinates.
+
+On native Cinnamon Wayland, `app/cinnamon.rs` binds the visible layout to
+Cinnamon window sequence numbers after startup or a layout change. It
+captures positions before retiring a viewport and at exit. The desktop
+adapter uses bounded session bus calls to `org.Cinnamon.Eval`. It filters
+by process ID, application ID and native client type on reads and moves.
+Only numeric identifiers and coordinates enter the script. Title matching
+runs locally. An ambiguous layout or unavailable desktop leaves placement
+to the compositor. Window origins use desktop coordinates at every zoom.
 
 `container/interaction.rs` uses the same target rectangles to highlight
 and accept a drop. The countdown service validates a category's new order
@@ -317,7 +326,7 @@ See [credential migration and recovery](GOOGLE_OAUTH_SETUP.md#recover-a-connecti
 
 - **Linux** uses Secret Service for credentials. X11 and XWayland support
   placement and tray hiding with a working panel. Native Wayland uses
-  minimisation and leaves card placement and stacking to the compositor.
+  minimisation and compositor stacking. Cinnamon can restore positions.
   On Wayland, `src/linux_display.rs` checks the local X server and keyboard
   library only when XWayland is requested. An unavailable server or missing
   library leaves the calendar on native Wayland. A command-line selection
