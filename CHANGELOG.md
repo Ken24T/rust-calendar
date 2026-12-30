@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Right-click a countdown and choose **Cards only** to hide its window
+  frame, background and toolbar. Drag a standalone card or the gaps
+  between grouped cards to move the window. Each window remembers its
+  own choice. Use **Show frame** to resize it temporarily.
 - Added space around dialog headings, warnings and buttons. New Event,
   Settings, Search and other forms keep their actions visible as you zoom
   in or shrink the calendar window.

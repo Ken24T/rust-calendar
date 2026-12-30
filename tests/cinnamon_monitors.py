@@ -79,7 +79,13 @@ def move_group(proc, db, expected):
     ).fetchone() == tuple(expected[1][1:3]))
 
 
-def cycle(app, db, wm, scales, mode, root, children, *, exit_absent=False, tray=True):
+def frameless(proc):
+    # Cinnamon includes the native title bar in the frame, but not in the buffer.
+    return windows(proc, """return windows.slice(1).filter(w =>
+        w.get_frame_rect().height === w.get_buffer_rect().height).map(w => w.get_title());""")
+
+
+def cycle(app, db, wm, scales, mode, root, children, *, exit_absent=False, tray=True, cards_only=()):
     configure(wm, scales)
     with db:
         db.execute("UPDATE settings SET minimize_to_tray=?", (tray,))
@@ -96,6 +102,7 @@ def cycle(app, db, wm, scales, mode, root, children, *, exit_absent=False, tray=
     primary_width = round(MODES[scales[0]][0] / scales[0])
     with running(app, first=not tray) as proc:
         expect(proc, expected, settle=True)
+        assert frameless(proc) == list(cards_only)
         if exit_absent:
             move_group(proc, db, expected)
         before = frames(proc)
@@ -106,6 +113,7 @@ def cycle(app, db, wm, scales, mode, root, children, *, exit_absent=False, tray=
         # Allow delayed Wayland configure events and the tray-free repaint interval.
         time.sleep(1.3)
         assert frames(proc) == recovered, frames(proc)
+        assert frameless(proc) == list(cards_only)
         for old, current, (_, output, _) in zip(expected, layout(proc), before):
             if output == 0:
                 assert old == current, (old, current)
@@ -115,6 +123,7 @@ def cycle(app, db, wm, scales, mode, root, children, *, exit_absent=False, tray=
             configure(wm, scales)
             expect(proc, expected, settle=True)
             assert frames(proc) == before
+            assert frameless(proc) == list(cards_only)
     if exit_absent:
         configure(wm, scales)
     assert db.execute("""SELECT category_toolbars_hidden, ui_scale_percent, countdown_scale_percent
@@ -122,8 +131,9 @@ def cycle(app, db, wm, scales, mode, root, children, *, exit_absent=False, tray=
     with running(app, first=not tray) as proc:
         expect(proc, expected, settle=True)
         assert [f[1:] for f in frames(proc)] == [f[1:] for f in before]
+        assert frameless(proc) == list(cards_only)
     print(f"Verified Cinnamon {scales} {mode} disconnect, reconnect and restart "
-          f"(exit while absent={exit_absent}, tray={tray})")
+          f"(exit while absent={exit_absent}, tray={tray}, cards only={cards_only})")
 
 
 def exercise(app, db, wm):
@@ -145,6 +155,17 @@ def exercise(app, db, wm):
           [("Countdown Cards", 2820, 245, 296, 404)])
     cycle(app, db, wm, (1, 1.5), "CategoryContainers", root, group, exit_absent=True)
     cycle(app, db, wm, (1, 1), "CategoryContainers", root, group, tray=False)
+
+    # One individual card keeps its title bar. Neither container setting
+    # should affect that window, even when it moves to a different display.
+    with db:
+        db.execute("UPDATE countdown_cards SET cards_only=1 WHERE event_title='Beach holiday'")
+        db.execute("UPDATE countdown_categories SET cards_only=1 WHERE id=1")
+        db.execute("UPDATE countdown_settings SET container_cards_only=1")
+    cycle(app, db, wm, (1, 1.25), "CategoryContainers", root, group, cards_only=("General",))
+    cycle(app, db, wm, (1, 2), "IndividualWindows", root, cards, cards_only=("Beach holiday",))
+    cycle(app, db, wm, (1, 1.5), "Container", root,
+          [("Countdown Cards", 2820, 245, 296, 404)], cards_only=("Countdown Cards",))
 
 
 if __name__ == "__main__":

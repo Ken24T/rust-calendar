@@ -23,6 +23,7 @@ pub struct CountdownGlobalSettings {
     pub auto_dismiss_defaults: CountdownAutoDismissConfig,
     pub display_mode: CountdownDisplayMode,
     pub category_toolbars_hidden: bool,
+    pub container_cards_only: bool,
     pub container_geometry: Option<CountdownCardGeometry>,
     pub card_order: Vec<CountdownCardId>,
 }
@@ -39,6 +40,7 @@ impl Default for CountdownGlobalSettings {
             auto_dismiss_defaults: CountdownAutoDismissConfig::default(),
             display_mode: CountdownDisplayMode::default(),
             category_toolbars_hidden: false,
+            container_cards_only: false,
             container_geometry: None,
             card_order: Vec::new(),
         }
@@ -63,7 +65,8 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_delay_seconds,
                     display_mode,
                     container_geometry_x, container_geometry_y, container_geometry_width, container_geometry_height,
-                    card_order, app_window_maximized, app_window_minimized, category_toolbars_hidden
+                    card_order, app_window_maximized, app_window_minimized, category_toolbars_hidden,
+                    container_cards_only
              FROM countdown_settings WHERE id = 1",
         )?;
 
@@ -184,6 +187,7 @@ impl<'a> CountdownRepository<'a> {
                     },
                     display_mode,
                     category_toolbars_hidden: row.get("category_toolbars_hidden")?,
+                    container_cards_only: row.get("container_cards_only")?,
                     container_geometry,
                     card_order,
                 })
@@ -239,6 +243,7 @@ impl<'a> CountdownRepository<'a> {
                 app_window_maximized = ?40,
                 app_window_minimized = ?41,
                 category_toolbars_hidden = ?42,
+                container_cards_only = ?43,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -284,6 +289,7 @@ impl<'a> CountdownRepository<'a> {
                 settings.app_window_maximized,
                 settings.app_window_minimized,
                 settings.category_toolbars_hidden,
+                settings.container_cards_only,
             ],
         )
         .context("Failed to update countdown settings")?;

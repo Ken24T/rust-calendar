@@ -3,6 +3,7 @@
 use super::super::{
     card_rendering::CardStyle,
     container::{ContainerAction, ContainerWindow},
+    frame::WindowFrame,
     scale::CardScale,
 };
 use super::{
@@ -10,7 +11,7 @@ use super::{
     OpenEventDialogRequest,
 };
 use crate::services::countdown::{
-    ContainerSortMode, CountdownCategoryId, CountdownDisplayMode, CountdownService,
+    ContainerSortMode, CountdownCategoryId, CountdownDisplayMode, CountdownService, CountdownWindow,
 };
 use crate::ui_egui::app::displays::Displays;
 use chrono::Local;
@@ -47,6 +48,10 @@ impl CountdownUiState {
         if service.display_mode() == CountdownDisplayMode::Container {
             show(ContainerWindow {
                 category: None,
+                frame: WindowFrame::new(
+                    service.container_cards_only(),
+                    self.adjusting.contains(&CountdownWindow::Shared),
+                ),
                 toolbar_visible: false,
                 cards,
                 saved: service.container_geometry(),
@@ -73,6 +78,13 @@ impl CountdownUiState {
                 let size = egui::vec2(category.default_card_width, category.default_card_height);
                 show(ContainerWindow {
                     category: Some(category),
+                    // A collapsed category has no card to right-click. Keep
+                    // its normal expand control until it has cards on view.
+                    frame: WindowFrame::new(
+                        category.cards_only && !category.is_collapsed,
+                        self.adjusting
+                            .contains(&CountdownWindow::Category(category.id)),
+                    ),
                     toolbar_visible,
                     cards: group,
                     saved: category.container_geometry,
@@ -143,6 +155,10 @@ impl CountdownUiState {
                 service.set_card_category(card, target);
             }
             ToggleCollapse(id) => service.toggle_category_collapsed(id),
+            Frame(change) => {
+                let window = category.map_or(CountdownWindow::Shared, CountdownWindow::Category);
+                self.apply_frame_action(ctx, service, window, change);
+            }
             SetToolbarsVisible(visible) => {
                 service.set_category_toolbars_visible(visible);
                 ctx.request_repaint();

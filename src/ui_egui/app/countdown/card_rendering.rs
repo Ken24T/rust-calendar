@@ -1,6 +1,7 @@
 //! Shared painting and actions for standalone and grouped countdown cards.
 
 use super::colors::CardColors;
+use super::frame::{hint, FrameAction, WindowFrame};
 use super::scale::CardScale;
 use crate::services::countdown::{
     CountdownCardState, CountdownCardVisuals, CountdownCategoryId, CountdownNotificationConfig,
@@ -75,6 +76,7 @@ pub fn format_card_tooltip(card: &CountdownCardState, now: DateTime<Local>) -> S
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardUiAction {
     None,
+    Frame(FrameAction),
     OpenSettings,
     OpenEventDialog,
     GoToDate,
@@ -117,6 +119,7 @@ pub(super) fn render_card_content(
     response: &egui::Response,
     style: &CardStyle,
     is_being_dragged: bool,
+    window_frame: WindowFrame,
     window_menu: impl FnOnce(&mut egui::Ui),
 ) -> CardUiAction {
     let ratio = style.scale.ratio;
@@ -126,9 +129,6 @@ pub(super) fn render_card_content(
         .defaults
         .get(&card.category_id)
         .unwrap_or(&style.fallback);
-    let categories = &style.categories;
-    let mut action = CardUiAction::None;
-
     let mut colors =
         CardColors::for_card(ui.ctx(), card, visual_defaults, now, &style.notifications);
     if is_being_dragged {
@@ -142,14 +142,16 @@ pub(super) fn render_card_content(
     let mut child_ui = ui.child_ui(rect, egui::Layout::top_down(egui::Align::LEFT), None);
     // A selectable title or number would steal the card's drag gesture.
     child_ui.style_mut().interaction.selectable_labels = false;
+    // The title and number already account for CARD_SPACING. Extra widget
+    // spacing would paint over the drag gap or clip the bottom corners.
+    child_ui.spacing_mut().item_spacing.y = 0.;
+    child_ui.set_clip_rect(ui.clip_rect().intersect(rect));
 
     let rounding = egui::Rounding::from(CARD_ROUNDING * ratio);
-    let frame = egui::Frame::none()
-        .fill(colors.body_bg)
-        .rounding(rounding)
-        .stroke(colors.stroke);
+    ui.painter()
+        .rect(rect, rounding, colors.body_bg, colors.stroke);
 
-    frame.show(&mut child_ui, |ui| {
+    child_ui.scope(|ui| {
         let width = rect.width() / ratio;
         let total_height = (rect.height() / ratio).max(60.0);
 
@@ -235,52 +237,76 @@ pub(super) fn render_card_content(
                         .color(colors.days_fg),
                 );
 
-                // Enhanced tooltip with event details and countdown
-                countdown_response.on_hover_ui(|ui| {
-                    style.scale.style(ui);
-                    ui.label(format_card_tooltip(card, now));
-                });
+                if countdown_response.hovered() && !countdown_ui.ctx().is_context_menu_open() {
+                    hint(countdown_ui, &countdown_response, || {
+                        format_card_tooltip(card, now)
+                    });
+                }
             },
         );
     });
 
-    // Context menu for the card
+    card_menu(response, card, style, window_frame, window_menu)
+}
+
+fn card_menu(
+    response: &egui::Response,
+    card: &CountdownCardState,
+    style: &CardStyle,
+    window_frame: WindowFrame,
+    window_menu: impl FnOnce(&mut egui::Ui),
+) -> CardUiAction {
+    let categories = &style.categories;
+    let mut action = CardUiAction::None;
     response.context_menu(|ui| {
         style.scale.style(ui);
-        window_menu(ui);
-        if card.event_id.is_some() && ui.button("📝 Edit event...").clicked() {
-            action = CardUiAction::OpenEventDialog;
-            ui.close_menu();
-        }
-        if ui.button("⚙ Card settings...").clicked() {
-            action = CardUiAction::OpenSettings;
-            ui.close_menu();
-        }
-        if ui.button("📅 Go to date").clicked() {
-            action = CardUiAction::GoToDate;
-            ui.close_menu();
-        }
-        if ui.button("🔄 Refresh countdown").clicked() {
-            action = CardUiAction::Refresh;
-            ui.close_menu();
-        }
-        if categories.len() > 1 {
-            ui.menu_button("📂 Move to category", |ui| {
-                for (cat_id, cat_name) in categories {
-                    if *cat_id == card.category_id {
-                        ui.label(egui::RichText::new(format!("✓ {cat_name}")).strong());
-                    } else if ui.button(cat_name).clicked() {
-                        action = CardUiAction::ChangeCategory(*cat_id);
-                        ui.close_menu();
-                    }
+        // The popup is confined to the card's native window, which can be
+        // much shorter than the menu. Keep the last actions reachable.
+        let space = ui.ctx().screen_rect().size() - ui.spacing().menu_margin.sum();
+        ui.set_max_width(space.x.clamp(1., 190. * style.scale.ratio));
+        egui::ScrollArea::vertical()
+            .min_scrolled_height(1.)
+            .max_height(space.y.max(1.))
+            .show(ui, |ui| {
+                if let Some(change) = window_frame.menu(ui) {
+                    action = CardUiAction::Frame(change);
+                }
+                window_menu(ui);
+                ui.separator();
+                if card.event_id.is_some() && ui.button("📝 Edit event...").clicked() {
+                    action = CardUiAction::OpenEventDialog;
+                    ui.close_menu();
+                }
+                if ui.button("⚙ Card settings...").clicked() {
+                    action = CardUiAction::OpenSettings;
+                    ui.close_menu();
+                }
+                if ui.button("📅 Go to date").clicked() {
+                    action = CardUiAction::GoToDate;
+                    ui.close_menu();
+                }
+                if ui.button("🔄 Refresh countdown").clicked() {
+                    action = CardUiAction::Refresh;
+                    ui.close_menu();
+                }
+                if categories.len() > 1 {
+                    ui.menu_button("📂 Move to category", |ui| {
+                        for (cat_id, cat_name) in categories {
+                            if *cat_id == card.category_id {
+                                ui.label(egui::RichText::new(format!("✓ {cat_name}")).strong());
+                            } else if ui.button(cat_name).clicked() {
+                                action = CardUiAction::ChangeCategory(*cat_id);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                }
+                ui.separator();
+                if ui.button("🗑 Delete card").clicked() {
+                    action = CardUiAction::Delete;
+                    ui.close_menu();
                 }
             });
-        }
-        ui.separator();
-        if ui.button("🗑 Delete card").clicked() {
-            action = CardUiAction::Delete;
-            ui.close_menu();
-        }
     });
 
     action

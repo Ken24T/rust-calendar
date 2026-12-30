@@ -2,6 +2,7 @@ mod card_rendering;
 mod colors;
 mod container;
 mod container_layout;
+mod frame;
 mod refresh;
 mod render;
 #[cfg(test)]

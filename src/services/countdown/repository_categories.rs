@@ -29,7 +29,7 @@ impl<'a> CountdownRepository<'a> {
                     default_card_width, default_card_height,
                     use_global_defaults,
                     is_collapsed, sort_mode,
-                    template_id, orientation
+                    template_id, orientation, cards_only
              FROM countdown_categories
              ORDER BY display_order, name",
         )?;
@@ -57,7 +57,7 @@ impl<'a> CountdownRepository<'a> {
                     default_card_width, default_card_height,
                     use_global_defaults,
                     is_collapsed, sort_mode,
-                    template_id, orientation
+                    template_id, orientation, cards_only
              FROM countdown_categories
              WHERE id = ?",
         )?;
@@ -101,7 +101,7 @@ impl<'a> CountdownRepository<'a> {
                 default_card_width, default_card_height,
                 use_global_defaults,
                 is_collapsed, sort_mode,
-                template_id, orientation
+                template_id, orientation, cards_only
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6,
                 ?7, ?8, ?9, ?10,
@@ -113,7 +113,7 @@ impl<'a> CountdownRepository<'a> {
                 ?25, ?26,
                 ?27,
                 ?28, ?29,
-                ?30, ?31
+                ?30, ?31, ?32
             )",
                 params![
                     category.name,
@@ -147,6 +147,7 @@ impl<'a> CountdownRepository<'a> {
                     sort_mode_str,
                     category.template_id.map(|t| t.0),
                     orientation_str,
+                    category.cards_only,
                 ],
             )
             .context("Failed to insert countdown category")?;
@@ -187,7 +188,7 @@ impl<'a> CountdownRepository<'a> {
                 default_card_width = ?26, default_card_height = ?27,
                 use_global_defaults = ?28,
                 is_collapsed = ?29, sort_mode = ?30,
-                template_id = ?31, orientation = ?32,
+                template_id = ?31, orientation = ?32, cards_only = ?33,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = ?1",
             params![
@@ -223,6 +224,7 @@ impl<'a> CountdownRepository<'a> {
                 sort_mode_str,
                 category.template_id.map(|t| t.0),
                 orientation_str,
+                category.cards_only,
             ],
         )
         .context("Failed to update countdown category")?;
@@ -312,6 +314,7 @@ fn row_to_category(row: &Row<'_>) -> rusqlite::Result<CountdownCategory> {
         name,
         display_order,
         container_geometry,
+        cards_only: row.get("cards_only")?,
         template_id: template_id.map(CountdownCardTemplateId),
         orientation,
         visual_defaults,

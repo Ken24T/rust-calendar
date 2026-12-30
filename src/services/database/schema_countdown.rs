@@ -279,6 +279,12 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
         "category_toolbars_hidden",
         "ALTER TABLE countdown_settings ADD COLUMN category_toolbars_hidden INTEGER NOT NULL DEFAULT 0",
     )?;
+    migrations::ensure_column(
+        conn,
+        "countdown_settings",
+        "container_cards_only",
+        "ALTER TABLE countdown_settings ADD COLUMN container_cards_only INTEGER NOT NULL DEFAULT 0",
+    )?;
 
     migrations::ensure_column(
         conn,
@@ -349,6 +355,12 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
         "category_id",
         "ALTER TABLE countdown_cards ADD COLUMN category_id INTEGER NOT NULL DEFAULT 1",
     )?;
+    migrations::ensure_column(
+        conn,
+        "countdown_cards",
+        "cards_only",
+        "ALTER TABLE countdown_cards ADD COLUMN cards_only INTEGER NOT NULL DEFAULT 0",
+    )?;
 
     // Add is_collapsed column to countdown_categories
     migrations::ensure_column(
@@ -381,6 +393,12 @@ pub(super) fn run_countdown_migrations(conn: &Connection) -> Result<()> {
         "countdown_categories",
         "orientation",
         "ALTER TABLE countdown_categories ADD COLUMN orientation TEXT NOT NULL DEFAULT 'Auto'",
+    )?;
+    migrations::ensure_column(
+        conn,
+        "countdown_categories",
+        "cards_only",
+        "ALTER TABLE countdown_categories ADD COLUMN cards_only INTEGER NOT NULL DEFAULT 0",
     )?;
 
     // Migrate existing category visual defaults into templates (one-time)

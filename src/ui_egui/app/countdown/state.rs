@@ -3,11 +3,13 @@ mod containers;
 use super::super::displays::Displays;
 use super::card_rendering::{CardStyle, CardUiAction};
 use super::container::ContainerState;
+use super::frame::WindowFrame;
 use super::render::{minimize_on_close, render_countdown_card_ui, viewport_builder_for_card};
 use super::scale::CardScale;
 use crate::services::countdown::{
     CardSettingsSnapshot, CountdownCardGeometry, CountdownCardId, CountdownCardState,
     CountdownCardVisuals, CountdownCategoryId, CountdownDisplayMode, CountdownService,
+    CountdownWindow,
 };
 #[cfg(test)]
 use chrono::Local;
@@ -51,6 +53,8 @@ pub(in super::super) struct CountdownUiState {
     geometry_samples: HashMap<CountdownCardId, GeometrySampleState>,
     // None identifies the combined window. Each category has its own placement and drag.
     containers: HashMap<Option<CountdownCategoryId>, ContainerState>,
+    // Temporary resize frames never overwrite the saved Cards only preference.
+    pub(super) adjusting: HashSet<CountdownWindow>,
     // Pending delete requests from settings dialogs
     pub(super) pending_delete_requests: Vec<DeleteCardRequest>,
     // Skip geometry updates for this many frames (used after reset)
@@ -95,6 +99,7 @@ impl CountdownUiState {
     /// Reset container state so it will re-initialize on next render
     pub(in super::super) fn reset_container_state(&mut self) {
         self.containers.clear();
+        self.adjusting.clear();
     }
 
     /// Open the settings dialog for a card, taking a snapshot of its current
@@ -261,7 +266,9 @@ impl CountdownUiState {
             }
 
             let backend = self.window_backend;
-            let builder = viewport_builder_for_card(&card, backend, scale);
+            let window = CountdownWindow::Individual(card.id);
+            let frame = WindowFrame::new(card.cards_only, self.adjusting.contains(&window));
+            let builder = viewport_builder_for_card(&card, backend, scale, frame);
             let ((action, settled), measured) =
                 ctx.show_viewport_immediate(viewport_id, builder, |child_ctx, class| {
                     if minimize_on_close(child_ctx, viewport_id) {
@@ -275,6 +282,7 @@ impl CountdownUiState {
                         &card,
                         target_geometry,
                         &style,
+                        frame,
                     );
                     (result, measured)
                 });
@@ -284,6 +292,9 @@ impl CountdownUiState {
 
             match action {
                 CardUiAction::None => {}
+                CardUiAction::Frame(change) => {
+                    self.apply_frame_action(ctx, service, window, change)
+                }
                 CardUiAction::Delete => {
                     log::info!(
                         "Delete confirmation requested for card {:?} (event {:?})",
@@ -515,6 +526,7 @@ mod tests {
             &service.cards()[0],
             WindowBackend::X11,
             CardScale::new(&Context::default(), 100),
+            WindowFrame::Normal,
         );
         assert_ne!(builder.visible, Some(false));
         for _ in 1..MAX_PENDING_GEOMETRY_FRAMES {

@@ -32,6 +32,7 @@ impl CountdownService {
             auto_dismiss_defaults: self.auto_dismiss_defaults.clone(),
             display_mode: self.display_mode,
             category_toolbars_hidden: self.category_toolbars_hidden,
+            container_cards_only: self.container_cards_only,
             container_geometry: self.container_geometry,
             card_order: self.card_order.clone(),
         }

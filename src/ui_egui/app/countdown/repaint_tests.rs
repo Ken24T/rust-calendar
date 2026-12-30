@@ -13,6 +13,66 @@ const MODES: [CountdownDisplayMode; 3] = [
 ];
 
 #[test]
+fn a_small_individual_card_moves_even_when_the_tooltip_covers_the_pointer() {
+    use super::{card_rendering::CardStyle, frame::WindowFrame, render, scale::CardScale};
+    use egui::{pos2, vec2, Event, PointerButton, Pos2, Rect, ViewportClass, ViewportCommand};
+
+    let mut service = CountdownService::new();
+    let start = Local::now() + chrono::Duration::days(25);
+    service.create_card(None, "Trip", start, None, None, None, None, 120., 110.);
+    let card = &service.cards()[0];
+    let id = ViewportId::from_hash_of("test_individual");
+    let ctx = Context::default();
+    let style = CardStyle::new(&service, CardScale::new(&ctx, 100));
+    let pointer = pos2(55., 65.);
+    let draw = |time, events| {
+        let mut input = RawInput {
+            viewport_id: id,
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(120., 110.))),
+            events,
+            ..Default::default()
+        };
+        input.viewports.entry(id).or_default();
+        ctx.run(input, |ctx| {
+            render::render_countdown_card_ui(
+                ctx,
+                ViewportClass::Immediate,
+                id,
+                card,
+                None,
+                &style,
+                WindowFrame::CardsOnly,
+            );
+        })
+    };
+    draw(0., vec![]);
+    draw(0.1, vec![Event::PointerMoved(pointer)]);
+    let hovered = draw(1., vec![]);
+    assert!(hovered
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if t.galley.text().contains("Target:"))));
+    let pressed = draw(
+        1.1,
+        vec![Event::PointerButton {
+            pos: pointer,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(pressed.viewport_output[&id]
+        .commands
+        .contains(&ViewportCommand::StartDrag));
+    let held = draw(1.2, vec![Event::PointerMoved(pos2(68., 72.))]);
+    assert!(!held.viewport_output[&id]
+        .commands
+        .contains(&ViewportCommand::StartDrag));
+}
+
+#[test]
 fn closing_countdowns_minimises_each_window_without_splitting_or_deleting_cards() {
     use egui::{ViewportCommand, ViewportEvent};
 

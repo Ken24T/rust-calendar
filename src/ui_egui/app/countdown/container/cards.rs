@@ -3,6 +3,7 @@ use super::super::card_rendering::{render_card_content, CardStyle, CardUiAction}
 use super::super::container_layout::{
     ContainerLayout, CARD_PADDING, MIN_CARD_HEIGHT, MIN_CARD_WIDTH,
 };
+use super::super::frame::{drag_window, hint, WindowFrame};
 use super::interaction::DragState;
 use super::{ContainerAction, ContainerWindow};
 use crate::services::countdown::{ContainerSortMode, CountdownCardState, CountdownCategory};
@@ -16,15 +17,19 @@ impl ContainerWindow<'_> {
         style: &CardStyle,
         actions: &mut Vec<ContainerAction>,
     ) {
+        let cards_only = self.frame == WindowFrame::CardsOnly;
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(egui::Color32::from_gray(30)))
+            .frame(self.frame.panel())
             .show(ctx, |ui| {
                 let ratio = style.scale.ratio;
                 style.scale.style(ui);
                 layout.padding = CARD_PADDING * ratio;
                 layout.min_card_width = MIN_CARD_WIDTH * ratio;
                 layout.min_card_height = MIN_CARD_HEIGHT * ratio;
-                if let Some(cat) = self.category.filter(|_| self.toolbar_visible) {
+                if let Some(cat) = self
+                    .category
+                    .filter(|_| self.toolbar_visible && !cards_only)
+                {
                     render_container_header(
                         ui,
                         cat,
@@ -40,6 +45,17 @@ impl ContainerWindow<'_> {
                 }
 
                 let available = ui.available_rect_before_wrap();
+                if cards_only {
+                    // Register the background first. Each card gets priority
+                    // above it. Sensing clicks too prevents egui from giving
+                    // a narrow gap to the nearest card's drag target.
+                    let gaps = ui.interact(
+                        available,
+                        ui.id().with("move_group"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    drag_window(&gaps);
+                }
                 let ids: Vec<_> = self.cards.iter().map(|card| card.id).collect();
                 layout.calculate_layout(available, &ids, self.layout().orientation);
                 for &card in &self.cards {
@@ -58,8 +74,9 @@ impl ContainerWindow<'_> {
                         &response,
                         style,
                         drag.active(card.id),
+                        self.frame,
                         |ui| {
-                            if self.category.is_some() {
+                            if self.category.is_some() && self.frame == WindowFrame::Normal {
                                 toolbar_menu(ui, self.toolbar_visible, actions);
                             }
                         },
@@ -83,11 +100,9 @@ fn toolbar_menu(ui: &mut egui::Ui, visible: bool, actions: &mut Vec<ContainerAct
     } else {
         "Show toolbars"
     };
-    if ui
-        .button(label)
-        .on_hover_text("Applies to all category windows")
-        .clicked()
-    {
+    let toggle = ui.button(label);
+    hint(ui, &toggle, || "Applies to all category windows".into());
+    if toggle.clicked() {
         actions.push(ContainerAction::SetToolbarsVisible(!visible));
         ui.close_menu();
     }
@@ -97,6 +112,7 @@ fn card_action(card: &CountdownCardState, action: CardUiAction) -> Option<Contai
     let id = card.id;
     Some(match action {
         CardUiAction::None => return None,
+        CardUiAction::Frame(action) => ContainerAction::Frame(action),
         CardUiAction::OpenSettings => ContainerAction::OpenSettings(id),
         CardUiAction::OpenEventDialog => ContainerAction::OpenEventDialog(id),
         CardUiAction::GoToDate => ContainerAction::GoToDate(card.start_at.date_naive()),

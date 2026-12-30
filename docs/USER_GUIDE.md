@@ -173,15 +173,34 @@ Right-click any future event in a calendar view and choose **⏱ Create
 Countdown**. If you have multiple countdown categories, a submenu appears
 listing each category so you can choose the target container.
 
+### Cards only
+
+Right-click a countdown and tick **Cards only** to hide the window frame,
+background and toolbar. The card titles stay visible. Each window remembers
+its own choice, even when you switch layouts or restart the calendar.
+
+- Drag a standalone card by its title or number.
+- Drag the transparent gap between cards or the space around the group
+  to move the whole window. Dragging a grouped card still reorders it
+  when manual ordering is enabled.
+- To resize the window, right-click a card and choose **Show frame**.
+  Resize it, then right-click and choose **Finish adjusting**. If you
+  exit while adjusting, the window reopens in **Cards only**.
+
+Untick **Cards only** to keep the frame visible. You can also do this
+under **View → Countdown Cards → Cards only**. For individual or category
+windows, select the corresponding name. The category toolbar preference
+stays independent.
+
 ### Category Containers
 
 Countdown cards can be organised into named categories (containers). Open
 **Edit → Manage Countdown Categories…** to create, edit, or delete categories.
 
-Right-click any card and choose **Hide toolbars** to give the cards
-more space in all category windows. Right-click again and choose
-**Show toolbars** to bring the controls back. The choice survives a
-restart. If every category is collapsed, restore the toolbars from
+With **Cards only** off, right-click a card and choose **Hide toolbars**
+to give the cards more space in all category windows. Right-click again
+and choose **Show toolbars** to bring the controls back. The choice survives
+a restart. If every category is collapsed, restore the toolbars from
 **View → Countdown Cards → Show Category Toolbars**. Collapsed categories
 stay folded and reappear when you show the toolbars.
 

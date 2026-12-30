@@ -252,6 +252,17 @@ size and any change to save. `container.rs` asks the desktop for placement
 and sends resize requests on transitions. A temporary monitor fallback
 keeps the saved coordinates.
 
+The Cards only design keeps each saved flag with its existing owner in
+`countdown/models.rs` and the matching constructors in `service.rs`.
+This preserves category ID remapping, card undo and snapshot compatibility.
+The shared window uses the global settings row. Storage tests cover upgrades
+and independent changes to all three window types.
+
+`app/menu.rs` delegates the recovery menu to `countdown/frame.rs`. That module
+also handles temporary adjustments and native moves, keeping presentation
+state out of the database. Registering the container background before the
+cards lets a gap move the whole window while a card retains its drop targets.
+
 On native Cinnamon Wayland, `app/cinnamon.rs` binds the visible layout to
 Cinnamon window sequence numbers after startup or a layout change. It
 captures positions before retiring a viewport and at exit. The desktop

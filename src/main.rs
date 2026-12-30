@@ -93,6 +93,9 @@ fn run_calendar(check: bool, args: &[std::ffi::OsString]) -> eframe::Result<()> 
     };
 
     let mut viewport = calendar_viewport()
+        // Glow chooses one surface format for every viewport at startup.
+        // Countdown windows need an alpha channel even if enabled later.
+        .with_transparent(true)
         .with_inner_size([1200.0, 800.0])
         // A scaled laptop panel may have less than 600 logical points
         // between the title bar and desktop panel.

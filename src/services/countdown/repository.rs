@@ -41,7 +41,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                     auto_dismiss_delay_seconds,
                     last_computed_days, last_warning_state, last_notification_time,
-                    category_id
+                    category_id, cards_only
              FROM countdown_cards
              ORDER BY id",
         )?;
@@ -72,7 +72,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                     auto_dismiss_delay_seconds,
                     last_computed_days, last_warning_state, last_notification_time,
-                    category_id
+                    category_id, cards_only
              FROM countdown_cards WHERE id = ?",
         )?;
 
@@ -99,7 +99,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                     auto_dismiss_delay_seconds,
                     last_computed_days, last_warning_state, last_notification_time,
-                    category_id
+                    category_id, cards_only
              FROM countdown_cards WHERE event_id = ?",
         )?;
 
@@ -137,7 +137,7 @@ impl<'a> CountdownRepository<'a> {
                 auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                 auto_dismiss_delay_seconds,
                 last_computed_days, last_warning_state, last_notification_time,
-                category_id
+                category_id, cards_only
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                 ?11, ?12, ?13, ?14,
@@ -150,7 +150,7 @@ impl<'a> CountdownRepository<'a> {
                 ?38,
                 ?39, ?40, ?41, ?42,
                 ?43, ?44, ?45,
-                ?46
+                ?46, ?47
             )",
                 params![
                     card.id.0 as i64,
@@ -199,6 +199,7 @@ impl<'a> CountdownRepository<'a> {
                     last_warning_str,
                     last_notif_str,
                     card.category_id.0,
+                    card.cards_only,
                 ],
             )
             .context("Failed to insert countdown card")?;
@@ -233,7 +234,7 @@ impl<'a> CountdownRepository<'a> {
                 auto_dismiss_enabled = ?39, auto_dismiss_on_event_start = ?40, auto_dismiss_on_event_end = ?41,
                 auto_dismiss_delay_seconds = ?42,
                 last_computed_days = ?43, last_warning_state = ?44, last_notification_time = ?45,
-                category_id = ?46,
+                category_id = ?46, cards_only = ?47,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = ?1",
             params![
@@ -283,6 +284,7 @@ impl<'a> CountdownRepository<'a> {
                 last_warning_str,
                 last_notif_str,
                 card.category_id.0,
+                card.cards_only,
             ],
         ).context("Failed to update countdown card")?;
 
@@ -394,6 +396,7 @@ fn row_to_card_state(row: &Row<'_>) -> rusqlite::Result<CountdownCardState> {
         last_notification_time,
         auto_dismiss,
         category_id: CountdownCategoryId(category_id),
+        cards_only: row.get("cards_only")?,
     })
 }
 

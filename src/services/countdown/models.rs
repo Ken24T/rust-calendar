@@ -316,6 +316,9 @@ pub struct CountdownCardState {
     #[serde(default)]
     pub auto_title_override: bool,
     pub geometry: CountdownCardGeometry,
+    /// Only applies when this card has its own desktop window.
+    #[serde(default)]
+    pub cards_only: bool,
     pub visuals: CountdownCardVisuals,
     pub last_computed_days: Option<i64>,
     #[serde(default)]
@@ -499,6 +502,9 @@ pub struct CountdownCategory {
     /// Container geometry for this category in CategoryContainers mode
     #[serde(default)]
     pub container_geometry: Option<CountdownCardGeometry>,
+    /// Hide the window frame and background for this category alone.
+    #[serde(default)]
+    pub cards_only: bool,
 
     // -- Template-based visual inheritance --
     /// Optional template that supplies visual defaults for cards in this
@@ -554,6 +560,7 @@ impl Default for CountdownCategory {
             name: "General".to_string(),
             display_order: 0,
             container_geometry: None,
+            cards_only: false,
             template_id: None,
             orientation: LayoutOrientation::default(),
             visual_defaults: CountdownCardVisuals::default(),
@@ -591,6 +598,9 @@ pub struct CountdownPersistedState {
     /// One preference for the toolbar in every category window.
     #[serde(default)]
     pub category_toolbars_hidden: bool,
+    /// Cards only in the combined window, independent of category windows.
+    #[serde(default)]
+    pub container_cards_only: bool,
     /// Container window geometry (position and size)
     #[serde(default)]
     pub container_geometry: Option<CountdownCardGeometry>,
@@ -624,6 +634,7 @@ mod tests {
             event_end: None,
             title_override: None,
             auto_title_override: false,
+            cards_only: false,
             geometry: CountdownCardGeometry {
                 x: 0.0,
                 y: 0.0,
@@ -794,6 +805,7 @@ mod tests {
             id: CountdownCategoryId(2),
             name: "Cruises".to_string(),
             display_order: 1,
+            cards_only: true,
             container_geometry: Some(CountdownCardGeometry {
                 x: 50.0,
                 y: 100.0,
@@ -814,6 +826,7 @@ mod tests {
         let deserialized: CountdownCategory = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.id, CountdownCategoryId(2));
         assert_eq!(deserialized.name, "Cruises");
+        assert!(deserialized.cards_only);
         assert_eq!(deserialized.display_order, 1);
         assert!(!deserialized.use_global_defaults);
         assert!(deserialized.container_geometry.is_some());

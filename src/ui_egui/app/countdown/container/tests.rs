@@ -8,6 +8,8 @@ struct Fixture {
     ctx: Context,
     service: CountdownService,
     state: ContainerState,
+    presentation: WindowFrame,
+    moved_window: bool,
     category: Option<CountdownCategoryId>,
     ids: [CountdownCardId; 3],
     size: Vec2,
@@ -53,6 +55,8 @@ impl Fixture {
             ctx: Context::default(),
             service,
             state: ContainerState::default(),
+            presentation: WindowFrame::Normal,
+            moved_window: false,
             category,
             ids,
             size,
@@ -64,17 +68,20 @@ impl Fixture {
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<ContainerAction> {
+        let id = ViewportId::from_hash_of("test_container");
         let mut input = RawInput {
+            viewport_id: id,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
         input
             .viewports
-            .get_mut(&ViewportId::ROOT)
-            .unwrap()
+            .entry(id)
+            .or_default()
             .native_pixels_per_point = Some(1.25);
         let window = ContainerWindow {
+            frame: self.presentation,
             toolbar_visible: self.service.category_toolbars_visible(),
             category: self
                 .category
@@ -97,6 +104,9 @@ impl Fixture {
                 &mut actions,
             )
         });
+        self.moved_window = output.viewport_output[&id]
+            .commands
+            .contains(&ViewportCommand::StartDrag);
         self.labels.clear();
         for clipped in output.shapes {
             if let egui::Shape::Text(text) = clipped.shape {
@@ -130,10 +140,101 @@ impl Fixture {
             rect.center()
         };
         assert!(self.button(p, true).is_empty());
+        assert!(!self.moved_window);
         assert!(self
             .frame(vec![Event::PointerMoved(p + vec2(15., 0.))])
             .is_empty());
         assert!(self.state.drag.active(id));
+    }
+
+    fn menu(&mut self, pos: Pos2, label: &str) -> Vec<ContainerAction> {
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            assert!(!self.moved_window);
+        }
+        self.frame(vec![]);
+        let toggle = self.labels[label];
+        self.button(toggle, true);
+        assert!(!self.moved_window);
+        self.button(toggle, false)
+    }
+}
+
+#[test]
+fn transparent_gaps_move_the_window_and_card_faces_still_reorder() {
+    for (mode, orientation) in [
+        (None, LayoutOrientation::Auto),
+        (Some(ContainerSortMode::Manual), LayoutOrientation::Portrait),
+        (
+            Some(ContainerSortMode::Manual),
+            LayoutOrientation::Landscape,
+        ),
+    ] {
+        let mut f = Fixture::new(mode, orientation);
+        f.button(pos2(3., 3.), true);
+        assert!(!f.moved_window);
+        f.button(pos2(3., 3.), false);
+        f.presentation = WindowFrame::CardsOnly;
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert!(!f.labels.contains_key("Manual"));
+        let [a, b, c] = f.ids;
+        let first = f.state.layout.get_card_rect(a).unwrap();
+        let second = f.state.layout.get_card_rect(b).unwrap();
+        let gap = first.center().lerp(second.center(), 0.5);
+        for point in [gap, pos2(3., 72.)] {
+            assert!(f.button(point, true).is_empty());
+            assert!(f.moved_window);
+            f.frame(vec![Event::PointerMoved(second.center())]);
+            assert!(!f.moved_window && !f.state.drag.dragging());
+            assert!(f.button(second.center(), false).is_empty());
+        }
+        f.start(0, false);
+        assert_eq!(
+            f.button(second.center(), false),
+            [ContainerAction::ReorderCards(vec![b, a, c])]
+        );
+    }
+}
+
+#[test]
+fn frame_controls_work_from_a_card_without_moving_its_window() {
+    for (mode, label, change) in [
+        (
+            WindowFrame::Normal,
+            "Cards only",
+            FrameAction::CardsOnly(true),
+        ),
+        (
+            WindowFrame::CardsOnly,
+            "Cards only",
+            FrameAction::CardsOnly(false),
+        ),
+        (
+            WindowFrame::CardsOnly,
+            "Show frame",
+            FrameAction::Adjust(true),
+        ),
+        (
+            WindowFrame::Adjusting,
+            "Finish adjusting",
+            FrameAction::Adjust(false),
+        ),
+    ] {
+        let mut f = Fixture::new(Some(ContainerSortMode::Manual), LayoutOrientation::Portrait);
+        f.presentation = mode;
+        f.frame(vec![]);
+        f.frame(vec![]);
+        let pos = f.state.layout.get_card_rect(f.ids[0]).unwrap().center();
+        assert_eq!(f.menu(pos, label), [ContainerAction::Frame(change)]);
     }
 }
 
@@ -261,23 +362,8 @@ fn cards_reclaim_the_toolbar_space_and_offer_a_way_to_restore_it() {
         if !visible {
             assert!(rect.top() < original.top() && rect.height() > original.height());
         }
-        let pos = rect.center();
-        for pressed in [true, false] {
-            f.frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Secondary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
-        f.frame(vec![]);
-        let toggle = f.labels[label];
-        f.button(toggle, true);
         assert_eq!(
-            f.button(toggle, false),
+            f.menu(rect.center(), label),
             [ContainerAction::SetToolbarsVisible(!visible)]
         );
     }

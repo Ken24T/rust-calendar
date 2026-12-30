@@ -1,6 +1,7 @@
 use super::super::geometry::{geometry_changed, geometry_from_viewport_info};
 use super::super::windowing::WindowBackend;
 use super::card_rendering::{render_card_content, CardStyle, CardUiAction};
+use super::frame::{drag_window, WindowFrame};
 use super::scale::CardScale;
 use crate::services::countdown::{CountdownCardGeometry, CountdownCardState};
 use crate::ui_egui::calendar_viewport;
@@ -28,12 +29,12 @@ pub(super) fn viewport_builder_for_card(
     card: &CountdownCardState,
     backend: WindowBackend,
     scale: CardScale,
+    frame: WindowFrame,
 ) -> egui::ViewportBuilder {
-    let mut builder = calendar_viewport()
+    let mut builder = frame
+        .viewport(calendar_viewport())
         .with_title(card.event_title.clone())
         .with_resizable(true)
-        .with_transparent(false)
-        .with_decorations(true)
         .with_min_inner_size(egui::vec2(CARD_MIN_WIDTH, CARD_MIN_HEIGHT) * scale.ratio)
         .with_maximize_button(false)
         .with_inner_size(
@@ -91,6 +92,7 @@ pub(super) fn render_countdown_card_ui(
     card: &CountdownCardState,
     target_geometry: Option<CountdownCardGeometry>,
     style: &CardStyle,
+    frame: WindowFrame,
 ) -> (CardUiAction, bool) {
     let mut geometry_settled = false;
     if let Some(target) = target_geometry {
@@ -132,8 +134,17 @@ pub(super) fn render_countdown_card_ui(
         if !rect.is_finite() || !rect.is_positive() {
             return CardUiAction::None;
         }
-        let response = ui.interact(rect, ui.make_persistent_id(card.id.0), egui::Sense::click());
-        render_card_content(ui, card, &response, style, false, |_| {})
+        let movable = frame == WindowFrame::CardsOnly && class != ViewportClass::Embedded;
+        let sense = if movable {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+        let response = ui.interact(rect, ui.make_persistent_id(card.id.0), sense);
+        if movable {
+            drag_window(&response);
+        }
+        render_card_content(ui, card, &response, style, false, frame, |_| {})
     };
     let action = if class == ViewportClass::Embedded {
         egui::Window::new(card.effective_title())
@@ -146,7 +157,7 @@ pub(super) fn render_countdown_card_ui(
             .unwrap_or(CardUiAction::None)
     } else {
         egui::CentralPanel::default()
-            .frame(egui::Frame::none())
+            .frame(frame.panel())
             .show(ctx, render)
             .inner
     };

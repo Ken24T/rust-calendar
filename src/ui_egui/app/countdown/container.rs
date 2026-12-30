@@ -7,6 +7,7 @@ use super::card_rendering::CardStyle;
 use super::container_layout::{
     placement::WindowLayout, ContainerLayout, CONTAINER_MIN_HEIGHT, CONTAINER_MIN_WIDTH,
 };
+use super::frame::{FrameAction, WindowFrame};
 use super::render::minimize_on_close;
 use crate::services::countdown::{
     ContainerSortMode, CountdownCardGeometry, CountdownCardId, CountdownCardState,
@@ -37,6 +38,7 @@ pub(super) enum ContainerAction {
     /// Toggle the collapsed state of this container's category
     ToggleCollapse(CountdownCategoryId),
     SetToolbarsVisible(bool),
+    Frame(FrameAction),
     /// Set the sort mode for this container's category
     SetSortMode(CountdownCategoryId, ContainerSortMode),
     /// Quick-add a new card in this category
@@ -63,6 +65,7 @@ impl ContainerState {
 
 pub(super) struct ContainerWindow<'a> {
     pub category: Option<&'a CountdownCategory>,
+    pub frame: WindowFrame,
     pub toolbar_visible: bool,
     pub cards: Vec<&'a CountdownCardState>,
     pub saved: Option<CountdownCardGeometry>,
@@ -110,7 +113,9 @@ impl ContainerWindow<'_> {
         let plan = frame.plan(state.previous.replace(frame), saved);
         let placed = displays.place(ctx, id, plan.expanded, index, zoom);
         let size = plan.visible_size(placed);
-        let mut builder = calendar_viewport()
+        let mut builder = self
+            .frame
+            .viewport(calendar_viewport())
             .with_title(title)
             .with_resizable(true)
             .with_min_inner_size(vec2(CONTAINER_MIN_WIDTH, CONTAINER_MIN_HEIGHT) * scale.ratio);

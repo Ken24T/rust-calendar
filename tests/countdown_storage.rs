@@ -2,7 +2,7 @@
 use chrono::Local;
 use rust_calendar::services::countdown::{
     CountdownCardGeometry, CountdownCardId, CountdownCardTemplate, CountdownCategory,
-    CountdownService,
+    CountdownService, CountdownWindow,
 };
 use rust_calendar::services::database::Database;
 
@@ -90,6 +90,68 @@ fn category_toolbar_preference_survives_upgrade_and_restart() {
     assert!(CountdownService::load_from_database(conn)
         .unwrap()
         .category_toolbars_visible());
+}
+
+#[test]
+fn cards_only_survives_upgrade_and_restart_per_container() {
+    use CountdownWindow::{Category, Individual, Shared};
+    let db = calendar();
+    let conn = db.connection();
+    let mut original = CountdownService::load_from_database(conn).unwrap();
+    let first = add(&mut original, "First");
+    original.save_to_database(conn).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE countdown_settings DROP COLUMN container_cards_only;
+         ALTER TABLE countdown_categories DROP COLUMN cards_only;
+         ALTER TABLE countdown_cards DROP COLUMN cards_only;
+         UPDATE countdown_settings SET category_toolbars_hidden = 1;",
+    )
+    .unwrap();
+    db.initialize_schema().unwrap();
+    let mut service = CountdownService::load_from_database(conn).unwrap();
+    let general = service.categories()[0].id;
+    assert!(!service.categories()[0].cards_only);
+    assert!(!service.container_cards_only());
+    assert!(!service.cards()[0].cards_only);
+    service.set_cards_only(Category(general), false);
+    service.set_cards_only(Shared, false);
+    service.set_cards_only(Individual(first), false);
+    assert!(!service.is_dirty());
+    service.set_cards_only(Category(general), true);
+    assert!(service.is_dirty());
+    let second = add(&mut service, "Second");
+    service.set_cards_only(Individual(second), true);
+    service.add_category(CountdownCategory {
+        name: "Trips".into(),
+        cards_only: true,
+        ..Default::default()
+    });
+    service.save_to_database(conn).unwrap();
+
+    db.initialize_schema().unwrap();
+    let mut reopened = CountdownService::load_from_database(conn).unwrap();
+    assert_eq!(reopened.categories().len(), 2);
+    assert!(reopened.categories().iter().all(|c| c.cards_only));
+    assert!(!reopened.container_cards_only());
+    assert!(!reopened.cards()[0].cards_only);
+    assert!(reopened.cards()[1].cards_only);
+    reopened.set_cards_only(Shared, true);
+    assert!(reopened.is_dirty());
+    reopened.set_cards_only(Category(general), false);
+    reopened.set_cards_only(Individual(second), false);
+    reopened.set_cards_only(Individual(first), true);
+    reopened.save_to_database(conn).unwrap();
+    let loaded = CountdownService::load_from_database(conn).unwrap();
+    for result in [&loaded, &CountdownService::from_snapshot(loaded.snapshot())] {
+        assert!(!result.category_toolbars_visible());
+        assert!(result.container_cards_only());
+        for cat in result.categories() {
+            assert_eq!(cat.cards_only, cat.id != general);
+        }
+        for card in result.cards() {
+            assert_eq!(card.cards_only, card.id == first);
+        }
+    }
 }
 
 #[test]

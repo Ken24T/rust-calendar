@@ -13,6 +13,7 @@ mod storage;
 mod sync;
 mod visuals;
 
+pub use layout::CountdownWindow;
 #[allow(unused_imports)]
 pub use layout_export::{CountdownLayoutExport, ImportSummary};
 #[allow(unused_imports)]

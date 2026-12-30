@@ -357,6 +357,9 @@ impl CalendarApp {
                     }
                 }
 
+                self.countdown_ui
+                    .cards_only_menu(ui, self.context.countdown_service_mut());
+
                 // Reset positions option - helpful when cards get lost on disconnected monitors
                 let card_count = self.context.countdown_service().cards().len();
                 let reset_label = if card_count > 0 {

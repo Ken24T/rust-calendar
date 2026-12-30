@@ -7,6 +7,15 @@ use super::models::{
 };
 use super::service::CountdownService;
 
+/// Each layout has its own set of windows. Moving a card between categories
+/// does not transfer the frame preference from one window to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CountdownWindow {
+    Individual(CountdownCardId),
+    Shared,
+    Category(CountdownCategoryId),
+}
+
 impl CountdownService {
     pub fn queue_geometry_update(
         &mut self,
@@ -116,6 +125,26 @@ impl CountdownService {
     pub fn set_category_toolbars_visible(&mut self, visible: bool) {
         if self.category_toolbars_visible() != visible {
             self.category_toolbars_hidden = !visible;
+            self.dirty = true;
+        }
+    }
+
+    pub fn container_cards_only(&self) -> bool {
+        self.container_cards_only
+    }
+
+    pub fn set_cards_only(&mut self, window: CountdownWindow, enabled: bool) {
+        let preference = match window {
+            CountdownWindow::Individual(id) => self
+                .cards
+                .iter_mut()
+                .find(|c| c.id == id)
+                .map(|card| &mut card.cards_only),
+            CountdownWindow::Shared => Some(&mut self.container_cards_only),
+            CountdownWindow::Category(id) => self.category_mut(id).map(|cat| &mut cat.cards_only),
+        };
+        if let Some(preference) = preference.filter(|value| **value != enabled) {
+            *preference = enabled;
             self.dirty = true;
         }
     }
