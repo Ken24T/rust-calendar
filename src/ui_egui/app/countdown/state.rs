@@ -276,7 +276,7 @@ impl CountdownUiState {
                     if minimize_on_close(child_ctx, viewport_id) {
                         return ((CardUiAction::None, false), None);
                     }
-                    let measured = scale.measure(child_ctx, backend, card.geometry);
+                    let measured = scale.measure(child_ctx, backend, frame, card.geometry);
                     let result = render_countdown_card_ui(
                         child_ctx,
                         class,

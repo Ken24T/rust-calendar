@@ -17,7 +17,7 @@ elif [[ ${2:-} == --lifecycle ]]; then
 elif [[ ${2:-} == --cinnamon* ]]; then
     tools+=(cinnamon /usr/bin/python3 busctl)
     if [[ $2 == --cinnamon-tray ]]; then
-        tools+=(Xwayland)
+        tools+=(Xwayland xdotool)
     fi
     screen=2120x1250x24
     if [[ $2 == --cinnamon-monitors ]]; then

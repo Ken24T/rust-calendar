@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Cinnamon with XWayland, **Show frame** now reveals the countdown
+  title bar and toolbar immediately. Showing or hiding the frame keeps
+  the card area the same size and the window in place.
 - On XWayland, covering a countdown window no longer makes the calendar
   pause between clicks, scrolling and date changes.
 - On X11 and XWayland, closing the calendar to the tray with **×** now

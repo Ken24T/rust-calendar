@@ -2,6 +2,7 @@
 //! points, converting at the native window boundary and when painting. This
 //! keeps text crisp and pointer hit boxes in the same units as the controls.
 use super::super::{geometry::scale_rect, windowing::WindowBackend};
+use super::frame::WindowFrame;
 use crate::services::countdown::CountdownCardGeometry as Geometry;
 use egui::{Context, Ui};
 
@@ -30,10 +31,15 @@ impl CardScale {
         self,
         ctx: &Context,
         backend: WindowBackend,
+        frame: WindowFrame,
         target: Geometry,
     ) -> Option<Geometry> {
+        let target = self.viewport(target);
+        if backend == WindowBackend::X11 && frame.settling_x11(ctx, target) {
+            return None;
+        }
         backend
-            .measure_countdown(ctx, self.viewport(target), self.zoom)
+            .measure_countdown(ctx, target, self.zoom)
             .map(|rect| scale_rect(rect, self.ratio.recip()))
     }
 
@@ -58,7 +64,46 @@ impl CardScale {
 mod tests {
     use super::*;
     use crate::ui_egui::app::geometry::scale_origin;
-    use egui::{pos2, vec2, RawInput, Rect, ViewportId};
+    use egui::{pos2, vec2, RawInput, Rect, ViewportCommand, ViewportId};
+
+    #[test]
+    fn x11_frame_changes_keep_live_bounds_and_discard_transient_measurements() {
+        use WindowFrame::{Adjusting, CardsOnly, Normal};
+        let ctx = Context::default();
+        ctx.options_mut(|options| options.zoom_factor = 1.25);
+        let scale = CardScale::new(&ctx, 100);
+        let id = ViewportId::from_hash_of("countdown");
+        let origin = pos2(-460., 2.);
+        let size = vec2(148., 156.);
+        let run = |frame, pos, border| {
+            let mut raw = RawInput {
+                viewport_id: id,
+                ..Default::default()
+            };
+            let info = raw.viewports.entry(id).or_default();
+            let bar = vec2(0., border);
+            info.inner_rect = Some(Rect::from_min_size(pos + bar, size));
+            info.outer_rect = Some(Rect::from_min_size(pos, size + bar));
+            let mut measured = None;
+            let output = ctx.run(raw, |ctx| {
+                measured = scale.measure(ctx, WindowBackend::X11, frame, Geometry::default());
+            });
+            (measured, output.viewport_output[&id].commands.clone())
+        };
+        let configure = vec![
+            ViewportCommand::OuterPosition(origin),
+            ViewportCommand::InnerSize(size),
+        ];
+        assert!(run(CardsOnly, origin, 0.).1.is_empty());
+        assert_eq!(run(Adjusting, origin, 0.), (None, configure.clone()));
+        let stale = pos2(origin.x, -24.);
+        assert_eq!(run(Adjusting, stale, 26.), (None, vec![]));
+        assert_eq!(run(Normal, stale, 26.), (None, vec![]));
+        let (rect, commands) = run(Normal, origin, 26.);
+        assert_eq!(rect.unwrap().y, origin.y / scale.ratio);
+        assert!(commands.is_empty());
+        assert_eq!(run(CardsOnly, origin, 26.), (None, configure));
+    }
 
     #[test]
     fn position_ignores_both_zooms_and_only_card_zoom_changes_desktop_dimensions() {
@@ -86,7 +131,7 @@ mod tests {
                 info.native_pixels_per_point = Some(1.25);
                 info.inner_rect = Some(Rect::from_min_size(pos2(viewport.x, viewport.y), size));
                 let _ = ctx.run(raw, |ctx| {
-                    measured = scale.measure(ctx, WindowBackend::X11, target);
+                    measured = scale.measure(ctx, WindowBackend::X11, WindowFrame::Normal, target);
                 });
             }
             let restored = scale_origin(measured.unwrap(), scale.zoom);

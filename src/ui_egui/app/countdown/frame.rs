@@ -1,7 +1,10 @@
 //! Shared window controls for individual cards and both container layouts.
+use super::super::geometry::geometry_from_viewport_info;
 use super::tooltip::hint;
 use super::CountdownUiState;
-use crate::services::countdown::{CountdownDisplayMode, CountdownService, CountdownWindow};
+use crate::services::countdown::{
+    CountdownCardGeometry, CountdownDisplayMode, CountdownService, CountdownWindow,
+};
 use egui::{CursorIcon, Ui, ViewportBuilder, ViewportCommand};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +29,53 @@ impl WindowFrame {
         }
     }
 
+    fn decorated(self) -> bool {
+        self != Self::CardsOnly
+    }
+
     pub fn viewport(self, builder: ViewportBuilder) -> ViewportBuilder {
         // Allocate an alpha-capable surface once. Switching presentation
         // keeps the same native window, including its monitor and geometry.
         builder
             .with_transparent(true)
-            .with_decorations(self != Self::CardsOnly)
+            .with_decorations(self.decorated())
+    }
+
+    /// Cinnamon can leave an XWayland decoration change pending until the
+    /// next configure request. Keep the same outer origin and client size,
+    /// even when a temporary monitor layout differs from the saved one.
+    pub fn settling_x11(self, ctx: &egui::Context, target: CountdownCardGeometry) -> bool {
+        if ctx.viewport_id() == egui::ViewportId::ROOT {
+            return false;
+        }
+        let key = ctx.viewport_id().0.with("countdown_frame");
+        let decorated = self.decorated();
+        let frame = ctx.frame_nr();
+        let previous = ctx
+            .data(|data| data.get_temp::<(bool, u64)>(key))
+            .filter(|_| frame != 0);
+        let Some((was_decorated, resume)) = previous else {
+            ctx.data_mut(|data| data.insert_temp(key, (decorated, 0_u64)));
+            return false;
+        };
+        if was_decorated != decorated {
+            // The viewport input still describes the window before egui
+            // applies the decoration command. Ignore intermediate bounds.
+            let rect = ctx
+                .input(|i| geometry_from_viewport_info(i.viewport()))
+                .filter(CountdownCardGeometry::is_plausible)
+                .unwrap_or(target);
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(rect.x, rect.y)));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(
+                rect.width,
+                rect.height,
+            )));
+            ctx.data_mut(|data| data.insert_temp(key, (decorated, frame + 3)));
+        } else if frame >= resume {
+            return false;
+        }
+        ctx.request_repaint();
+        true
     }
 
     pub fn panel(self) -> egui::Frame {

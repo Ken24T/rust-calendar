@@ -148,14 +148,16 @@ impl ContainerWindow<'_> {
                 height: size.y,
                 ..placed
             };
-            let measured = scale.measure(child, backend, target).filter(|_| {
-                if state.skip_measurements == 0 {
-                    return true;
-                }
-                state.skip_measurements -= 1;
-                child.request_repaint();
-                false
-            });
+            let measured = scale
+                .measure(child, backend, self.frame, target)
+                .filter(|_| {
+                    if state.skip_measurements == 0 {
+                        return true;
+                    }
+                    state.skip_measurements -= 1;
+                    child.request_repaint();
+                    false
+                });
             if let Some(change) = plan.geometry_change(saved, placed, measured) {
                 actions.push(ContainerAction::GeometryChanged(scale_origin(change, zoom)));
             }

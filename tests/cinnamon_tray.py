@@ -79,6 +79,42 @@ def expect_frame(proc, expected):
         raise AssertionError((expected, calendar_frame(proc))) from error
 
 
+def check_countdown_frame(proc, outer, cards):
+    # Exercise the real card menu through the private Xvfb display. Muffin
+    # can report decorated=True while still clipping the client to the old
+    # frameless rectangle. Check both rectangles before moving the pointer.
+    x, y, width, height = cards[0]
+
+    def choose_second_row(top):
+        subprocess.run(["xdotool", "mousemove", str(x + 25), str(top + 15),
+                        "sleep", "0.2", "click", "3", "sleep", "0.3",
+                        "mousemove", str(x + 65), str(top + 48), "sleep", "0.2",
+                        "click", "1"], check=True, env=outer, timeout=5)
+
+    def bounds():
+        return windows(proc, f"""
+            const w = windows.find(w => w.get_frame_rect().x === {x});
+            if (!w) return null;
+            const r = w.get_frame_rect(), c = w.frame_rect_to_client_rect(r);
+            return [w.decorated, r.x, r.y, c.width, c.height, c.y, w.get_xwindow()];""")
+
+    initial = bounds()
+    assert initial[:6] == [False, x, y, width, height, y], initial
+    for _ in range(2):
+        choose_second_row(y)  # Show frame
+        wait_for(proc, "visible title bar", lambda: (b := bounds()) and b[0] and b[5] > y)
+        time.sleep(0.3)
+        shown = bounds()
+        assert shown[:5] == [True, x, y, width, height] and shown[5] > y, shown
+        assert shown[6] == initial[6]
+        choose_second_row(shown[5])  # Finish adjusting
+        wait_for(proc, "original cards-only bounds", lambda: bounds() == initial)
+        # The last menu click can now be over a number and open its callout.
+        subprocess.run(["xdotool", "mousemove", str(x + 25), str(y + 15), "sleep", "0.3"], check=True, env=outer, timeout=5)
+        expect(proc, cards, hidden=True)
+    print("Verified Show frame and Finish adjusting without moving or shrinking the card")
+
+
 def stop_test_watcher():
     # Cinnamon starts the watcher on its own private bus. Pin its PID and
     # verify the disposable profile before simulating loss of the panel.
@@ -101,6 +137,7 @@ def stop_test_watcher():
 
 
 def exercise(app, db):
+    outer = dict(os.environ, DISPLAY=sys.argv[2])
     display, auth = cinnamon('[imports.gi.GLib.getenv("DISPLAY"), imports.gi.GLib.getenv("XAUTHORITY")]')
     assert display and display != sys.argv[2] and auth and Path(auth).resolve().is_relative_to(Path.home())
     # The dummy output has no physical size. Model a 96 dpi desktop.
@@ -160,6 +197,7 @@ def exercise(app, db):
             windows(proc, "root.delete(global.get_current_time()); return true;")
             expect(proc, expected, hidden=True)
             if mode == "CategoryContainers":
+                check_countdown_frame(proc, outer, expected)
                 activate_existing(app, Path.cwd(), dict(os.environ, RUST_LOG="rust_calendar=info"))
                 expect(proc, expected)
                 expect_frame(proc, moved)
