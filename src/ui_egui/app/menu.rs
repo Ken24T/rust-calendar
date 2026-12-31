@@ -1,7 +1,9 @@
 use super::CalendarApp;
 use crate::services::countdown::CountdownDisplayMode;
 use crate::services::template::TemplateService;
+use crate::ui_egui::dialogs::theme_dialog::colour_menu;
 use crate::ui_egui::event_dialog::EventDialogState;
+use crate::ui_egui::theme::ThemePreset;
 use egui::Context;
 
 impl CalendarApp {
@@ -137,7 +139,7 @@ impl CalendarApp {
             ui.separator();
 
             if ui.button("🎨 Manage Themes...").clicked() {
-                self.state.theme_dialog_state.open(&self.settings.theme);
+                self.state.theme_dialog_state.open(&self.active_theme.name);
                 ui.close_menu();
             }
             if ui.button("📂 Manage Categories...").clicked() {
@@ -266,30 +268,36 @@ impl CalendarApp {
 
             // Themes submenu
             ui.menu_button("🎨 Themes", |ui| {
-                let theme_service = self.context.theme_service();
-                let available_themes = theme_service.list_themes().unwrap_or_default();
-                let current_theme = self.settings.theme.clone();
-
-                for theme_name in &available_themes {
-                    let is_selected = theme_name == &current_theme;
-                    if ui.selectable_label(is_selected, theme_name).clicked() {
-                        if theme_service.get_theme(theme_name).is_ok() {
-                            self.settings.theme = theme_name.clone();
-                            let settings_service = self.context.settings_service();
-                            if let Err(err) = settings_service.update(&self.settings) {
-                                log::error!("Failed to update settings: {}", err);
-                            }
-                            // Flag to apply theme on next frame (we don't have ctx here)
-                            self.state.pending_theme_apply = true;
-                        }
+                let current = &self.active_theme.name;
+                let mut choice = colour_menu(ui, current);
+                let custom = self
+                    .context
+                    .theme_service()
+                    .list_custom_themes()
+                    .unwrap_or_default();
+                let mut item = |name: &str| {
+                    if ui
+                        .selectable_label(name.eq_ignore_ascii_case(current), name)
+                        .clicked()
+                    {
+                        choice = Some(name.to_owned());
                         ui.close_menu();
                     }
+                };
+                for preset in ThemePreset::CLASSIC_ROWS.into_iter().flatten() {
+                    item(preset.name());
+                }
+                for name in &custom {
+                    item(name);
+                }
+                if let Some(name) = choice {
+                    self.select_theme(ctx, name);
                 }
 
                 ui.separator();
 
                 if ui.button("🎨 Manage Themes...").clicked() {
-                    self.state.theme_dialog_state.open(&self.settings.theme);
+                    self.state.theme_dialog_state.open(&self.active_theme.name);
                     ui.close_menu();
                 }
             });

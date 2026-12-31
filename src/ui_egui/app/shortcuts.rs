@@ -27,7 +27,8 @@ impl CalendarApp {
 
         // A fast press and release can both arrive in one frame. Use the
         // modifiers attached to each key event, even if Ctrl is now up.
-        let mut cancel_preview = false;
+        let mut cancel_scale_preview = false;
+        let mut cancel_theme_preview = false;
         ctx.input_mut(|i| {
             if i.key_pressed(Key::Escape) {
                 if self.show_event_dialog {
@@ -39,13 +40,14 @@ impl CalendarApp {
                     self.event_to_edit = None;
                 } else if self.show_settings_dialog {
                     self.state.settings_dialog_state.discard();
-                    cancel_preview = true;
+                    cancel_scale_preview = true;
                     self.show_ribbon = self.settings.show_ribbon;
                     self.show_settings_dialog = false;
                 } else if self.state.show_search_dialog {
                     self.state.show_search_dialog = false;
                     self.state.search_dialog_state.release_results();
                 } else if self.state.theme_dialog_state.is_open {
+                    cancel_theme_preview = self.state.theme_dialog_state.preview_theme.is_some();
                     self.state.theme_dialog_state.close();
                 } else if self.state.date_picker_state.is_open {
                     self.state.date_picker_state.close();
@@ -144,7 +146,10 @@ impl CalendarApp {
                 }
             }
         });
-        if cancel_preview {
+        if cancel_theme_preview {
+            self.apply_theme_from_db(ctx);
+        }
+        if cancel_scale_preview {
             interface_scale::apply(ctx, self.settings.ui_scale_percent);
         }
     }

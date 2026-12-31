@@ -60,8 +60,6 @@ pub struct AppState {
     pub(super) displays: super::displays::Displays,
     pub(super) root_placement: super::geometry::RootPlacement,
     pub(super) minimization: super::minimization::Minimization,
-    /// Flag to apply theme on next frame (set when theme changed from menu)
-    pub pending_theme_apply: bool,
 }
 
 impl AppState {
@@ -90,7 +88,6 @@ impl AppState {
             displays: Default::default(),
             root_placement: Default::default(),
             minimization: Default::default(),
-            pending_theme_apply: false,
         }
     }
 }

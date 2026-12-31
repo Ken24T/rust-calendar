@@ -12,7 +12,7 @@ use crate::services::notification::NotificationService;
 use crate::services::settings::SettingsService;
 use crate::ui_egui::commands::UndoManager;
 use crate::ui_egui::dialogs::backup_manager::BackupManagerState;
-use crate::ui_egui::theme::CalendarTheme;
+use crate::ui_egui::theme::{CalendarTheme, ThemePreset};
 use crate::ui_egui::views::CountdownRequest;
 use chrono::{Duration, Local};
 use std::path::PathBuf;
@@ -232,8 +232,12 @@ impl CalendarApp {
         // If use_system_theme is enabled, detect and use system preference
         let theme_name = if self.settings.use_system_theme {
             match dark_light::detect() {
-                dark_light::Mode::Dark => "Dark".to_string(),
-                dark_light::Mode::Light => "Light".to_string(),
+                dark_light::Mode::Dark => ThemePreset::for_system(&self.settings.theme, true)
+                    .name()
+                    .to_owned(),
+                dark_light::Mode::Light => ThemePreset::for_system(&self.settings.theme, false)
+                    .name()
+                    .to_owned(),
                 dark_light::Mode::Default => self.settings.theme.clone(),
             }
         } else {
@@ -339,12 +343,6 @@ impl CalendarApp {
 
         // Handle keyboard shortcuts
         self.handle_keyboard_shortcuts(ctx);
-
-        // Apply pending theme change (from menu selection)
-        if self.state.pending_theme_apply {
-            self.apply_theme_from_db(ctx);
-            self.state.pending_theme_apply = false;
-        }
 
         self.apply_pending_root_geometry(ctx);
 

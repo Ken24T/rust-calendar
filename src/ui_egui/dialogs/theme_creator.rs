@@ -190,7 +190,7 @@ pub fn render_theme_creator(ctx: &Context, state: &mut ThemeCreatorState) -> The
                 if ui.button("Save").clicked() {
                     if state.theme_name.trim().is_empty() {
                         state.validation_error = Some("Theme name cannot be empty".to_string());
-                    } else if state.theme_name == "Light" || state.theme_name == "Dark" {
+                    } else if CalendarTheme::is_builtin(state.theme_name.trim()) {
                         state.validation_error =
                             Some("Cannot use built-in theme names".to_string());
                     } else {

@@ -94,9 +94,19 @@ fn management_dialogs_and_their_controls_fit_after_resize() {
     check_dialog("Backup Manager", &["Database Backups", "Close"], |app| {
         app.state.backup_manager_state.show_dialog = true;
     });
-    check_dialog("Themes", &["Theme Presets", "Close"], |app| {
-        app.state.theme_dialog_state.open("Light");
-    });
+    check_dialog(
+        "Themes",
+        &[
+            "Theme Presets",
+            "Red Light",
+            "Red Dark",
+            "📥 Import",
+            "Close",
+        ],
+        |app| {
+            app.state.theme_dialog_state.open("Light");
+        },
+    );
     check_dialog(
         "Create Custom Theme",
         &["Theme Details", "Save", "Cancel"],

@@ -7,6 +7,7 @@ use egui::{vec2, Context, Event as Input, FullOutput, Pos2, RawInput, Rect, Vec2
 mod outlook;
 mod scale;
 mod spacing;
+mod themes;
 
 struct Editor {
     ctx: Context,

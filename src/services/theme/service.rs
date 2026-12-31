@@ -17,38 +17,22 @@ impl<'a> ThemeService<'a> {
 
     /// Get all available theme names (including built-in presets and custom themes)
     pub fn list_themes(&self) -> Result<Vec<String>> {
-        let conn = self.db.connection();
-        let mut stmt = conn.prepare("SELECT name FROM custom_themes ORDER BY name")?;
-        let custom_themes = stmt
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-
-        // Start with all preset theme names
         let mut all_themes: Vec<String> = ThemePreset::all()
             .iter()
             .map(|p| p.name().to_string())
             .collect();
-
-        // Add custom themes that aren't preset names
-        for theme in custom_themes {
-            if !CalendarTheme::is_builtin(&theme) {
-                all_themes.push(theme);
-            }
-        }
-
+        all_themes.extend(self.list_custom_themes()?);
         Ok(all_themes)
     }
 
     /// Get only custom theme names (excluding presets)
-    #[allow(dead_code)]
     pub fn list_custom_themes(&self) -> Result<Vec<String>> {
         let conn = self.db.connection();
         let mut stmt = conn.prepare("SELECT name FROM custom_themes ORDER BY name")?;
-        let themes = stmt
+        let mut themes = stmt
             .query_map([], |row| row.get::<_, String>(0))?
-            .filter_map(|r| r.ok())
-            .filter(|name| !CalendarTheme::is_builtin(name))
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
+        themes.retain(|name| !CalendarTheme::is_builtin(name));
 
         Ok(themes)
     }
@@ -87,6 +71,9 @@ impl<'a> ThemeService<'a> {
 
     /// Save or update a theme
     pub fn save_theme(&self, theme: &CalendarTheme, name: &str) -> Result<()> {
+        if CalendarTheme::is_builtin(name.trim()) {
+            return Err(anyhow!("Cannot overwrite a built-in theme"));
+        }
         let conn = self.db.connection();
         let is_dark = theme.is_dark;
 
@@ -258,6 +245,20 @@ mod tests {
 
         let theme = service.get_theme("Solarized Light").unwrap();
         assert!(!theme.is_dark);
+    }
+
+    #[test]
+    fn colour_presets_are_protected_and_can_be_copied() {
+        let db = setup_test_db();
+        let service = ThemeService::new(&db);
+        let theme = service.get_theme("Pink Dark").unwrap();
+        assert!(service.save_theme(&theme, "pInk dArk").is_err());
+        assert!(service.delete_theme("Green Light").is_err());
+        service.duplicate_theme("Pink Dark", "My Pink").unwrap();
+        let custom = service.get_theme("My Pink").unwrap();
+        assert!(custom.is_dark);
+        assert_eq!(custom.today_border, theme.today_border);
+        assert_eq!(service.list_custom_themes().unwrap(), ["My Pink"]);
     }
 
     #[test]

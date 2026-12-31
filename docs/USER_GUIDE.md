@@ -346,12 +346,19 @@ system releases the lock when the process ends.
 
 ## Themes
 
-Rust Calendar includes light and dark themes.
+Open **View → Themes → Colour themes** to choose a light or dark version of
+red, orange, yellow, green, teal, blue, purple or pink. The original presets
+and your custom themes are still under **View → Themes**.
 
-- **Switch themes**: **View → Themes** and select a theme
-- **Create custom themes**: **Edit → Manage Themes…** opens the theme editor
-- **System theme**: enable **Use system theme** in Settings to follow your OS
-  light/dark preference
+To compare colours, open **Edit → Manage Themes…**. Hover over a tile to
+preview it on your calendar. Click to save your choice. The tick marks your
+saved theme. **Close** or **Esc** discards any later preview. To personalise
+a preset, select it and choose **Create Custom Theme**.
+
+Choosing a theme turns off **Use system theme** for Rust Calendar. To keep
+your colour and follow the desktop's light or dark preference, turn it back
+on under **Edit → Settings → View**. The calendar checks the preference
+when you save settings and when it starts.
 
 ## System Tray
 

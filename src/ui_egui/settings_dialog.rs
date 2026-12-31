@@ -340,7 +340,7 @@ pub fn render_settings_dialog(
                 ui.horizontal(|ui| {
                     ui.add_space(label_width);
                     ui.checkbox(&mut settings.use_system_theme, "Use system theme")
-                        .on_hover_text("Automatically switch between Light and Dark based on your system settings");
+                        .on_hover_text("Follow system brightness, keeping the chosen colour when a light and dark pair is available.");
                 });
 
                 ui.horizontal(|ui| {

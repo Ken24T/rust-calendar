@@ -91,7 +91,7 @@ impl Settings {
     #[allow(dead_code)]
     pub fn validate(&self) -> Result<(), String> {
         // Validate theme
-        if !["light", "dark"].contains(&self.theme.as_str()) {
+        if crate::models::theme::ThemePreset::from_name(&self.theme).is_none() {
             return Err(format!("Invalid theme: {}", self.theme));
         }
 
@@ -269,7 +269,8 @@ mod tests {
 
     #[test]
     fn test_validate_all_valid_themes() {
-        for theme in ["light", "dark"] {
+        for preset in crate::models::theme::ThemePreset::all() {
+            let theme = preset.name();
             let settings = Settings {
                 theme: theme.to_string(),
                 ..Settings::default()
