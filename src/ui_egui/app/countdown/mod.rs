@@ -1,14 +1,20 @@
 mod card_rendering;
+mod colors;
 mod container;
 mod container_layout;
+mod frame;
 mod refresh;
 mod render;
+#[cfg(test)]
+mod repaint_tests;
+mod scale;
 mod settings;
 mod state;
 mod state_settings;
 mod sync;
+mod tooltip;
 
-pub(super) use state::{CountdownRenderResult, CountdownUiState, OpenEventDialogRequest};
+pub(super) use state::{CountdownUiState, OpenEventDialogRequest};
 
 use super::CalendarApp;
 use crate::services::countdown::{
@@ -16,8 +22,6 @@ use crate::services::countdown::{
 };
 use crate::ui_egui::views::CountdownRequest;
 use chrono::Local;
-use directories::ProjectDirs;
-use std::path::PathBuf;
 
 fn normalized_non_empty(value: Option<String>) -> Option<String> {
     value.and_then(|text| {
@@ -62,29 +66,27 @@ fn has_recurrence_rule(rule: Option<&str>) -> bool {
 }
 
 impl CalendarApp {
-    pub(super) fn resolve_countdown_storage_path() -> PathBuf {
-        if let Some(dirs) = ProjectDirs::from("com", "RustCalendar", "CalendarApp") {
-            let dir = dirs.data_dir();
-            std::fs::create_dir_all(dir).ok();
-            dir.join("countdowns.json")
-        } else {
-            log::warn!("Unable to resolve project directory; using current dir for countdowns");
-            PathBuf::from("countdowns.json")
+    pub(super) fn persist_countdowns_if_needed(&mut self) {
+        match self.flush_countdowns() {
+            Err(err) if !self.state.countdown_save_failed => {
+                log::error!("Failed to persist countdown cards to database: {err:?}");
+                self.toast_manager
+                    .error(format!("Countdown changes could not be saved. {err:#}"));
+                self.state.countdown_save_failed = true;
+            }
+            Ok(()) => self.state.countdown_save_failed = false,
+            Err(_) => {}
         }
     }
 
-    pub(super) fn persist_countdowns_if_needed(&mut self) {
-        if !self.context.countdown_service().is_dirty() {
-            return;
+    pub(super) fn flush_countdowns(&mut self) -> anyhow::Result<()> {
+        if self.context.countdown_service().is_dirty() {
+            let conn = self.context.database().connection();
+            self.context
+                .countdown_service_mut()
+                .save_to_database(conn)?;
         }
-
-        // Get connection first, then save to database
-        let conn = self.context.database().connection();
-        if let Err(err) = self.context.countdown_service_mut().save_to_database(conn) {
-            log::error!("Failed to persist countdown cards to database: {err:?}");
-        } else {
-            self.context.countdown_service_mut().mark_clean();
-        }
+        Ok(())
     }
 
     pub(super) fn consume_countdown_requests(&mut self, requests: Vec<CountdownRequest>) {

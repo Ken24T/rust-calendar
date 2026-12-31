@@ -6,19 +6,17 @@ use crate::models::settings::Settings;
 use crate::services::category::CategoryService;
 use crate::services::countdown::{CountdownCardId, CountdownCategoryId};
 use crate::services::database::Database;
+use crate::ui_egui::theme::card_slider;
 
 use super::state::EventDialogState;
 use super::widgets::{indented_row, labeled_row, parse_hex_color};
 use super::{render_date_time, render_recurrence};
 
-/// Changes to apply to a linked countdown card
+/// Only display controls edited here. The saved event supplies the time,
+/// description and colour through the shared event synchronisation path.
 #[derive(Debug, Clone)]
 pub struct CountdownCardChanges {
     pub card_id: CountdownCardId,
-    pub description: Option<String>,
-    pub color: Option<String>,
-    pub start_date: chrono::NaiveDate,
-    pub start_time: chrono::NaiveTime,
     pub always_on_top: bool,
     pub title_font_size: f32,
     pub days_font_size: f32,
@@ -28,12 +26,12 @@ pub struct CountdownCardChanges {
 #[derive(Clone)]
 pub struct EventDeleteRequest {
     pub event_id: i64,
-    pub event_title: String,
 }
 
 #[derive(Default)]
 pub struct EventDialogResult {
     pub saved_event: Option<Event>,
+    pub history: Option<crate::ui_egui::commands::EventCommand>,
     pub card_changes: Option<CountdownCardChanges>,
     /// Request to show delete confirmation dialog
     pub delete_request: Option<EventDeleteRequest>,
@@ -55,35 +53,36 @@ pub fn render_event_dialog(
     // Check for warnings (overlap detection, etc.) - this updates state.warning_messages
     state.check_warnings(database);
 
-    egui::Window::new(if state.is_occurrence_edit() {
+    let title = if state.is_occurrence_edit() {
         "Edit Occurrence"
     } else if state.event_id.is_some() {
         "Edit Event"
     } else {
         "New Event"
-    })
-    .open(&mut dialog_open)
-    .collapsible(false)
-    .resizable(true)
-    .default_width(600.0)
-    .default_height(750.0)
-    .min_height(720.0)
-    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-    .show(ctx, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+    };
+    crate::ui_egui::dialogs::form_window(ctx, title, [600.0, 750.0])
+        .open(&mut dialog_open)
+        .show(ctx, |ui| {
             render_error_banner(ui, state);
-            render_warning_banner(ui, state);
-            render_basic_information_section(ui, state, database, countdown_categories);
-            render_date_time::render_date_time_section(ui, state);
-            render_appearance_section(ui, state);
-            render_recurrence::render_recurrence_section(ui, state, settings);
-            render_countdown_card_section(ui, state);
-            let action = render_action_buttons(ui, state, database, show_dialog);
-            if action.saved_event.is_some() {
-                result = action;
-            }
+            crate::ui_egui::dialogs::scroll_form(ui, |ui| {
+                render_warning_banner(ui, state);
+                let outlook = super::outlook::destination(ui, state, database);
+                render_basic_information_section(
+                    ui,
+                    state,
+                    database,
+                    countdown_categories,
+                    outlook,
+                );
+                render_date_time::render_date_time_section(ui, state);
+                if !outlook {
+                    render_appearance_section(ui, state);
+                    render_recurrence::render_recurrence_section(ui, state, settings);
+                }
+                render_countdown_card_section(ui, state);
+            });
+            result = render_action_buttons(ui, state, database, show_dialog);
         });
-    });
 
     if !dialog_open {
         *show_dialog = false;
@@ -120,6 +119,7 @@ fn render_basic_information_section(
     state: &mut EventDialogState,
     database: &Database,
     countdown_categories: &[(CountdownCategoryId, String)],
+    outlook: bool,
 ) {
     ui.heading("Basic Information");
     ui.add_space(4.0);
@@ -165,18 +165,20 @@ fn render_basic_information_section(
         }
     });
 
-    // Category dropdown
-    labeled_row(ui, "Category:", |ui| {
-        render_category_dropdown(ui, &mut state.category, database);
-    });
+    if !outlook {
+        // Category dropdown
+        labeled_row(ui, "Category:", |ui| {
+            render_category_dropdown(ui, &mut state.category, database);
+        });
 
-    labeled_row(ui, "Description:", |ui| {
-        let width = ui.available_width();
-        ui.add_sized(
-            [width, 100.0],
-            egui::TextEdit::multiline(&mut state.description),
-        );
-    });
+        labeled_row(ui, "Description:", |ui| {
+            let width = ui.available_width();
+            ui.add_sized(
+                [width, 100.0],
+                egui::TextEdit::multiline(&mut state.description),
+            );
+        });
+    }
 
     if state.event_id.is_none() && !state.is_occurrence_edit() {
         ui.add_space(8.0);
@@ -204,8 +206,7 @@ fn render_basic_information_section(
 
         // Show category picker when countdown creation is enabled
         if state.create_countdown && countdown_categories.len() > 1 {
-            indented_row(ui, |ui| {
-                ui.label("Container:");
+            labeled_row(ui, "Container:", |ui| {
                 let current_name = countdown_categories
                     .iter()
                     .find(|(id, _)| *id == state.countdown_category_id)
@@ -272,6 +273,9 @@ fn render_countdown_card_section(ui: &mut egui::Ui, state: &mut EventDialogState
         return;
     };
 
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(8.0);
     ui.heading("Countdown Card");
     ui.add_space(4.0);
 
@@ -295,17 +299,17 @@ fn render_countdown_card_section(ui: &mut egui::Ui, state: &mut EventDialogState
 
             // Font sizes
             labeled_row(ui, "Title font size:", |ui| {
-                ui.add(egui::Slider::new(
-                    &mut linked_card.visuals.title_font_size,
-                    12.0..=48.0,
-                ));
+                card_slider(
+                    ui,
+                    egui::Slider::new(&mut linked_card.visuals.title_font_size, 12.0..=48.0),
+                );
             });
 
             labeled_row(ui, "Countdown font size:", |ui| {
-                ui.add(egui::Slider::new(
-                    &mut linked_card.visuals.days_font_size,
-                    32.0..=220.0,
-                ));
+                card_slider(
+                    ui,
+                    egui::Slider::new(&mut linked_card.visuals.days_font_size, 32.0..=220.0),
+                );
             });
 
             ui.add_space(8.0);
@@ -315,10 +319,6 @@ fn render_countdown_card_section(ui: &mut egui::Ui, state: &mut EventDialogState
                     .weak(),
             );
         });
-
-    ui.add_space(12.0);
-    ui.separator();
-    ui.add_space(8.0);
 }
 
 fn render_action_buttons(
@@ -328,6 +328,7 @@ fn render_action_buttons(
     show_dialog: &mut bool,
 ) -> EventDialogResult {
     let mut saved_event = None;
+    let mut history = None;
     let mut delete_request = None;
 
     indented_row(ui, |ui| {
@@ -341,8 +342,9 @@ fn render_action_buttons(
         ui.add_enabled_ui(can_save, |ui| {
             if ui.add(save_button).clicked() {
                 match state.save(database) {
-                    Ok(event) => {
+                    Ok((event, command)) => {
                         saved_event = Some(event);
+                        history = command;
                         *show_dialog = false;
                     }
                     Err(e) => {
@@ -371,35 +373,17 @@ fn render_action_buttons(
                 .clicked()
             {
                 if let Some(id) = state.event_id {
-                    delete_request = Some(EventDeleteRequest {
-                        event_id: id,
-                        event_title: state.title.clone(),
-                    });
+                    delete_request = Some(EventDeleteRequest { event_id: id });
                     *show_dialog = false;
                 }
             }
         }
     });
 
-    // Add padding below buttons
-    ui.add_space(16.0);
-
     // Build card changes if there's a linked card and we saved successfully
     let card_changes = if saved_event.is_some() {
         state.linked_card.as_ref().map(|card| CountdownCardChanges {
             card_id: card.card_id,
-            description: if state.description.is_empty() {
-                None
-            } else {
-                Some(state.description.clone())
-            },
-            color: if state.color.is_empty() {
-                None
-            } else {
-                Some(state.color.clone())
-            },
-            start_date: state.date,
-            start_time: state.start_time,
             always_on_top: card.always_on_top,
             title_font_size: card.visuals.title_font_size,
             days_font_size: card.visuals.days_font_size,
@@ -410,6 +394,7 @@ fn render_action_buttons(
 
     EventDialogResult {
         saved_event,
+        history,
         card_changes,
         delete_request,
     }

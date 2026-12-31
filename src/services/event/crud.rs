@@ -1,86 +1,61 @@
-use super::shared::{deserialize_exceptions, serialize_exceptions, to_local_datetime};
+use super::shared::serialize_exceptions;
 use super::EventService;
 use crate::models::event::Event;
 use crate::models::event_sync_map::EventSyncMap;
-use crate::models::outbound_sync_operation::{
-    OUTBOUND_OPERATION_CREATE, OUTBOUND_OPERATION_UPDATE,
-};
+use crate::models::outbound_sync_operation::OUTBOUND_OPERATION_CREATE;
 use crate::services::calendar_sync::mapping::EventSyncMapService;
+use crate::services::database::write_transaction;
 use crate::services::outbound_sync::OutboundSyncService;
 use anyhow::{anyhow, Context, Result};
 use chrono::{Local, TimeZone, Utc};
 use rusqlite::{self, params};
 use serde_json::json;
 
+pub(crate) struct SeriesChange {
+    pub before: Event,
+    pub after: Event,
+}
+
 impl<'a> EventService<'a> {
     /// Create a user-initiated local event and enqueue outbound sync when mapped to a writable source.
     pub fn create_local(&self, event: Event) -> Result<Event> {
-        let created = self.create(event)?;
-        if let Some(event_id) = created.id {
-            let payload = Self::build_outbound_payload(&created, event_id).to_string();
-            let outbound = OutboundSyncService::new(self.conn);
-            let _ = outbound.enqueue_upsert_for_local_event(
-                event_id,
-                OUTBOUND_OPERATION_CREATE,
-                Some(&payload),
-            )?;
-        }
+        write_transaction(self.conn, || {
+            let created = self.create(event)?;
+            if let Some(event_id) = created.id {
+                let payload = Self::build_outbound_payload(&created, event_id).to_string();
+                let outbound = OutboundSyncService::new(self.conn);
+                let _ = outbound.enqueue_upsert_for_local_event(
+                    event_id,
+                    OUTBOUND_OPERATION_CREATE,
+                    Some(&payload),
+                )?;
+            }
 
-        Ok(created)
-    }
-
-    /// Update a user-initiated local event and enqueue outbound sync when mapped to a writable source.
-    pub fn update_local(&self, event: &Event) -> Result<()> {
-        self.update(event)?;
-
-        if let Some(event_id) = event.id {
-            let payload = Self::build_outbound_payload(event, event_id).to_string();
-            let outbound = OutboundSyncService::new(self.conn);
-            let _ = outbound.enqueue_upsert_for_local_event(
-                event_id,
-                OUTBOUND_OPERATION_UPDATE,
-                Some(&payload),
-            )?;
-        }
-
-        Ok(())
-    }
-
-    /// Delete a user-initiated local event and enqueue outbound deletion for writable mapped sources.
-    pub fn delete_local(&self, id: i64) -> Result<()> {
-        let outbound = OutboundSyncService::new(self.conn);
-        let mapping = outbound.writable_identity_for_local_event(id)?;
-
-        self.delete(id)?;
-
-        if let Some((source_id, external_uid)) = mapping {
-            let payload = json!({
-                "event_id": id,
-                "external_uid": external_uid,
-                "deleted_at": Local::now().to_rfc3339(),
-            })
-            .to_string();
-            outbound.enqueue_delete_for_identity(source_id, &external_uid, Some(&payload))?;
-        }
-
-        Ok(())
+            Ok(created)
+        })
     }
 
     /// Create a new event in the database.
-    pub fn create(&self, mut event: Event) -> Result<Event> {
+    pub fn create(&self, event: Event) -> Result<Event> {
+        self.insert_event(event, None)
+    }
+
+    pub(super) fn insert_event(&self, mut event: Event, restore_id: Option<i64>) -> Result<Event> {
         event.validate().map_err(|e| anyhow!(e))?;
 
-        let now = Local::now().to_rfc3339();
+        let now = Local::now();
+        let created = restore_id.and(event.created_at).unwrap_or(now);
         let exceptions_json = serialize_exceptions(event.recurrence_exceptions.as_ref());
 
         self.conn
             .execute(
                 "INSERT INTO events (
-                    title, description, location, start_datetime, end_datetime,
+                    id, title, description, location, start_datetime, end_datetime,
                     is_all_day, category, color, recurrence_rule, recurrence_exceptions,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
+                    restore_id,
                     event.title,
                     event.description,
                     event.location,
@@ -91,16 +66,16 @@ impl<'a> EventService<'a> {
                     event.color,
                     event.recurrence_rule,
                     exceptions_json,
-                    &now,
-                    &now,
+                    created.to_rfc3339(),
+                    now.to_rfc3339(),
                 ],
             )
             .context("Failed to insert event")?;
 
         let id = self.conn.last_insert_rowid();
         event.id = Some(id);
-        event.created_at = Some(Local::now());
-        event.updated_at = Some(Local::now());
+        event.created_at = Some(created);
+        event.updated_at = Some(now);
 
         Ok(event)
     }
@@ -113,25 +88,7 @@ impl<'a> EventService<'a> {
                     created_at, updated_at
              FROM events WHERE id = ?",
             [id],
-            |row| {
-                let recurrence_exceptions = deserialize_exceptions(row.get(10)?)?;
-
-                Ok(Event {
-                    id: Some(row.get(0)?),
-                    title: row.get(1)?,
-                    description: row.get(2)?,
-                    location: row.get(3)?,
-                    start: to_local_datetime(row.get::<_, String>(4)?)?,
-                    end: to_local_datetime(row.get::<_, String>(5)?)?,
-                    all_day: row.get::<_, i32>(6)? != 0,
-                    category: row.get(7)?,
-                    color: row.get(8)?,
-                    recurrence_rule: row.get(9)?,
-                    recurrence_exceptions,
-                    created_at: Some(to_local_datetime(row.get::<_, String>(11)?)?),
-                    updated_at: Some(to_local_datetime(row.get::<_, String>(12)?)?),
-                })
-            },
+            super::queries::map_event_row,
         );
 
         match result {
@@ -202,7 +159,10 @@ impl<'a> EventService<'a> {
         id: i64,
         occurrence_date: chrono::DateTime<Local>,
     ) -> Result<()> {
-        self.delete_occurrence_inner(id, occurrence_date, false)
+        write_transaction(self.conn, || {
+            self.delete_occurrence_inner(id, occurrence_date, false)
+                .map(|_| ())
+        })
     }
 
     /// Add an exception date to a recurring event and enqueue an outbound update when writable.
@@ -211,7 +171,22 @@ impl<'a> EventService<'a> {
         id: i64,
         occurrence_date: chrono::DateTime<Local>,
     ) -> Result<()> {
-        self.delete_occurrence_inner(id, occurrence_date, true)
+        self.exclude_with_history(id, occurrence_date, None)
+            .map(|_| ())
+    }
+
+    pub(crate) fn exclude_with_history(
+        &self,
+        id: i64,
+        occurrence_date: chrono::DateTime<Local>,
+        expected: Option<&Event>,
+    ) -> Result<Option<SeriesChange>> {
+        write_transaction(self.conn, || {
+            if let Some(expected) = expected {
+                self.check_current(id, expected)?;
+            }
+            self.delete_occurrence_inner(id, occurrence_date, true)
+        })
     }
 
     pub fn detach_occurrence_local(
@@ -220,58 +195,74 @@ impl<'a> EventService<'a> {
         occurrence_date: chrono::DateTime<Local>,
         detached_event: Event,
     ) -> Result<Event> {
-        let parent_event = self
-            .get(id)?
-            .ok_or_else(|| anyhow!("Event with id {} not found", id))?;
+        self.detach_occurrence_checked(id, occurrence_date, detached_event, None)
+            .map(|(event, _)| event)
+    }
 
-        if parent_event.recurrence_rule.is_none() {
-            return Err(anyhow!(
-                "Event is not recurring, edit the event directly instead"
-            ));
-        }
+    pub(crate) fn detach_occurrence_checked(
+        &self,
+        id: i64,
+        occurrence_date: chrono::DateTime<Local>,
+        detached_event: Event,
+        expected: Option<&Event>,
+    ) -> Result<(Event, Option<SeriesChange>)> {
+        write_transaction(self.conn, || {
+            let writable_identity = self.editable_identity(id)?;
+            let parent_event = match expected {
+                Some(original) => self.check_current(id, original)?,
+                None => self.get(id)?.context("Series no longer exists")?,
+            };
 
-        let detached_occurrence_date =
-            Self::normalize_occurrence_date(&parent_event, occurrence_date);
-        let outbound = OutboundSyncService::new(self.conn);
-        let writable_identity = outbound.writable_identity_for_local_event(id)?;
-        let detached_event = Self::prepare_detached_occurrence_event(detached_event);
-        let created = self.create(detached_event)?;
-        let created_id = created
-            .id
-            .ok_or_else(|| anyhow!("Detached occurrence did not receive an event id"))?;
+            if parent_event.recurrence_rule.is_none() {
+                return Err(anyhow!(
+                    "Event is not recurring, edit the event directly instead"
+                ));
+            }
 
-        if let Some((source_id, parent_external_uid)) = writable_identity.as_ref() {
-            let detached_external_uid = Self::detached_occurrence_external_uid(
-                parent_external_uid,
-                &parent_event,
-                detached_occurrence_date,
-            );
+            let detached_occurrence_date =
+                Self::normalize_occurrence_date(&parent_event, occurrence_date);
+            let outbound = OutboundSyncService::new(self.conn);
+            let detached_event = Self::prepare_detached_occurrence_event(detached_event);
+            let created = self.create(detached_event)?;
+            let created_id = created
+                .id
+                .ok_or_else(|| anyhow!("Detached occurrence did not receive an event id"))?;
 
-            EventSyncMapService::new(self.conn).create(EventSyncMap {
-                id: None,
-                source_id: *source_id,
-                external_uid: detached_external_uid.clone(),
-                local_event_id: created_id,
-                external_last_modified: None,
-                external_etag_hash: None,
-                last_seen_at: None,
-                first_missing_at: None,
-                purge_after_at: None,
-            })?;
+            if let Some((source_id, parent_external_uid)) = writable_identity.as_ref() {
+                let detached_external_uid = Self::detached_occurrence_external_uid(
+                    parent_external_uid,
+                    &parent_event,
+                    detached_occurrence_date,
+                );
 
-            let payload = Self::build_outbound_payload(&created, created_id).to_string();
-            outbound.enqueue_upsert_for_identity(
-                *source_id,
-                created_id,
-                &detached_external_uid,
-                OUTBOUND_OPERATION_CREATE,
-                Some(&payload),
-            )?;
-        }
+                EventSyncMapService::new(self.conn).create(EventSyncMap {
+                    id: None,
+                    source_id: *source_id,
+                    external_uid: detached_external_uid.clone(),
+                    local_event_id: created_id,
+                    external_last_modified: None,
+                    external_etag_hash: None,
+                    last_seen_at: None,
+                    first_missing_at: None,
+                    purge_after_at: None,
+                })?;
 
-        self.delete_occurrence_inner(id, detached_occurrence_date, writable_identity.is_some())?;
+                let payload = Self::build_outbound_payload(&created, created_id).to_string();
+                outbound.enqueue_upsert_for_identity(
+                    *source_id,
+                    created_id,
+                    &detached_external_uid,
+                    OUTBOUND_OPERATION_CREATE,
+                    Some(&payload),
+                )?;
+            }
 
-        Ok(created)
+            let change = self
+                .delete_occurrence_inner(id, detached_occurrence_date, writable_identity.is_some())?
+                .context("This occurrence has already been edited or removed")?;
+
+            Ok((created, writable_identity.is_none().then_some(change)))
+        })
     }
 
     fn delete_occurrence_inner(
@@ -279,7 +270,7 @@ impl<'a> EventService<'a> {
         id: i64,
         occurrence_date: chrono::DateTime<Local>,
         queue_outbound: bool,
-    ) -> Result<()> {
+    ) -> Result<Option<SeriesChange>> {
         // Get the event
         let mut event = self
             .get(id)?
@@ -297,20 +288,24 @@ impl<'a> EventService<'a> {
         let exception_date = Self::normalize_occurrence_date(&event, occurrence_date);
 
         // Add if not already present
-        if !exceptions.contains(&exception_date) {
-            exceptions.push(exception_date);
-            event.recurrence_exceptions = Some(exceptions);
-            if queue_outbound {
-                self.update_local(&event)?;
-            } else {
-                self.update(&event)?;
-            }
+        if exceptions.contains(&exception_date) {
+            return Ok(None);
         }
-
-        Ok(())
+        let before = event.clone();
+        exceptions.push(exception_date);
+        event.recurrence_exceptions = Some(exceptions);
+        if queue_outbound {
+            self.update_and_enqueue(&event)?;
+        } else {
+            self.update(&event)?;
+        }
+        Ok(Some(SeriesChange {
+            before,
+            after: event,
+        }))
     }
 
-    fn build_outbound_payload(event: &Event, event_id: i64) -> serde_json::Value {
+    pub(super) fn build_outbound_payload(event: &Event, event_id: i64) -> serde_json::Value {
         let recurrence_exceptions = event.recurrence_exceptions.as_ref().map(|dates| {
             dates
                 .iter()

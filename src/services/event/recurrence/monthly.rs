@@ -4,8 +4,8 @@ use chrono::{DateTime, Duration, Local, NaiveDate};
 
 use super::parser::{parse_bymonthday, parse_interval, parse_monthly_byday};
 use super::utils::{
-    advance_month, all_weekdays_in_month, is_valid_occurrence, push_if_in_range,
-    resolve_local_datetime, select_month_boundary, select_positional_weekday,
+    all_weekdays_in_month, first_candidate_date, push_if_in_range, resolve_local_datetime,
+    select_month_boundary, select_positional_weekday,
 };
 
 pub(super) fn generate(
@@ -22,11 +22,19 @@ pub(super) fn generate(
     let bymonthday = parse_bymonthday(rrule);
     let monthly_byday = parse_monthly_byday(rrule);
 
-    let mut current_date = event.start.date_naive();
+    let mut current_date = event.start.date_naive().with_day(1).unwrap();
+    let earliest = first_candidate_date(event, range_start, max_count);
+    let months = i64::from(earliest.year() - current_date.year()) * 12
+        + i64::from(earliest.month())
+        - i64::from(current_date.month());
+    // Only advance by whole intervals from the original first of the month.
+    current_date = current_date
+        .checked_add_months(chrono::Months::new((months / interval * interval) as u32))
+        .unwrap_or(current_date);
     let event_time = event.start.time();
     let mut occurrence_count = 0usize;
 
-    loop {
+    while current_date <= range_end.date_naive() {
         if let Some(max) = max_count {
             if occurrence_count >= max {
                 break;
@@ -61,7 +69,10 @@ pub(super) fn generate(
             dates.dedup();
             dates
         } else {
-            vec![current_date]
+            current_date
+                .with_day(event.start.day())
+                .into_iter()
+                .collect()
         };
 
         for occ_date in occurrence_dates {
@@ -82,9 +93,7 @@ pub(super) fn generate(
             }
 
             if let Some(occurrence_datetime) = resolve_local_datetime(occ_date, event_time) {
-                if occurrence_datetime >= event.start
-                    && is_valid_occurrence(event, occurrence_datetime)
-                {
+                if occurrence_datetime >= event.start {
                     occurrence_count += 1;
                     push_if_in_range(
                         &mut occurrences,
@@ -98,11 +107,13 @@ pub(super) fn generate(
             }
         }
 
-        current_date = advance_month(current_date, interval);
-
-        if current_date > range_end.date_naive() + Duration::days(365) {
+        let Some(next) = u32::try_from(interval)
+            .ok()
+            .and_then(|step| current_date.checked_add_months(chrono::Months::new(step)))
+        else {
             break;
-        }
+        };
+        current_date = next;
     }
 
     occurrences

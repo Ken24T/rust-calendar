@@ -95,14 +95,14 @@ pub struct CountdownCardGeometry {
 impl CountdownCardGeometry {
     /// Check if this geometry is plausible (has reasonable size and position)
     pub fn is_plausible(&self) -> bool {
-        // Check for reasonable size
-        self.width >= 20.0 && self.height >= 20.0 &&
-        // Check for valid (non-NaN, non-infinite) values
-        self.x.is_finite() && self.y.is_finite() &&
-        self.width.is_finite() && self.height.is_finite() &&
-        // Check for reasonable position (not absurdly far off-screen)
-        // Allow positions within ±10000 pixels to support multi-monitor setups
-        self.x.abs() < 10000.0 && self.y.abs() < 10000.0
+        // Valid desktops can span more than 10,000 points. The display
+        // backend checks visibility against the connected outputs.
+        self.width >= 20.0
+            && self.height >= 20.0
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.x.is_finite()
+            && self.y.is_finite()
     }
 
     /// Sanitize this geometry to ensure it's visible on at least one monitor.
@@ -114,6 +114,9 @@ impl CountdownCardGeometry {
         monitors: &[(f32, f32, f32, f32)],
         default_pos: (f32, f32),
     ) -> Self {
+        if monitors.is_empty() {
+            return *self;
+        }
         // Basic validity check first (NaN, infinite, tiny)
         if !self.is_plausible() {
             log::warn!(
@@ -122,8 +125,8 @@ impl CountdownCardGeometry {
                 default_pos
             );
             return Self {
-                x: default_pos.0.max(0.0),
-                y: default_pos.1.max(0.0),
+                x: default_pos.0,
+                y: default_pos.1,
                 width: self.width.clamp(100.0, 800.0),
                 height: self.height.clamp(100.0, 600.0),
             };
@@ -159,8 +162,8 @@ impl CountdownCardGeometry {
             default_pos
         );
         Self {
-            x: default_pos.0.max(0.0),
-            y: default_pos.1.max(0.0),
+            x: default_pos.0,
+            y: default_pos.1,
             width: self.width,
             height: self.height,
         }
@@ -297,7 +300,7 @@ const fn default_use_default_days_fg() -> bool {
 }
 
 /// Core persisted information for each countdown card.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountdownCardState {
     pub id: CountdownCardId,
     pub event_id: Option<i64>,
@@ -313,6 +316,9 @@ pub struct CountdownCardState {
     #[serde(default)]
     pub auto_title_override: bool,
     pub geometry: CountdownCardGeometry,
+    /// Only applies when this card has its own desktop window.
+    #[serde(default)]
+    pub cards_only: bool,
     pub visuals: CountdownCardVisuals,
     pub last_computed_days: Option<i64>,
     #[serde(default)]
@@ -444,7 +450,7 @@ pub const DEFAULT_TEMPLATE_ID: i64 = 1;
 /// dimensions.  Categories reference templates by ID; cards inherit
 /// visuals through their category's template (falling back to the global
 /// defaults when no template is set).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountdownCardTemplate {
     pub id: CountdownCardTemplateId,
     pub name: String,
@@ -487,7 +493,7 @@ pub enum LayoutOrientation {
 }
 
 /// A user-defined category for grouping countdown cards into containers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CountdownCategory {
     pub id: CountdownCategoryId,
     pub name: String,
@@ -496,6 +502,9 @@ pub struct CountdownCategory {
     /// Container geometry for this category in CategoryContainers mode
     #[serde(default)]
     pub container_geometry: Option<CountdownCardGeometry>,
+    /// Hide the window frame and background for this category alone.
+    #[serde(default)]
+    pub cards_only: bool,
 
     // -- Template-based visual inheritance --
     /// Optional template that supplies visual defaults for cards in this
@@ -551,6 +560,7 @@ impl Default for CountdownCategory {
             name: "General".to_string(),
             display_order: 0,
             container_geometry: None,
+            cards_only: false,
             template_id: None,
             orientation: LayoutOrientation::default(),
             visual_defaults: CountdownCardVisuals::default(),
@@ -572,6 +582,10 @@ pub struct CountdownPersistedState {
     pub visual_defaults: CountdownCardVisuals,
     #[serde(default)]
     pub app_window_geometry: Option<CountdownCardGeometry>,
+    #[serde(default)]
+    pub app_window_maximized: bool,
+    #[serde(default)]
+    pub app_window_minimized: bool,
     /// Global notification configuration
     #[serde(default)]
     pub notification_config: CountdownNotificationConfig,
@@ -581,6 +595,12 @@ pub struct CountdownPersistedState {
     /// Display mode for countdown cards (Individual Windows or Container)
     #[serde(default)]
     pub display_mode: CountdownDisplayMode,
+    /// One preference for the toolbar in every category window.
+    #[serde(default)]
+    pub category_toolbars_hidden: bool,
+    /// Cards only in the combined window, independent of category windows.
+    #[serde(default)]
+    pub container_cards_only: bool,
     /// Container window geometry (position and size)
     #[serde(default)]
     pub container_geometry: Option<CountdownCardGeometry>,
@@ -614,6 +634,7 @@ mod tests {
             event_end: None,
             title_override: None,
             auto_title_override: false,
+            cards_only: false,
             geometry: CountdownCardGeometry {
                 x: 0.0,
                 y: 0.0,
@@ -784,6 +805,7 @@ mod tests {
             id: CountdownCategoryId(2),
             name: "Cruises".to_string(),
             display_order: 1,
+            cards_only: true,
             container_geometry: Some(CountdownCardGeometry {
                 x: 50.0,
                 y: 100.0,
@@ -804,6 +826,7 @@ mod tests {
         let deserialized: CountdownCategory = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.id, CountdownCategoryId(2));
         assert_eq!(deserialized.name, "Cruises");
+        assert!(deserialized.cards_only);
         assert_eq!(deserialized.display_order, 1);
         assert!(!deserialized.use_global_defaults);
         assert!(deserialized.container_geometry.is_some());

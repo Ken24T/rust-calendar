@@ -41,6 +41,8 @@ impl DatePickerState {
 
 pub struct AppState {
     pub backup_manager_state: BackupManagerState,
+    pub recovery_error: Option<String>,
+    pub countdown_save_failed: bool,
     pub category_manager_state: CategoryManagerState,
     pub countdown_category_manager_state: CountdownCategoryManagerState,
     pub countdown_template_manager_state: CountdownTemplateManagerState,
@@ -55,10 +57,9 @@ pub struct AppState {
     pub export_dialog_state: ExportDialogState,
     pub pending_root_geometry: Option<CountdownCardGeometry>,
     pub date_picker_state: DatePickerState,
-    /// Whether we've done the initial geometry sanitization on first frame
-    pub geometry_sanitized: bool,
-    /// Flag to apply theme on next frame (set when theme changed from menu)
-    pub pending_theme_apply: bool,
+    pub(super) displays: super::displays::Displays,
+    pub(super) root_placement: super::geometry::RootPlacement,
+    pub(super) minimization: super::minimization::Minimization,
 }
 
 impl AppState {
@@ -68,6 +69,8 @@ impl AppState {
     ) -> Self {
         Self {
             backup_manager_state,
+            recovery_error: None,
+            countdown_save_failed: false,
             category_manager_state: CategoryManagerState::new(),
             countdown_category_manager_state: CountdownCategoryManagerState::new(),
             countdown_template_manager_state: CountdownTemplateManagerState::new(),
@@ -82,8 +85,9 @@ impl AppState {
             export_dialog_state: ExportDialogState::default(),
             pending_root_geometry,
             date_picker_state: DatePickerState::default(),
-            geometry_sanitized: false,
-            pending_theme_apply: false,
+            displays: Default::default(),
+            root_placement: Default::default(),
+            minimization: Default::default(),
         }
     }
 }

@@ -2,7 +2,7 @@ use crate::models::event::Event;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
 use super::parser::{parse_interval, parse_weekly_byday};
-use super::utils::{is_valid_occurrence, push_if_in_range, resolve_local_datetime};
+use super::utils::{first_candidate_date, push_if_in_range, resolve_local_datetime};
 
 pub(super) fn generate(
     event: &Event,
@@ -15,7 +15,9 @@ pub(super) fn generate(
 ) -> Vec<Event> {
     let mut occurrences = Vec::new();
     let interval = parse_interval(rrule, 1);
-    let byday_days = parse_weekly_byday(rrule, event.start.weekday());
+    let mut byday_days = parse_weekly_byday(rrule, event.start.weekday());
+    byday_days.sort_unstable_by_key(|day| day.num_days_from_monday());
+    byday_days.dedup();
 
     if byday_days.is_empty() {
         return occurrences;
@@ -23,10 +25,13 @@ pub(super) fn generate(
 
     let mut current_week_start = event.start.date_naive()
         - Duration::days(event.start.weekday().num_days_from_monday() as i64);
+    let earliest = first_candidate_date(event, range_start, max_count);
+    let weeks = (earliest - current_week_start).num_weeks();
+    current_week_start += Duration::weeks(weeks / interval * interval);
     let week_start_time = event.start.time();
     let mut occurrence_count = 0usize;
 
-    loop {
+    while current_week_start <= range_end.date_naive() {
         if let Some(max) = max_count {
             if occurrence_count >= max {
                 break;
@@ -52,9 +57,7 @@ pub(super) fn generate(
             if let Some(occurrence_datetime) =
                 resolve_local_datetime(occurrence_date, week_start_time)
             {
-                if occurrence_datetime >= event.start
-                    && is_valid_occurrence(event, occurrence_datetime)
-                {
+                if occurrence_datetime >= event.start {
                     if let Some(max) = max_count {
                         if occurrence_count >= max {
                             break;
@@ -74,11 +77,12 @@ pub(super) fn generate(
             }
         }
 
-        current_week_start += Duration::weeks(interval);
-
-        if current_week_start > range_end.date_naive() + Duration::days(365) {
+        let Some(next) = Duration::try_weeks(interval)
+            .and_then(|step| current_week_start.checked_add_signed(step))
+        else {
             break;
-        }
+        };
+        current_week_start = next;
     }
 
     occurrences

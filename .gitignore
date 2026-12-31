@@ -17,10 +17,15 @@ build.log
 *~
 .DS_Store
 
+# Google Desktop OAuth downloads
+client_secret*.json
+
 # Database
 *.db
 *.db-shm
 *.db-wal
+*.db.lock
+*.db.backups/
 *.sqlite
 *.sqlite3
 

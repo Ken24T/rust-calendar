@@ -102,9 +102,10 @@ impl Event {
     }
 
     /// Check if this is a recurring event
-    #[allow(dead_code)]
     pub fn is_recurring(&self) -> bool {
-        self.recurrence_rule.is_some()
+        self.recurrence_rule
+            .as_deref()
+            .is_some_and(|rule| !rule.is_empty() && rule != "None")
     }
 
     /// Get the duration of the event

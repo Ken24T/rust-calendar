@@ -1,17 +1,16 @@
-use super::render::{
-    viewport_builder_for_settings, viewport_title_matches, COUNTDOWN_SETTINGS_HEIGHT,
-};
+use super::render::{viewport_builder_for_settings, COUNTDOWN_SETTINGS_HEIGHT};
 use super::settings::{render_countdown_settings_ui, CountdownSettingsCommand};
 use super::state::{CountdownUiState, DeleteCardRequest};
 use crate::services::countdown::{CountdownCardGeometry, CountdownCardState, CountdownService};
 use egui::Context;
 
-use super::super::geometry::{geometry_from_viewport_info, viewport_info};
+use super::super::geometry::{scale_origin, viewport_info};
 
 impl CountdownUiState {
     pub(in crate::ui_egui) fn render_settings_dialogs(
         &mut self,
         ctx: &Context,
+        displays: &super::super::displays::Displays,
         service: &mut CountdownService,
     ) {
         if self.open_settings.is_empty() {
@@ -34,8 +33,16 @@ impl CountdownUiState {
                     *entry
                 };
                 let viewport_id = egui::ViewportId::from_hash_of(("countdown_settings", card.id.0));
+                let zoom = ctx.zoom_factor();
+                let geometry_copy = displays.place(
+                    ctx,
+                    viewport_id,
+                    scale_origin(geometry_copy, zoom.recip()),
+                    0,
+                    zoom,
+                );
                 let apply_layout = self.settings_needs_layout.remove(&id);
-                let settings_title = format!("Settings: {}", card.effective_title());
+                let backend = self.window_backend;
                 let builder = viewport_builder_for_settings(
                     if apply_layout {
                         Some(geometry_copy)
@@ -43,13 +50,23 @@ impl CountdownUiState {
                         None
                     },
                     card,
+                    backend,
                 );
 
                 let card_clone = card.clone();
                 let defaults_clone = defaults_snapshot.clone();
-                let result =
+                let (result, measured) =
                     ctx.show_viewport_immediate(viewport_id, builder, move |child_ctx, class| {
-                        render_countdown_settings_ui(child_ctx, class, &card_clone, &defaults_clone)
+                        let measured = backend.measure_countdown(child_ctx, geometry_copy, zoom);
+                        (
+                            render_countdown_settings_ui(
+                                child_ctx,
+                                class,
+                                &card_clone,
+                                &defaults_clone,
+                            ),
+                            measured,
+                        )
                     });
 
                 let viewport_info = viewport_info(ctx, viewport_id);
@@ -79,14 +96,9 @@ impl CountdownUiState {
                     should_apply = true;
                 }
 
-                if let Some(info) = viewport_info.as_ref() {
-                    if viewport_title_matches(info, &settings_title) {
-                        if let Some(geometry) = geometry_from_viewport_info(info) {
-                            if let Some(entry) = self.settings_geometry.get_mut(&id) {
-                                *entry = geometry;
-                            }
-                        }
-                    }
+                if let Some(geometry) = measured {
+                    self.settings_geometry
+                        .insert(id, scale_origin(geometry, zoom));
                 }
 
                 if should_cancel && !should_apply {
@@ -271,31 +283,11 @@ impl CountdownUiState {
 }
 
 pub(super) fn default_settings_geometry_for(card: &CountdownCardState) -> CountdownCardGeometry {
-    // Try to position to the right of the card, but ensure it fits on screen
-    let settings_width = 640.0;
-    let settings_height = COUNTDOWN_SETTINGS_HEIGHT;
-
-    // Start with position to the right of the card
-    let mut x = card.geometry.x + card.geometry.width + 16.0;
-    let mut y = card.geometry.y;
-
-    // If that would go off the right edge, position to the left instead
-    // Use a reasonable screen width assumption of 1920px if we can't detect
-    let max_x = 1920.0 - settings_width - 20.0;
-    if x + settings_width > max_x {
-        x = (card.geometry.x - settings_width - 16.0).max(20.0);
-    }
-
-    // If would go off bottom, adjust y position
-    let max_y = 1080.0 - settings_height - 20.0;
-    if y + settings_height > max_y {
-        y = max_y.max(20.0);
-    }
-
+    // The viewport placement code checks the actual layout before opening.
     CountdownCardGeometry {
-        x,
-        y,
-        width: settings_width,
-        height: settings_height,
+        x: card.geometry.x + card.geometry.width + 16.0,
+        y: card.geometry.y,
+        width: 640.0,
+        height: COUNTDOWN_SETTINGS_HEIGHT,
     }
 }

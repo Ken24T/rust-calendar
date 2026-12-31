@@ -12,14 +12,18 @@ use super::models::{
 use super::repository::CountdownRepository;
 
 /// Global countdown settings stored in the database
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CountdownGlobalSettings {
     pub next_card_id: u64,
     pub app_window_geometry: Option<CountdownCardGeometry>,
+    pub app_window_maximized: bool,
+    pub app_window_minimized: bool,
     pub visual_defaults: CountdownCardVisuals,
     pub notification_config: CountdownNotificationConfig,
     pub auto_dismiss_defaults: CountdownAutoDismissConfig,
     pub display_mode: CountdownDisplayMode,
+    pub category_toolbars_hidden: bool,
+    pub container_cards_only: bool,
     pub container_geometry: Option<CountdownCardGeometry>,
     pub card_order: Vec<CountdownCardId>,
 }
@@ -29,10 +33,14 @@ impl Default for CountdownGlobalSettings {
         Self {
             next_card_id: 1,
             app_window_geometry: None,
+            app_window_maximized: false,
+            app_window_minimized: false,
             visual_defaults: CountdownCardVisuals::default(),
             notification_config: CountdownNotificationConfig::default(),
             auto_dismiss_defaults: CountdownAutoDismissConfig::default(),
             display_mode: CountdownDisplayMode::default(),
+            category_toolbars_hidden: false,
+            container_cards_only: false,
             container_geometry: None,
             card_order: Vec::new(),
         }
@@ -57,7 +65,8 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_delay_seconds,
                     display_mode,
                     container_geometry_x, container_geometry_y, container_geometry_width, container_geometry_height,
-                    card_order
+                    card_order, app_window_maximized, app_window_minimized, category_toolbars_hidden,
+                    container_cards_only
              FROM countdown_settings WHERE id = 1",
         )?;
 
@@ -124,6 +133,8 @@ impl<'a> CountdownRepository<'a> {
                 Ok(CountdownGlobalSettings {
                     next_card_id: row.get::<_, i64>(0)? as u64,
                     app_window_geometry,
+                    app_window_maximized: row.get("app_window_maximized")?,
+                    app_window_minimized: row.get("app_window_minimized")?,
                     visual_defaults: CountdownCardVisuals {
                         accent_color: None,
                         always_on_top: false,
@@ -175,6 +186,8 @@ impl<'a> CountdownRepository<'a> {
                         delay_seconds: row.get(32)?,
                     },
                     display_mode,
+                    category_toolbars_hidden: row.get("category_toolbars_hidden")?,
+                    container_cards_only: row.get("container_cards_only")?,
                     container_geometry,
                     card_order,
                 })
@@ -210,7 +223,7 @@ impl<'a> CountdownRepository<'a> {
             .collect::<Vec<_>>()
             .join(",");
 
-        self.conn.execute(
+        let updated = self.conn.execute(
             "UPDATE countdown_settings SET
                 next_card_id = ?1,
                 app_window_x = ?2, app_window_y = ?3, app_window_width = ?4, app_window_height = ?5,
@@ -227,6 +240,10 @@ impl<'a> CountdownRepository<'a> {
                 display_mode = ?34,
                 container_geometry_x = ?35, container_geometry_y = ?36, container_geometry_width = ?37, container_geometry_height = ?38,
                 card_order = ?39,
+                app_window_maximized = ?40,
+                app_window_minimized = ?41,
+                category_toolbars_hidden = ?42,
+                container_cards_only = ?43,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -269,9 +286,14 @@ impl<'a> CountdownRepository<'a> {
                 cont_w,
                 cont_h,
                 card_order_str,
+                settings.app_window_maximized,
+                settings.app_window_minimized,
+                settings.category_toolbars_hidden,
+                settings.container_cards_only,
             ],
         )
         .context("Failed to update countdown settings")?;
+        anyhow::ensure!(updated == 1, "Countdown settings were not saved");
 
         Ok(())
     }

@@ -5,10 +5,9 @@ A summary of the features available in Rust Calendar.
 ## Calendar Views
 
 - **Day** — hourly schedule for a single day with time grid
-- **Work Week** — Monday through Friday with time slots
+- **Work Week** — time slots for your chosen weekdays, Monday to Friday by default
 - **Week** — full 7-day view with time slots
 - **Month** — traditional monthly calendar grid
-- **Quarter** — 3-month overview
 
 ## Event Management
 
@@ -30,20 +29,22 @@ A summary of the features available in Rust Calendar.
 - Resizable (150–300 px), dockable left or right
 - Toggle with `Ctrl+\`
 
-## Multi-Day Event Ribbon
+## Event Ribbon
 
-- Top banner for events spanning two or more days
-- Compact, expanded, and auto display modes
-- Progress indicators for events in progress
-- Keeps the main calendar grid uncluttered
+- Show all-day events and timed bookings covering a complete local day
+  above the Day, Week and Work Week time grids
+- Hover over any part of a timed booking to see its original start and finish
+- Scroll a busy Day ribbon separately from the time grid
+- Dim completed all-day events across calendar views after their final day
 
 ## Countdown Timers
 
 - Desktop countdown widgets for upcoming events
-- Individual floating windows or combined container mode
-- View-menu show/hide toggle that restores cards to their saved positions
+- Individual windows, one shared window or a window for each category
+- Closing a countdown window minimises it and preserves its cards and layout
+- Show or hide cards from the View menu without losing their layout.
 - Customisable accent colours, font sizes, and dimensions
-- Always-on-top option
+- Always-on-top option where supported by the window manager
 - Auto-create on ICS import (optional)
 
 ## Drag and Drop
@@ -81,6 +82,8 @@ A summary of the features available in Rust Calendar.
 
 ## Settings
 
+- [Calendar and countdown scales](USER_GUIDE.md#view) with independent
+  live previews and saved percentages for the calendar and card windows
 - First day of week and work week boundaries
 - 12-hour or 24-hour time format
 - Date format (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD)
@@ -89,12 +92,14 @@ A summary of the features available in Rust Calendar.
 - Sidebar position and visibility
 - ISO week numbers
 - Countdown card default dimensions
-- Google Calendar sync configuration and operational status
+- Google and Outlook sync settings and status
 
 ## Google Calendar Sync
 
 - Read-only ICS sync for configured Google Calendar feeds
 - Writable Google Calendar API sync for linked Google accounts
+- [Browser sign-in and desktop credential storage](GOOGLE_OAUTH_SETUP.md)
+  for Google tokens and private subscription links
 - Local-to-Google CRUD for writable synced events
 - Google-to-local incremental sync for remote changes
 - Recurrence, detached instance, and exception round-trip handling
@@ -103,13 +108,24 @@ A summary of the features available in Rust Calendar.
 - Recent sync-run audit history and outbound queue visibility in settings
 - Broken-mapping recovery tools, including manual disconnect for stale links
 
+## Microsoft 365 calendar pilot
+
+- [Connect a primary work calendar](OUTLOOK_SETUP.md) alongside Google.
+- Preview seven days before enabling sync. Editing starts off for each account.
+- Create, edit and delete your own standalone appointments. Review pending changes in Settings.
+- Meetings, recurring events and private appointments stay read-only.
+
 ## System Tray
 
-- Minimise to system tray on close (optional setting)
-- Tray context menu: Show Calendar, Exit
-- Left-click tray icon to restore the main window
-- Countdown cards remain visible while the main window is hidden
-- Cross-platform: Windows (off-screen + Win32) and Linux (GTK/libappindicator)
+- On Windows, X11 and XWayland, closing the calendar can hide it to a working tray.
+- Cinnamon can restore the calendar and countdown positions on native
+  Wayland. XWayland is optional for desktops that lack this support.
+- Native Wayland requests minimisation. Restore the window from the taskbar
+  or window switcher. Tray support varies by desktop.
+- On Cinnamon Wayland, exiting while minimised restores the calendar to
+  the taskbar on the next launch. Enabled countdowns open independently.
+- Countdown cards, notifications and scheduled sync continue in the background.
+- See [tray settings and recovery](USER_GUIDE.md#system-tray).
 
 ## Notifications
 

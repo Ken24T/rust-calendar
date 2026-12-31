@@ -1,7 +1,7 @@
 //! Theme creator/editor dialog for creating and modifying custom themes
 
 use crate::ui_egui::theme::CalendarTheme;
-use egui::{Align, Color32, Context, Layout, RichText, TextEdit, Ui, Vec2, Window};
+use egui::{Align, Color32, Context, Layout, RichText, TextEdit, Ui, Vec2};
 
 /// State for the theme creator/editor dialog
 pub struct ThemeCreatorState {
@@ -82,15 +82,10 @@ pub fn render_theme_creator(ctx: &Context, state: &mut ThemeCreatorState) -> The
         "Create Custom Theme"
     };
 
-    Window::new(title)
+    super::form_window(ctx, title, [700.0, 600.0])
         .open(&mut is_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(700.0)
-        .default_height(600.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            super::scroll_form(ui, |ui| {
                 // Validation error
                 if let Some(error) = &state.validation_error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
@@ -188,31 +183,25 @@ pub fn render_theme_creator(ctx: &Context, state: &mut ThemeCreatorState) -> The
                         );
                     });
                 });
+            });
 
-                ui.add_space(20.0);
-                ui.separator();
-                ui.add_space(10.0);
-
-                // Action buttons
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        if state.theme_name.trim().is_empty() {
-                            state.validation_error = Some("Theme name cannot be empty".to_string());
-                        } else if state.theme_name == "Light" || state.theme_name == "Dark" {
-                            state.validation_error =
-                                Some("Cannot use built-in theme names".to_string());
-                        } else {
-                            action = ThemeCreatorAction::Save(
-                                state.theme_name.clone(),
-                                state.theme.clone(),
-                            );
-                        }
+            // Action buttons
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    if state.theme_name.trim().is_empty() {
+                        state.validation_error = Some("Theme name cannot be empty".to_string());
+                    } else if CalendarTheme::is_builtin(state.theme_name.trim()) {
+                        state.validation_error =
+                            Some("Cannot use built-in theme names".to_string());
+                    } else {
+                        action =
+                            ThemeCreatorAction::Save(state.theme_name.clone(), state.theme.clone());
                     }
+                }
 
-                    if ui.button("Cancel").clicked() {
-                        action = ThemeCreatorAction::Cancel;
-                    }
-                });
+                if ui.button("Cancel").clicked() {
+                    action = ThemeCreatorAction::Cancel;
+                }
             });
         });
 
@@ -265,7 +254,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
         // App background preview
         egui::Frame::none()
             .fill(theme.app_background)
-            .stroke(egui::Stroke::new(1.0, theme.day_border))
+            .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
             .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.label(RichText::new("App Background").color(theme.text_primary));
@@ -275,7 +264,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                 // Header preview
                 egui::Frame::none()
                     .fill(theme.header_background)
-                    .stroke(egui::Stroke::new(1.0, theme.day_border))
+                    .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                     .rounding(egui::Rounding::same(4.0))
                     .inner_margin(8.0)
                     .show(ui, |ui| {
@@ -306,14 +295,14 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                 // Calendar background preview
                 egui::Frame::none()
                     .fill(theme.calendar_background)
-                    .stroke(egui::Stroke::new(1.0, theme.day_border))
+                    .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             // Regular day
                             egui::Frame::none()
                                 .fill(theme.day_background)
-                                .stroke(egui::Stroke::new(1.0, theme.day_border))
+                                .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {
@@ -329,7 +318,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                             // Weekend day
                             egui::Frame::none()
                                 .fill(theme.weekend_background)
-                                .stroke(egui::Stroke::new(1.0, theme.day_border))
+                                .stroke(egui::Stroke::new(1.0_f32, theme.day_border))
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {
@@ -345,7 +334,7 @@ fn render_theme_preview(ui: &mut Ui, theme: &CalendarTheme) {
                             // Today
                             egui::Frame::none()
                                 .fill(theme.today_background)
-                                .stroke(egui::Stroke::new(2.0, theme.today_border))
+                                .stroke(egui::Stroke::new(2.0_f32, theme.today_border))
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {

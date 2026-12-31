@@ -1,28 +1,35 @@
-use chrono::{Local, NaiveDate, NaiveTime, TimeZone, Timelike};
+use chrono::{Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Color32, Margin, Stroke};
 use std::collections::HashSet;
 
+use super::event_gesture::GestureFrame;
 use super::palette::{DayStripPalette, TimeGridPalette};
-use super::week_shared::EventInteractionResult;
-use super::{AutoFocusRequest, CountdownRequest};
+use super::ribbon::{split_events, RibbonSegment};
+use super::slot_interactions::SlotInteractions;
+use super::time_grid::render_time_rows;
+use super::week_shared::{render_ribbon_event, EventInteractionResult, TIME_LABEL_WIDTH};
+use super::{
+    filter_events_by_category, filter_events_by_sync_scope, load_read_only_synced_event_ids,
+    AutoFocusRequest, CountdownRequest,
+};
+
 use crate::models::event::Event;
 use crate::models::settings::Settings;
 use crate::services::database::Database;
-use crate::services::event::EventService;
+use crate::ui_egui::drag::DragView;
 use crate::ui_egui::theme::CalendarTheme;
-
-use super::{
-    filter_events_by_category, filter_events_by_sync_scope, load_read_only_synced_event_ids,
-};
 
 pub struct DayView;
 
 impl DayView {
+    pub(super) const SLOT_HEIGHT: f32 = 40.0;
+
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         ui: &mut egui::Ui,
         current_date: &mut NaiveDate,
         database: &'static Database,
+        events: Vec<Event>,
         settings: &Settings,
         theme: &CalendarTheme,
         show_event_dialog: &mut bool,
@@ -43,11 +50,11 @@ impl DayView {
         let time_palette = TimeGridPalette::from_theme(theme);
 
         // Get events for this day
-        let event_service = EventService::new(database.connection());
-        let events = Self::get_events_for_day(&event_service, *current_date);
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
-        let synced_event_ids = load_read_only_synced_event_ids(database, None);
+        let (ribbon, timed) = split_events(events, settings.show_ribbon);
+        let synced_event_ids = load_read_only_synced_event_ids(ui.ctx(), database, None);
+        let mut gesture = GestureFrame::begin(ui.ctx(), DragView::Day, *current_date);
 
         // Day header
         let day_name = current_date.format("%A").to_string();
@@ -55,19 +62,14 @@ impl DayView {
         let header_frame = egui::Frame::none()
             .fill(day_strip_palette.header_bg)
             .rounding(egui::Rounding::same(12.0))
-            .stroke(Stroke::new(1.0, day_strip_palette.strip_border))
+            .stroke(Stroke::new(1.0_f32, day_strip_palette.strip_border))
             .inner_margin(Margin::symmetric(16.0, 12.0));
 
         let header_response = header_frame.show(ui, |strip_ui| {
             strip_ui.horizontal(|row_ui| {
                 row_ui.vertical(|text_ui| {
                     let heading_color = if is_today {
-                        day_strip_palette.today_text
-                    } else {
-                        day_strip_palette.header_text
-                    };
-                    let date_color = if is_today {
-                        day_strip_palette.today_date_text
+                        theme.accent_text(day_strip_palette.header_bg)
                     } else {
                         day_strip_palette.header_text
                     };
@@ -81,7 +83,7 @@ impl DayView {
                     text_ui.label(
                         egui::RichText::new(&date_label)
                             .size(14.0)
-                            .color(date_color),
+                            .color(day_strip_palette.header_text),
                     );
                 });
 
@@ -92,13 +94,13 @@ impl DayView {
                         today_ui.set_width(remaining_width);
                         if is_today {
                             egui::Frame::none()
-                                .fill(day_strip_palette.badge_bg)
+                                .fill(day_strip_palette.accent)
                                 .rounding(egui::Rounding::same(10.0))
                                 .inner_margin(Margin::symmetric(12.0, 6.0))
                                 .show(today_ui, |badge_ui| {
                                     badge_ui.label(
                                         egui::RichText::new("Today")
-                                            .color(day_strip_palette.badge_text)
+                                            .color(day_strip_palette.on_accent)
                                             .size(12.0)
                                             .strong(),
                                     );
@@ -113,126 +115,113 @@ impl DayView {
         ui.painter().hline(
             header_rect.x_range(),
             header_rect.bottom(),
-            Stroke::new(1.0, day_strip_palette.accent_line),
+            Stroke::new(1.0_f32, day_strip_palette.accent),
         );
 
         ui.add_space(8.0);
+
+        if settings.show_ribbon && !ribbon.is_empty() {
+            let heading = if ribbon.iter().all(|event| event.all_day) {
+                "All day"
+            } else {
+                "Events"
+            };
+            Self::show_ribbon(ui, *current_date, heading, |ui| {
+                for event in &ribbon {
+                    // Day has no adjacent date columns to resize into.
+                    let interaction = render_ribbon_event(
+                        ui,
+                        RibbonSegment {
+                            event,
+                            column: None,
+                            time_format: &settings.time_format,
+                        },
+                        countdown_requests,
+                        active_countdown_events,
+                        &mut gesture,
+                        &synced_event_ids,
+                    );
+                    result.merge(interaction);
+                }
+            });
+        }
 
         // Scrollable time slots
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let slot_result = Self::render_time_slots(
-                    ui,
-                    *current_date,
-                    &events,
-                    &synced_event_ids,
-                    settings,
+                let mut interactions = SlotInteractions {
+                    gesture: &mut gesture,
                     database,
+                    read_only: &synced_event_ids,
                     show_event_dialog,
                     event_dialog_date,
                     event_dialog_time,
                     event_dialog_recurrence,
                     countdown_requests,
                     active_countdown_events,
-                    &time_palette,
                     focus_request,
-                );
-                result.merge(slot_result);
+                };
+                result.merge(Self::render_time_slots(
+                    ui,
+                    *current_date,
+                    &timed,
+                    &time_palette,
+                    &mut interactions,
+                ));
+                result.event_drop = gesture.finish(ui);
             });
-
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Keep the ribbon above the grid and scroll it separately on busy days.
+    fn show_ribbon(
+        ui: &mut egui::Ui,
+        date: NaiveDate,
+        heading: &str,
+        rows: impl FnOnce(&mut egui::Ui),
+    ) {
+        let max_height = (ui.available_height() / 3.0).max(22.0);
+        ui.horizontal_top(|ui| {
+            ui.add_sized(
+                [TIME_LABEL_WIDTH, 20.0],
+                egui::Label::new(egui::RichText::new(heading).small().strong()),
+            );
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_source(("day_all_day_ribbon", date))
+                    .max_height(max_height)
+                    .min_scrolled_height(20.0)
+                    .auto_shrink([false, true])
+                    .show(ui, rows);
+            });
+        });
+    }
+
     fn render_time_slots(
         ui: &mut egui::Ui,
         date: NaiveDate,
         events: &[Event],
-        synced_event_ids: &HashSet<i64>,
-        _settings: &Settings,
-        database: &'static Database,
-        show_event_dialog: &mut bool,
-        event_dialog_date: &mut Option<NaiveDate>,
-        event_dialog_time: &mut Option<NaiveTime>,
-        event_dialog_recurrence: &mut Option<String>,
-        countdown_requests: &mut Vec<CountdownRequest>,
-        active_countdown_events: &HashSet<i64>,
         palette: &TimeGridPalette,
-        focus_request: &mut Option<AutoFocusRequest>,
+        interactions: &mut SlotInteractions<'_>,
     ) -> EventInteractionResult {
         let mut result = EventInteractionResult::default();
-        // Always render 15-minute intervals (4 slots per hour)
-        const SLOT_INTERVAL: i64 = 15;
 
-        // Remove vertical spacing between slots so time calculations are accurate
-        ui.spacing_mut().item_spacing.y = 0.0;
-
-        // Draw 24 hours with 4 slots each
-        for hour in 0..24 {
-            for slot in 0..4 {
-                let minute = slot * SLOT_INTERVAL;
-                let time = NaiveTime::from_hms_opt(hour as u32, minute as u32, 0).unwrap();
-                let is_hour_start = slot == 0;
-
-                // Calculate slot time range
-                let slot_start = time;
-                let slot_end = {
-                    let total_minutes = hour * 60 + (minute + SLOT_INTERVAL);
-                    let end_hour = (total_minutes / 60) as u32;
-                    let end_minute = (total_minutes % 60) as u32;
-                    if end_hour >= 24 {
-                        NaiveTime::from_hms_opt(23, 59, 59).unwrap()
-                    } else {
-                        NaiveTime::from_hms_opt(end_hour, end_minute, 0).unwrap()
-                    }
-                };
-
-                // Categorize events for this slot:
-                // 1. Events that START in this slot (render full details)
-                // 2. Events that are CONTINUING through this slot (render colored block only)
-                let mut starting_events: Vec<&Event> = Vec::new();
-                let mut continuing_events: Vec<&Event> = Vec::new();
-
-                for event in events.iter() {
-                    let event_start = event.start.time();
-                    let event_end = event.end.time();
-
-                    // Check if event overlaps with this slot
-                    if event_start < slot_end && event_end > slot_start {
-                        // Does it start in this slot?
-                        if event_start >= slot_start && event_start < slot_end {
-                            starting_events.push(event);
-                        } else if event_start < slot_start {
-                            // It started earlier and is continuing through this slot
-                            continuing_events.push(event);
-                        }
-                    }
-                }
-
-                let slot_result = Self::render_time_slot(
+        render_time_rows(
+            ui,
+            Self::SLOT_HEIGHT,
+            interactions,
+            |ui, time, interactions| {
+                let slot = super::time_slots::TimeSlot::new(date, time);
+                result.merge(Self::render_time_slot(
                     ui,
-                    date,
-                    time,
-                    hour,
-                    slot_end,
-                    is_hour_start,
-                    &starting_events,
-                    &continuing_events,
-                    synced_event_ids,
-                    database,
-                    show_event_dialog,
-                    event_dialog_date,
-                    event_dialog_time,
-                    event_dialog_recurrence,
-                    countdown_requests,
-                    active_countdown_events,
+                    slot,
+                    events,
                     palette,
-                    focus_request,
-                );
-                result.merge(slot_result);
-            }
-        }
+                    interactions,
+                ));
+            },
+        );
 
         // Draw current time indicator if viewing today
         let now = Local::now();
@@ -241,12 +230,10 @@ impl DayView {
 
         if date == now_date {
             // Calculate Y position based on time
-            // Each hour has 4 slots (15 minutes each), each slot is 40 pixels high
-            const SLOT_HEIGHT: f32 = 40.0;
             const SLOTS_PER_HOUR: f32 = 4.0;
 
             let hours_since_midnight = now_time.hour() as f32 + (now_time.minute() as f32 / 60.0);
-            let relative_y = hours_since_midnight * SLOTS_PER_HOUR * SLOT_HEIGHT;
+            let relative_y = hours_since_midnight * SLOTS_PER_HOUR * Self::SLOT_HEIGHT;
 
             // Get the UI's current position to calculate absolute coordinates
             let ui_top = ui.min_rect().top();
@@ -272,28 +259,10 @@ impl DayView {
                     egui::pos2(x_start, y_position),
                     egui::pos2(x_end, y_position),
                 ],
-                egui::Stroke::new(2.0, line_color),
+                egui::Stroke::new(2.0_f32, line_color),
             );
         }
 
         result
-    }
-
-    fn get_events_for_day(event_service: &EventService, date: NaiveDate) -> Vec<Event> {
-        let start = Local
-            .from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let end = Local
-            .from_local_datetime(&date.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start, end)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| !e.all_day)
-            .collect()
     }
 }

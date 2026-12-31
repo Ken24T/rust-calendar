@@ -19,6 +19,7 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
     create_event_sync_map_table(conn)?;
     create_event_remote_metadata_table(conn)?;
     create_outbound_sync_operations_table(conn)?;
+    super::schema_microsoft::create(conn)?;
     create_sync_conflicts_table(conn)?;
     create_calendar_sync_runs_table(conn)?;
     initialize_default_categories(conn)?;
@@ -46,6 +47,7 @@ fn create_settings_table(conn: &Connection) -> Result<()> {
             default_card_width REAL NOT NULL DEFAULT 120.0,
             default_card_height REAL NOT NULL DEFAULT 110.0,
             show_countdown_cards INTEGER NOT NULL DEFAULT 1,
+            prefer_xwayland INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )",
@@ -160,6 +162,27 @@ fn run_settings_migrations(conn: &Connection) -> Result<()> {
         "settings",
         "show_countdown_cards",
         "ALTER TABLE settings ADD COLUMN show_countdown_cards INTEGER NOT NULL DEFAULT 1",
+    )?;
+
+    migrations::ensure_column(
+        conn,
+        "settings",
+        "prefer_xwayland",
+        "ALTER TABLE settings ADD COLUMN prefer_xwayland INTEGER NOT NULL DEFAULT 0",
+    )?;
+
+    // Applied to new calendars, upgrades and restored backups alike.
+    migrations::ensure_column(
+        conn,
+        "settings",
+        "ui_scale_percent",
+        "ALTER TABLE settings ADD COLUMN ui_scale_percent INTEGER NOT NULL DEFAULT 100",
+    )?;
+    migrations::ensure_column(
+        conn,
+        "settings",
+        "countdown_scale_percent",
+        "ALTER TABLE settings ADD COLUMN countdown_scale_percent INTEGER NOT NULL DEFAULT 100",
     )?;
 
     let had_time_slot = migrations::column_exists(conn, "settings", "time_slot_interval")?;
@@ -502,6 +525,13 @@ fn create_google_account_table(conn: &Connection) -> Result<()> {
     migrations::ensure_column(
         conn,
         "google_account",
+        "credential_ref",
+        "ALTER TABLE google_account ADD COLUMN credential_ref TEXT",
+    )?;
+
+    migrations::ensure_column(
+        conn,
+        "google_account",
         "oauth_client_id",
         "ALTER TABLE google_account ADD COLUMN oauth_client_id TEXT",
     )?;
@@ -633,6 +663,20 @@ fn create_event_remote_metadata_table(conn: &Connection) -> Result<()> {
     )
     .context("Failed to create event_remote_metadata source index")?;
 
+    // Provider exceptions can arrive before the series and need to survive
+    // subsequent refreshes of the master without editing its local EXDATEs.
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_event_remote_identity
+            ON event_remote_metadata(source_id, remote_event_id);
+         CREATE TABLE IF NOT EXISTS google_occurrence_overrides (
+            source_id INTEGER NOT NULL REFERENCES calendar_sources(id) ON DELETE CASCADE,
+            parent_remote_id TEXT NOT NULL,
+            original_start TEXT NOT NULL,
+            PRIMARY KEY (source_id, parent_remote_id, original_start)
+         ) WITHOUT ROWID;",
+    )
+    .context("Failed to initialise Google occurrence tracking")?;
+
     Ok(())
 }
 
@@ -658,6 +702,20 @@ fn create_outbound_sync_operations_table(conn: &Connection) -> Result<()> {
         [],
     )
     .context("Failed to create outbound_sync_operations table")?;
+
+    // Existing queues can contain processing rows from an interrupted run.
+    migrations::ensure_column(
+        conn,
+        "outbound_sync_operations",
+        "claim_token",
+        "ALTER TABLE outbound_sync_operations ADD COLUMN claim_token TEXT",
+    )?;
+    migrations::ensure_column(
+        conn,
+        "outbound_sync_operations",
+        "claim_until",
+        "ALTER TABLE outbound_sync_operations ADD COLUMN claim_until INTEGER",
+    )?;
 
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_outbound_sync_operations_source_status
@@ -769,33 +827,30 @@ fn normalize_all_day_event_times(conn: &Connection) -> Result<()> {
             continue;
         };
 
-        let start_local = start_dt.with_timezone(&Local);
-        let end_local = end_dt.with_timezone(&Local);
-
-        let start_needs_fix = start_local.time() != midnight;
-        let end_needs_fix = end_local.time() != midnight;
-
-        if !start_needs_fix && !end_needs_fix {
+        // All-day values are calendar dates in their stored offset. Converting
+        // them to instants in the current zone would shift the dates and cause
+        // repeated migrations when the user travels.
+        if start_dt.time() == midnight && end_dt.time() == midnight {
             continue;
         }
 
-        // Normalise start to midnight of same date
-        let new_start = start_local
-            .date_naive()
-            .and_time(midnight)
-            .and_local_timezone(Local)
-            .single()
-            .unwrap_or(start_local);
-
-        // For the end, treat the stored end_date as the user-intended inclusive
-        // last day, then add one day (iCal exclusive-end convention).
-        let inclusive_end_date = end_local.date_naive();
-        let exclusive_end_date = inclusive_end_date.succ_opt().unwrap_or(inclusive_end_date);
-        let new_end = exclusive_end_date
-            .and_time(midnight)
-            .and_local_timezone(Local)
-            .single()
-            .unwrap_or(end_local);
+        // Only a legacy non-midnight end represents an inclusive last day.
+        let end_date = if end_dt.time() == midnight && end_dt.date_naive() > start_dt.date_naive() {
+            end_dt.date_naive()
+        } else {
+            end_dt
+                .date_naive()
+                .succ_opt()
+                .context("Invalid all-day end date")?
+        };
+        let to_midnight =
+            |date: chrono::NaiveDate| date.and_time(midnight).and_local_timezone(Local).earliest();
+        let (Some(new_start), Some(new_end)) =
+            (to_midnight(start_dt.date_naive()), to_midnight(end_date))
+        else {
+            // Leave the original intact where the zone has no local midnight.
+            continue;
+        };
 
         update_stmt
             .execute(rusqlite::params![

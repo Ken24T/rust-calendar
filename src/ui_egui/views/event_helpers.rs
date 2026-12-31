@@ -1,10 +1,11 @@
 //! Event helper utilities for calendar views.
 //!
-//! Extracted from `views/mod.rs` — shared event filtering, ribbon lane
-//! calculation, sync-event detection, and countdown menu state logic.
+//! Shared event filtering, visible date and time ranges, sync-event detection
+//! and countdown menu state logic.
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::models::event::Event;
 use crate::services::calendar_sync::mapping::EventSyncMapService;
@@ -115,8 +116,18 @@ pub fn filter_events_by_category(events: Vec<Event>, filter: Option<&str>) -> Ve
     }
 }
 
+/// A multi-day timed booking belongs in the ribbon when it covers a
+/// complete local date. Count midnights so daylight saving does not turn a
+/// short overnight appointment into a full day or exclude a 23-hour Sunday.
 pub fn is_ribbon_event(event: &Event) -> bool {
-    event.all_day
+    if event.all_day {
+        return true;
+    }
+    let midnights = (event.end.date_naive() - event.start.date_naive()).num_days();
+    midnights >= 2
+        || (midnights == 1
+            && event.start.time() == NaiveTime::MIN
+            && event.end.time() != NaiveTime::MIN)
 }
 
 pub fn event_display_end_date(event: &Event) -> NaiveDate {
@@ -124,7 +135,7 @@ pub fn event_display_end_date(event: &Event) -> NaiveDate {
     let end_date = event.end.date_naive();
 
     let midnight = NaiveTime::from_hms_opt(0, 0, 0).unwrap();
-    if event.all_day && event.end.time() == midnight && end_date > start_date {
+    if event.end.time() == midnight && end_date > start_date {
         end_date.pred_opt().unwrap_or(end_date)
     } else {
         end_date
@@ -137,47 +148,13 @@ pub fn event_covers_date(event: &Event, date: NaiveDate) -> bool {
     date >= start_date && date <= end_date
 }
 
-pub fn build_ribbon_lanes(events: &[Event]) -> Vec<Vec<&Event>> {
-    let mut sorted: Vec<&Event> = events
-        .iter()
-        .filter(|event| is_ribbon_event(event))
-        .collect();
-
-    sorted.sort_by(|a, b| {
-        let a_start = a.start.date_naive();
-        let b_start = b.start.date_naive();
-        let a_span_days = (event_display_end_date(a) - a_start).num_days();
-        let b_span_days = (event_display_end_date(b) - b_start).num_days();
-
-        a_start
-            .cmp(&b_start)
-            .then_with(|| b_span_days.cmp(&a_span_days))
-            .then_with(|| a.title.cmp(&b.title))
-    });
-
-    let mut lanes: Vec<Vec<&Event>> = Vec::new();
-
-    'place_event: for event in sorted {
-        let start = event.start.date_naive();
-        let end = event_display_end_date(event);
-
-        for lane in &mut lanes {
-            let overlaps = lane.iter().any(|existing| {
-                let existing_start = existing.start.date_naive();
-                let existing_end = event_display_end_date(existing);
-                !(end < existing_start || start > existing_end)
-            });
-
-            if !overlaps {
-                lane.push(event);
-                continue 'place_event;
-            }
-        }
-
-        lanes.push(vec![event]);
+/// All segments of an all-day event stay bright through its final local date.
+pub(crate) fn event_is_past(event: &Event, now: DateTime<Local>) -> bool {
+    if event.all_day {
+        event_display_end_date(event) < now.date_naive()
+    } else {
+        event.end < now
     }
-
-    lanes
 }
 
 pub fn load_synced_event_ids(database: &'static Database, source_id: Option<i64>) -> HashSet<i64> {
@@ -196,23 +173,59 @@ pub fn load_synced_event_ids(database: &'static Database, source_id: Option<i64>
     }
 }
 
+#[derive(Clone)]
+struct ReadOnlyIds {
+    source: Option<i64>,
+    stamp: crate::services::database::ChangeStamp,
+    ids: Arc<HashSet<i64>>,
+}
+
+fn access_key() -> egui::Id {
+    egui::Id::new("calendar_read_only_ids")
+}
+
+pub(crate) fn clear_read_only_ids(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<ReadOnlyIds>(access_key()));
+}
+
+/// Display hints only. The edit service still checks ownership within its
+/// write transaction. Keep a single source selection per calendar window.
 pub fn load_read_only_synced_event_ids(
-    database: &'static Database,
+    ctx: &egui::Context,
+    database: &Database,
     source_id: Option<i64>,
-) -> HashSet<i64> {
+) -> Arc<HashSet<i64>> {
+    let stamp = database.change_stamp();
+    let key = access_key();
+    if let Some(cached) = ctx.data(|data| data.get_temp::<ReadOnlyIds>(key)) {
+        if Some(cached.stamp) == stamp && cached.source == source_id {
+            return cached.ids;
+        }
+    }
     let service = EventSyncMapService::new(database.connection());
     let ids_result = match source_id {
         Some(source_id) => {
             service.list_read_only_synced_local_event_ids_for_enabled_source(source_id)
         }
-        None => service.list_read_only_synced_local_event_ids_for_enabled_sources(),
+        None => service.list_non_editable_event_ids(),
     };
 
     match ids_result {
-        Ok(ids) => ids,
+        Ok(ids) => {
+            let ids = Arc::new(ids);
+            if let Some(stamp) = stamp {
+                let entry = ReadOnlyIds {
+                    source: source_id,
+                    stamp,
+                    ids: Arc::clone(&ids),
+                };
+                ctx.data_mut(|data| data.insert_temp(key, entry));
+            }
+            ids
+        }
         Err(err) => {
             log::warn!("Failed to load read-only synced event IDs: {}", err);
-            HashSet::new()
+            Arc::default()
         }
     }
 }
@@ -242,7 +255,19 @@ pub fn filter_events_by_sync_scope(
             .collect();
     }
 
-    let all_synced_ids = load_synced_event_ids(database, None);
+    // The selected source must be enabled, but a paused source still owns
+    // its events. Never classify its cached appointments as local.
+    let all_synced_ids =
+        match EventSyncMapService::new(database.connection()).list_synced_local_event_ids() {
+            Ok(ids) => ids,
+            Err(err) => {
+                log::warn!(
+                    "Could not distinguish local and synced appointments: {}",
+                    err
+                );
+                return Vec::new();
+            }
+        };
     events
         .into_iter()
         .filter(|event| {
@@ -390,7 +415,7 @@ mod tests {
         )
         .unwrap();
 
-        let read_only_ids = load_read_only_synced_event_ids(db, None);
+        let read_only_ids = load_read_only_synced_event_ids(&egui::Context::default(), db, None);
         assert!(read_only_ids.contains(&201));
         assert!(!read_only_ids.contains(&202));
     }
@@ -474,6 +499,45 @@ mod tests {
         assert!(ids.contains(&101));
         assert!(ids.contains(&103));
         assert!(!ids.contains(&102));
+    }
+
+    #[test]
+    fn paused_outlook_stays_read_only_and_out_of_other_calendar_filters() {
+        let db = Box::leak(Box::new(Database::new(":memory:").unwrap()));
+        db.initialize_schema().unwrap();
+        let conn = db.connection();
+        conn.execute_batch(
+            "INSERT INTO calendar_sources (id,name,source_type,ics_url,enabled)
+             VALUES (1,'Home','google_ics','https://calendar.google.com/calendar/ical/home/public/basic.ics',1),
+                    (2,'Work','microsoft_graph','',0);",
+        ).unwrap();
+        let store = crate::services::event::EventService::new(conn);
+        let home = store.create(make_event("Home", None)).unwrap();
+        let work = store.create(make_event("Work", None)).unwrap();
+        let local = store.create(make_event("Local", None)).unwrap();
+        conn.execute(
+            "INSERT INTO event_sync_map(source_id,external_uid,local_event_id)
+            VALUES(1,'same',?1),(2,'same',?2)",
+            params![home.id, work.id],
+        )
+        .unwrap();
+        let all = vec![home.clone(), work.clone(), local.clone()];
+        assert!(
+            load_read_only_synced_event_ids(&egui::Context::default(), db, None)
+                .contains(&work.id.unwrap())
+        );
+        assert_eq!(
+            filter_events_by_sync_scope(all.clone(), db, false, None),
+            all
+        );
+        assert_eq!(
+            filter_events_by_sync_scope(all.clone(), db, false, Some(1)),
+            vec![home.clone(), local]
+        );
+        assert_eq!(
+            filter_events_by_sync_scope(all, db, true, Some(1)),
+            vec![home]
+        );
     }
 
     #[test]
@@ -621,48 +685,5 @@ mod tests {
         };
 
         assert_eq!(event_display_end_date(&event), end.date_naive());
-    }
-
-    #[test]
-    fn test_build_ribbon_lanes_splits_overlapping_events() {
-        let day1 = Local.with_ymd_and_hms(2026, 3, 16, 0, 0, 0).unwrap();
-        let day2 = Local.with_ymd_and_hms(2026, 3, 17, 0, 0, 0).unwrap();
-        let day3 = Local.with_ymd_and_hms(2026, 3, 18, 0, 0, 0).unwrap();
-
-        let event_a = Event {
-            id: None,
-            title: "Event A".to_string(),
-            description: None,
-            location: None,
-            start: day1,
-            end: day3,
-            all_day: true,
-            category: None,
-            color: None,
-            recurrence_rule: None,
-            recurrence_exceptions: None,
-            created_at: None,
-            updated_at: None,
-        };
-
-        let event_b = Event {
-            id: None,
-            title: "Event B".to_string(),
-            description: None,
-            location: None,
-            start: day2,
-            end: day3,
-            all_day: true,
-            category: None,
-            color: None,
-            recurrence_rule: None,
-            recurrence_exceptions: None,
-            created_at: None,
-            updated_at: None,
-        };
-
-        let events = vec![event_a, event_b];
-        let lanes = build_ribbon_lanes(&events);
-        assert_eq!(lanes.len(), 2);
     }
 }

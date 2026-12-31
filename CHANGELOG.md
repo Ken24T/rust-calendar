@@ -7,6 +7,254 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.43] - 2026-12-31
+
+### Added
+
+- Choose light and dark themes in red, orange, yellow, green, teal,
+  blue, purple and pink.
+- The [Microsoft 365 pilot](docs/OUTLOOK_SETUP.md) shows each connected
+  work account’s primary calendar alongside Google. Preview seven days
+  before enabling sync. Outlook starts read-only. The pilot has passed
+  offline checks and awaits a live Microsoft sign-in.
+- Enable Outlook editing per account to create, change and delete your own
+  standalone appointments. New events default to local storage. Meetings,
+  private events and recurring appointments stay read-only.
+- Review or discard pending Outlook changes in Settings. Reconnecting an
+  account or restoring a backup switches Outlook editing off.
+- Calendar exports ask for confirmation when a work account is present.
+  Private Outlook appointments use a generic title and hide the location.
+
+### Changed
+
+- Labels, controls and values now line up in card and category editors,
+  settings, event forms, date pickers, search and export. Countdown sliders
+  use the theme colour so both ends of each track are easy to see.
+- **Settings → Calendar Sync** gives each saved Google calendar a
+  compact row showing access, schedule and sync warnings. Expand the row
+  to see the last successful sync, run a sync, edit the calendar or open
+  **Sync history**. Google sign-in has its own form.
+- Calendar controls, the sidebar and date highlights now follow the selected
+  theme. The mini-calendar marks the selected date and outlines today when
+  you look at another date.
+- **View → Show Event Ribbon** now includes timed bookings covering a full
+  calendar day. The whole booking appears above the grid with its original
+  times. Short overnight appointments stay in the grid.
+- Countdown callouts now follow each card’s colours, with a matching
+  header for the time remaining and a contrasting panel for details.
+  Where the desktop allows, the callout appears outside the whole
+  countdown window so the numbers stay visible.
+- Right-click a countdown and choose **Cards only** to hide its window
+  frame, background and toolbar. Drag a standalone card or the gaps
+  between grouped cards to move the window. Each window remembers its
+  own choice. Use **Show frame** to resize it temporarily.
+- Added space around dialog headings, warnings and buttons. New Event,
+  Settings, Search and other forms keep their actions visible as you zoom
+  in or shrink the calendar window.
+- Cinnamon on native Wayland restores positions for the calendar,
+  individual countdowns, the shared window and each category window.
+  Resizing an individual card immediately before exiting saves its new
+  size even when the normal resize delay has yet to expire.
+- Right-click a card and choose **Hide toolbars** or **Show toolbars**
+  for all category windows. Rust Calendar remembers the choice on restart.
+- Calendar headings show the month and year. The selected view stays
+  highlighted in the navigation bar.
+- Sidebar event titles, dates and times match the larger status bar text
+  and follow the calendar zoom. Upcoming Events uses the space below the
+  agenda. The status bar shows the zoom percentage during live previews.
+- Removed the permanent shortcut list from the status bar. The keyboard
+  shortcuts still work, and open dialogs keep their Escape hint.
+- **Settings → View** has separate **Calendar scale** and **Countdown scale**
+  controls. Preview and save each percentage from 80% to 150%. Countdowns
+  start at 100% and keep their own scale when you zoom the calendar.
+- The calendar reopens maximised if you quit while maximised. Restore
+  returns to the previous window size.
+- On Cinnamon Wayland, quitting with the calendar minimised starts the next
+  session with the calendar on the taskbar and enabled countdowns visible.
+  Bringing the calendar back restores its previous size or maximised state.
+- Calendar subscriptions can be paused and resumed without losing queued
+  edits. Removing a source now asks for confirmation, keeps local events
+  and discards that source's unsent edits and conflicts.
+- Preview and manual sync use saved settings. Select **Update** after
+  editing a source. Adding or enabling a source wakes the scheduler.
+- On Wayland desktops, a calendar can use XWayland for window placement
+  and tray hiding after restart. Native Wayland remains the default.
+- The Linux installer stages and checks each build, keeps the previous
+  executable and supports `--validate` and `--rollback`.
+- Help → About identifies the build and active calendar file. Windows
+  executable versions follow Cargo. GitHub Actions checks Linux and Windows.
+- The status bar, sidebar, ribbons and calendar grids reuse expanded events
+  within each frame. Distant dates use separate queries. Long-running weekly,
+  monthly and yearly series without an occurrence count skip earlier periods
+  while keeping events in progress at the start of the view.
+- Day, Week and Work Week skip drawing rows far outside the visible area.
+  Month loads saved templates only when the event creation menu is open.
+
+### Security
+
+- Google sign-in opens the system browser and uses the desktop OAuth flow
+  with PKCE. New connections request access to calendar events and email.
+- Google tokens, client secrets and private feed links use the desktop
+  credential store. New backups exclude these secrets, including during
+  upgrades. Older backups may still contain them.
+- On Unix the calendar database, journal files and new backups have
+  owner-only permissions.
+
+### Fixed
+
+- On Cinnamon with XWayland, **Show frame** now reveals the countdown
+  title bar and toolbar immediately. Showing or hiding the frame keeps
+  the card area the same size and the window in place.
+- On XWayland, covering a countdown window no longer makes the calendar
+  pause between clicks, scrolling and date changes.
+- On X11 and XWayland, closing the calendar to the tray with **×** now
+  leaves countdown cards visible without keeping a taskbar button.
+  **Show Calendar** returns the window to the position you left it in.
+  **−** still minimises normally.
+- Linked countdowns keep the event name or your custom card title after
+  a restart or sync. Cards that automatically picked up a location now
+  show the event name again.
+- On Cinnamon Wayland, Rust Calendar retries window placement if the
+  desktop is still starting at sign-in. It checks each move before
+  accepting the window's position for future launches.
+- On Cinnamon Wayland, reconnecting a monitor returns the calendar and
+  countdown windows to their saved positions. Quitting while the monitor
+  is disconnected preserves those positions if you leave the windows in
+  place. The calendar fits above the panel on a smaller screen and recovers
+  its usual size when the monitor returns.
+- Countdown windows keep their saved height when Cinnamon on Wayland
+  adds the title bar late during startup.
+- Clicking **×** on a countdown window minimises just that window. Grouped
+  cards stay together and individual cards stay saved. Use **Delete card**
+  and confirm to remove a countdown.
+- On Cinnamon Wayland with window grouping enabled, the calendar and
+  countdown windows share the pinned Rust Calendar icon. Opening the
+  calendar no longer adds a separate cog to the taskbar.
+- Countdown cards no longer keep the calendar redrawing continuously after
+  reaching zero. The green alert pulses for ten seconds, then stays solid
+  in individual windows, the combined window and category windows.
+- Google Calendar sync can read times given with a named time zone and
+  no numeric offset. It also recognises timed recurrence exclusions marked
+  `VALUE=DATE-TIME`. An unknown exclusion zone stops the incoming batch.
+  A malformed exclusion in a queued edit stops that edit from being sent.
+- Work Week keeps the time grid in place when all-day events fall entirely
+  on hidden days. Events that overlap only on hidden days can share a row.
+- Countdown windows show a stopwatch beside the card count and highlight
+  the active sort mode. Choose **Manual** to drag a card by its title or
+  number onto another card. The new order survives a restart and leaves
+  other categories in place.
+- Expanding a countdown category restores its full size. A temporary
+  monitor change preserves the saved window position.
+- Day, Week and Work Week now keep a change received during a drag
+  instead of overwriting it on release. Drag the middle of a short
+  appointment to move it or either edge to resize it. Press Esc to cancel.
+- **Keep Remote** discards the conflicting change so a bulk retry cannot
+  resend it. **Retry Local** now saves the decision and the queue change
+  together. An outdated conflict cannot discard a newer edit.
+- Narrow calendar windows keep all seven days and the calendar selector
+  visible. Week view shortens weekday names to keep the dates aligned.
+  Long calendar names and sync messages no longer push the grid off screen
+  or overlap other status text.
+- Pending edits and open conflicts block switching a calendar to read-only.
+  A different calendar cannot inherit linked events or queued writes.
+  Restoring a missing private link may require confirmation of the original
+  calendar before sync resumes.
+- Scheduled sync waits for a manual sync, preview or sign-in to finish.
+  Changing a source's date range refreshes the full range on the next API sync.
+- Undo and Redo preserve local event links and countdowns across deletion,
+  restoration and single-occurrence edits. Failed changes can be retried.
+- Renaming a series keeps its recurrence rule and excluded dates. An older
+  edit or delete confirmation can no longer overwrite a newer event.
+- Synced deletions no longer offer an Undo that would create an unlinked
+  local copy. Changes respect the current calendar write permissions.
+- The calendar temporarily fits a smaller or scaled display when the saved
+  window is too large. Event and Settings buttons stay visible as you scroll.
+- Month view keeps the last week in view on short screens. Extra events are
+  counted beside the date, and clicking the count opens Day view. Weekend
+  shading follows Saturday and Sunday for any first day of the week.
+- Delete in the event editor opens a confirmation. Renaming an event keeps
+  custom countdown labels, notes and targets, including countdowns to its end.
+- Fast keyboard shortcuts use the keys held down at the time of the press.
+- Scheduled sync catches up once after sleep and honours Google's retry
+  delay even when other calendars take longer to finish syncing. A rate
+  limit during upload leaves the remaining edits queued.
+- Linked countdowns pick up completed sync changes before checking whether
+  to dismiss a card. A moved event keeps its start or end countdown, and
+  a custom countdown date stays where you set it.
+- Moving a window leaves unrelated countdown records alone. Legacy countdown
+  imports keep the original file on failure, and separate calendars no
+  longer claim the installed calendar's countdown file.
+- Google sync handles deletions identified only by their Google event ID.
+  Moved and cancelled occurrences no longer reappear at their original time.
+  A remote edit after a failed local deletion requires conflict review.
+- Cancelling Settings discards unsaved preferences. Failed saves keep the
+  draft open for correction. Changes made through the View menu are preserved.
+- Switching from Wayland to X11 no longer prevents startup when a previous
+  session leaves an unused Wayland socket behind.
+- Linux setup includes the X11 keyboard library needed for desktop startup.
+  The calendar falls back to native Wayland when XWayland lacks that library.
+- Calendar and countdown windows recover when a monitor is disconnected
+  on X11, XWayland and Windows. Reconnecting restores the saved layout.
+  Reset Card Positions includes category containers. Opening several
+  individual cards no longer leaves a card hidden while waiting for placement.
+- Fixed numeric type inference and Clippy failures on Rust 1.101.
+- Long event titles containing multibyte characters display safely in the
+  status bar. Events in the last fraction of a second of a day are included.
+- Incomplete or invalid ICS subscriptions leave existing events intact. The
+  5 MiB limit also applies to downloads with no advertised size.
+- Sync saves related changes together. Retrying an interrupted Google push
+  checks for a previous success, and concurrent workers cannot claim the same
+  edit. Bulk retries leave open conflicts for individual review.
+- Excluding a date no longer extends a counted series. Monthly and yearly
+  series retain their original dates across short months and leap years.
+- Overnight events appear on both days and end exclusively at midnight.
+  Timed searches compare instants across offsets. All-day dates survive time
+  zone changes, restarts and daylight-saving transitions.
+- On Wayland, closing to the tray requests normal minimisation and keeps
+  the calendar drawable. Countdown windows no longer wait for unsupported
+  position changes or block the main window when covered.
+- Scheduled sync continues while the calendar is hidden. If the Linux tray
+  disappears on X11, the calendar returns to the desktop.
+- Backups include committed SQLite journal changes. Automatic snapshots run
+  before schema updates and rotate separately from manual and safety copies.
+- Restore validates a working copy, keeps the previous calendar and reloads
+  the open window. A failed reload rolls back to the safety copy.
+- Launching the same calendar twice requests the existing window. Countdown
+  saves reject stale revisions and roll back partial writes.
+- Upgraded bundled SQLite to 3.55.0. Building now requires Rust 1.89 or later.
+- Day view now shows all-day events in the optional ribbon above the time grid.
+- Empty days no longer shift all-day events into earlier columns in Week or Work Week.
+- All-day events dim consistently after their final local day. Recurring multi-day
+  events remain visible when the displayed period starts partway through an occurrence.
+
+## [2.4.42] - 2026-08-10
+
+### Changed
+
+- Release scripts handle package and workspace versions and update matching
+  Cargo lockfile entries. The scripts directory declares CommonJS explicitly.
+
+## [2.4.41] - 2026-08-10
+
+### Fixed
+
+- The release workflow updates and stages Cargo.lock alongside Cargo.toml
+  when changing the package version.
+
+## [2.4.40] - 2026-08-10
+
+### Changed
+
+- Updated the package version and workflow source metadata. The release tag
+  still contained the preceding package version in Cargo.lock.
+
+## [2.4.39] - 2026-08-10
+
+### Changed
+
+- Added shared workflow scripts, branch and release checks, and the adviser
+  inspection schema. The calendar code was unchanged from 2.4.38.
+
 ## [2.4.38] - 2026-06-23
 
 ### Fixed
@@ -1193,11 +1441,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reorganized Events menu to group Import and Export operations
 
-## [Unreleased]
+## Planning Phase
 
-### Planning Phase
-
-#### Added
+### Added
 
 - Initial project structure and build configuration
 - Comprehensive documentation:
@@ -1226,7 +1472,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - .gitignore configuration
 - Dual licensing (MIT OR Apache-2.0)
 
-#### Features (Planned)
+### Features (Planned)
 
 - Multiple calendar views:
   - Day view - Detailed hourly schedule

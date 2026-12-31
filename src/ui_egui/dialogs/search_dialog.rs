@@ -2,21 +2,22 @@
 
 use chrono::NaiveDate;
 use egui::{Color32, Margin, RichText, Stroke, Vec2};
-use std::collections::HashMap;
 
-use crate::models::event::Event;
-use crate::services::calendar_sync::mapping::EventSyncMapService;
 use crate::services::database::Database;
-use crate::services::event::EventService;
+use crate::services::event::queries::SearchResult;
 use crate::ui_egui::theme::CalendarTheme;
-use crate::ui_egui::views::is_synced_event;
+
+mod results;
+#[cfg(test)]
+mod tests;
 
 /// State for the search dialog
 #[derive(Default)]
 pub struct SearchDialogState {
     pub query: String,
-    pub results: Vec<Event>,
+    pub results: Vec<SearchResult>,
     pub selected_event: Option<i64>,
+    cache: results::SearchCache,
 }
 
 /// Action result from the search dialog
@@ -43,40 +44,18 @@ pub fn render_search_dialog(
 ) -> SearchDialogAction {
     let mut action = SearchDialogAction::None;
     let mut dialog_open = *open;
-    let sync_map_service = EventSyncMapService::new(database.connection());
-    let synced_event_ids = sync_map_service
-        .list_read_only_synced_local_event_ids_for_enabled_sources()
-        .unwrap_or_default();
-    let mut synced_source_names: HashMap<i64, String> = HashMap::new();
-
-    for event in &state.results {
-        if let Some(event_id) = event.id {
-            if synced_event_ids.contains(&event_id) {
-                if let Ok(Some(source_name)) =
-                    sync_map_service.get_source_name_for_local_event(event_id)
-                {
-                    synced_source_names.insert(event_id, source_name);
-                }
-            }
-        }
-    }
-
-    egui::Window::new("🔍 Search Events")
+    super::form_window(ctx, "🔍 Search Events", [500.0, 450.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(500.0)
-        .default_height(450.0)
-        .min_width(400.0)
-        .min_height(300.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .min_size([400.0, 300.0])
         .show(ctx, |ui| {
+            let button_size = egui::vec2(48.0, ui.spacing().interact_size.y);
             // Search input
             ui.horizontal(|ui| {
                 ui.label("Search:");
-                let response = ui.add(
+                let width = ui.available_width() - button_size.x - ui.spacing().item_spacing.x;
+                let response = ui.add_sized(
+                    [width, button_size.y],
                     egui::TextEdit::singleline(&mut state.query)
-                        .desired_width(ui.available_width() - 80.0)
                         .hint_text("Type to search events..."),
                 );
 
@@ -85,23 +64,26 @@ pub fn render_search_dialog(
                     response.request_focus();
                 }
 
-                if ui.button("Clear").clicked() {
+                if ui
+                    .add_sized(button_size, egui::Button::new("Clear"))
+                    .clicked()
+                {
                     state.query.clear();
-                    state.results.clear();
                 }
             });
 
             ui.add_space(8.0);
 
-            // Perform search when query changes
-            if !state.query.is_empty() {
-                let event_service = EventService::new(database.connection());
-                if let Ok(results) = event_service.search(&state.query) {
-                    state.results = results;
-                }
-            } else {
-                state.results.clear();
+            if let Err(error) = state.refresh(database) {
+                log::warn!("Could not refresh search results: {error}");
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "Could not load search results.",
+                );
+                return;
             }
+            let synced_event_ids = &state.cache.read_only;
+            let synced_source_names = &state.cache.names;
 
             // Results count
             if state.query.is_empty() {
@@ -114,17 +96,22 @@ pub fn render_search_dialog(
 
             ui.separator();
 
-            // Results list
+            // Keep the action row visible when the calendar is short.
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(350.0)
+                .max_height(super::form_body_height(ui))
                 .show(ui, |ui| {
-                    for event in &state.results {
-                        let is_selected = state.selected_event == event.id;
-                        let event_is_synced = is_synced_event(event.id, &synced_event_ids);
-                        let source_name = event
-                            .id
-                            .and_then(|id| synced_source_names.get(&id).cloned());
+                    let rows = &mut state.cache.rows;
+                    rows.prepare(ui, state.results.len());
+                    let render_all =
+                        ui.is_sizing_pass() || ui.memory(|memory| memory.any_popup_open());
+                    for (index, event) in state.results.iter().enumerate() {
+                        if !render_all && rows.reserve_offscreen(ui, index) {
+                            continue;
+                        }
+                        let is_selected = state.selected_event == Some(event.id);
+                        let event_is_synced = synced_event_ids.contains(&event.id);
+                        let source_name = synced_source_names.get(&event.id);
 
                         let frame_bg = if is_selected {
                             theme.today_background
@@ -141,9 +128,10 @@ pub fn render_search_dialog(
                         let response = egui::Frame::none()
                             .fill(frame_bg)
                             .rounding(egui::Rounding::same(6.0))
-                            .stroke(Stroke::new(1.0, theme.day_border))
+                            .stroke(Stroke::new(1.0_f32, theme.day_border))
                             .inner_margin(Margin::same(8.0))
                             .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     // Color indicator
                                     let (rect, _) = ui.allocate_exact_size(
@@ -187,7 +175,6 @@ pub fn render_search_dialog(
 
                                         if event_is_synced {
                                             let label = source_name
-                                                .as_deref()
                                                 .map(|name| format!("🔒 Synced from {}", name))
                                                 .unwrap_or_else(|| {
                                                     "🔒 Synced read-only event".to_string()
@@ -203,21 +190,20 @@ pub fn render_search_dialog(
                                 });
                             })
                             .response;
+                        rows.record(index, response.rect.size());
 
                         // Handle clicks - single click navigates to date
                         if response.clicked() {
-                            state.selected_event = event.id;
+                            state.selected_event = Some(event.id);
                             action = SearchDialogAction::NavigateToDate(event.start.date_naive());
                         }
 
                         if response.double_clicked() {
-                            if let Some(id) = event.id {
-                                action = if event_is_synced {
-                                    SearchDialogAction::CreateCountdown(id)
-                                } else {
-                                    SearchDialogAction::EditEvent(id)
-                                };
-                            }
+                            action = if event_is_synced {
+                                SearchDialogAction::CreateCountdown(event.id)
+                            } else {
+                                SearchDialogAction::EditEvent(event.id)
+                            };
                         }
 
                         // Context menu
@@ -228,7 +214,7 @@ pub fn render_search_dialog(
                                 ui.close_menu();
                             }
                             if event_is_synced {
-                                if let Some(ref source_name) = source_name {
+                                if let Some(source_name) = source_name {
                                     ui.label(
                                         RichText::new(format!("Source: {}", source_name))
                                             .italics()
@@ -242,15 +228,11 @@ pub fn render_search_dialog(
                                 );
                                 ui.add_enabled(false, egui::Button::new("✏ Edit event"));
                             } else if ui.button("✏ Edit event").clicked() {
-                                if let Some(id) = event.id {
-                                    action = SearchDialogAction::EditEvent(id);
-                                }
+                                action = SearchDialogAction::EditEvent(event.id);
                                 ui.close_menu();
                             }
                             if ui.button("⏱ Create Countdown").clicked() {
-                                if let Some(id) = event.id {
-                                    action = SearchDialogAction::CreateCountdown(id);
-                                }
+                                action = SearchDialogAction::CreateCountdown(event.id);
                                 ui.close_menu();
                             }
                         });
@@ -259,19 +241,16 @@ pub fn render_search_dialog(
                     }
                 });
 
-            ui.add_space(8.0);
-            ui.separator();
+            super::form_separator(ui);
 
             // Action buttons
             ui.horizontal(|ui| {
                 if let Some(event_id) = state.selected_event {
-                    let selected_is_synced = is_synced_event(Some(event_id), &synced_event_ids);
-                    let selected_source_name = synced_source_names.get(&event_id).cloned();
+                    let selected_is_synced = synced_event_ids.contains(&event_id);
+                    let selected_source_name = synced_source_names.get(&event_id);
 
                     if ui.button("📅 Go to date").clicked() {
-                        if let Some(event) =
-                            state.results.iter().find(|e| e.id == state.selected_event)
-                        {
+                        if let Some(event) = state.results.iter().find(|e| e.id == event_id) {
                             action = SearchDialogAction::NavigateToDate(event.start.date_naive());
                         }
                     }
@@ -280,28 +259,26 @@ pub fn render_search_dialog(
                         .add_enabled(!selected_is_synced, egui::Button::new("✏ Edit"))
                         .clicked()
                     {
-                        if let Some(id) = state.selected_event {
-                            action = SearchDialogAction::EditEvent(id);
-                        }
+                        action = SearchDialogAction::EditEvent(event_id);
                     }
 
                     if selected_is_synced {
                         let label = selected_source_name
-                            .as_deref()
                             .map(|name| format!("Read-only sync source: {}", name))
                             .unwrap_or_else(|| "Read-only synced event".to_string());
                         ui.label(RichText::new(label).size(10.0).italics());
                     }
 
                     if ui.button("⏱ Create Countdown").clicked() {
-                        if let Some(id) = state.selected_event {
-                            action = SearchDialogAction::CreateCountdown(id);
-                        }
+                        action = SearchDialogAction::CreateCountdown(event_id);
                     }
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
+                    if ui
+                        .add_sized(button_size, egui::Button::new("Close"))
+                        .clicked()
+                    {
                         action = SearchDialogAction::Close;
                         *open = false;
                     }
@@ -314,9 +291,9 @@ pub fn render_search_dialog(
                 *open = false;
             }
 
-            if ui.input(|i| i.key_pressed(egui::Key::Enter)) && state.selected_event.is_some() {
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(id) = state.selected_event {
-                    action = if is_synced_event(Some(id), &synced_event_ids) {
+                    action = if synced_event_ids.contains(&id) {
                         SearchDialogAction::CreateCountdown(id)
                     } else {
                         SearchDialogAction::EditEvent(id)
@@ -329,6 +306,9 @@ pub fn render_search_dialog(
         *open = false;
     }
 
+    if !*open || !matches!(action, SearchDialogAction::None) {
+        state.release_results();
+    }
     action
 }
 

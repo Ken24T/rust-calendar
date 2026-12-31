@@ -4,18 +4,43 @@ use crate::ui_egui::dialogs::theme_dialog::{render_theme_dialog, ThemeDialogActi
 use crate::ui_egui::theme::CalendarTheme;
 
 impl CalendarApp {
+    /// An explicit choice takes precedence over automatic brightness.
+    /// Hover previews must never write settings.
+    pub(in crate::ui_egui) fn select_theme(&mut self, ctx: &egui::Context, name: String) {
+        let Ok(theme) = self.context.theme_service().get_theme(&name) else {
+            self.toast_manager
+                .error(format!("Could not load theme {name}"));
+            return;
+        };
+        let mut settings = self.settings.clone();
+        settings.theme.clone_from(&name);
+        settings.use_system_theme = false;
+        if let Err(error) = self.context.settings_service().update(&settings) {
+            self.toast_manager
+                .error(format!("Could not save theme. {error}"));
+            return;
+        }
+        self.settings = settings;
+        self.state.theme_dialog_state.preview_theme = None;
+        self.state.theme_dialog_state.original_theme = Some(name);
+        theme.apply_to_context(ctx);
+        self.active_theme = theme;
+    }
+
     pub(in crate::ui_egui) fn render_theme_dialog(&mut self, ctx: &egui::Context) {
+        if !self.state.theme_dialog_state.is_open {
+            return;
+        }
         let theme_service = self.context.theme_service();
-        let available_themes = theme_service.list_themes().unwrap_or_default();
+        let available_themes = theme_service.list_custom_themes().unwrap_or_default();
 
         // Cache custom theme colors for preview swatches
         for theme_name in &available_themes {
-            if !CalendarTheme::is_builtin(theme_name)
-                && !self
-                    .state
-                    .theme_dialog_state
-                    .custom_theme_colors
-                    .contains_key(theme_name)
+            if !self
+                .state
+                .theme_dialog_state
+                .custom_theme_colors
+                .contains_key(theme_name)
             {
                 if let Ok(theme) = theme_service.get_theme(theme_name) {
                     self.state
@@ -61,35 +86,11 @@ impl CalendarApp {
                         .remove(&name);
                     // If we deleted the current theme, switch to Light
                     if self.settings.theme.eq_ignore_ascii_case(&name) {
-                        self.settings.theme = "Light".to_string();
-                        let theme = CalendarTheme::light();
-                        theme.apply_to_context(ctx);
-                        self.active_theme = theme;
-                        let settings_service = self.context.settings_service();
-                        let _ = settings_service.update(&self.settings);
+                        self.select_theme(ctx, "Light".to_owned());
                     }
                 }
             }
-            ThemeDialogAction::ApplyTheme(name) => {
-                self.settings.theme = name.clone();
-                self.state.theme_dialog_state.preview_theme = None;
-
-                if let Ok(theme) = theme_service.get_theme(&name) {
-                    theme.apply_to_context(ctx);
-                    self.active_theme = theme.clone();
-                    self.toast_manager
-                        .success(format!("Applied theme \"{}\"", name));
-                } else {
-                    let fallback = Self::fallback_theme_for_settings(&self.settings);
-                    fallback.apply_to_context(ctx);
-                    self.active_theme = fallback;
-                }
-
-                let settings_service = self.context.settings_service();
-                if let Err(e) = settings_service.update(&self.settings) {
-                    log::error!("Failed to save theme setting: {}", e);
-                }
-            }
+            ThemeDialogAction::ApplyTheme(name) => self.select_theme(ctx, name),
             ThemeDialogAction::PreviewTheme(name) => {
                 // Temporarily apply theme for preview (don't save to settings)
                 if let Ok(theme) = theme_service.get_theme(&name) {
@@ -99,17 +100,7 @@ impl CalendarApp {
                     self.state.theme_dialog_state.preview_theme = Some(name);
                 }
             }
-            ThemeDialogAction::RevertPreview => {
-                // Revert to the original theme
-                if let Some(original) = &self.state.theme_dialog_state.original_theme {
-                    if let Ok(theme) = theme_service.get_theme(original) {
-                        theme.apply_to_context(ctx);
-                        // Restore active_theme to original
-                        self.active_theme = theme;
-                    }
-                }
-                self.state.theme_dialog_state.preview_theme = None;
-            }
+            ThemeDialogAction::RevertPreview => self.apply_theme_from_db(ctx),
             ThemeDialogAction::DuplicateTheme { source, new_name } => {
                 if let Err(e) = theme_service.duplicate_theme(&source, &new_name) {
                     log::error!("Failed to duplicate theme: {}", e);
@@ -194,15 +185,10 @@ impl CalendarApp {
                 } else {
                     log::info!("Successfully saved theme: {}", name);
 
-                    self.settings.theme = name.clone();
-                    theme.apply_to_context(ctx);
-                    self.active_theme = theme.clone();
-
-                    let settings_service = self.context.settings_service();
-                    if let Err(e) = settings_service.update(&self.settings) {
-                        log::error!("Failed to save settings: {}", e);
-                    }
-
+                    self.state
+                        .theme_dialog_state
+                        .cache_theme_colors(&name, theme.preview_colors());
+                    self.select_theme(ctx, name);
                     self.state.theme_creator_state.close();
                 }
             }

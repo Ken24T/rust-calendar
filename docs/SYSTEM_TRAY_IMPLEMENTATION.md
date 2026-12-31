@@ -1,8 +1,10 @@
-# System Tray (Minimise-to-Tray) Implementation Plan
+# System tray design history
 
-**Branch:** `infrastructure/egui-exploration` (or a new `feature/system-tray`)
-**Status:** Planned — not yet implemented
-**Date:** 1 March 2026
+This archived proposal dates from 1 March 2026. Tray support has shipped.
+For current behaviour on Wayland, XWayland, X11 and Windows, see the
+[user guide](USER_GUIDE.md#system-tray). For the Linux launch and display
+checks, see [desktop testing](TESTING.md#linux-installer-and-desktop).
+The commands and implementation examples below describe the original plan.
 
 ---
 

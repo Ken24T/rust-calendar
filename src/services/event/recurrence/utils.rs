@@ -6,7 +6,34 @@ use chrono::{
 
 const MAX_DST_FORWARD_ADJUSTMENT_MINUTES: i64 = 180;
 
-pub(super) fn is_valid_occurrence(event: &Event, occurrence_start: DateTime<Local>) -> bool {
+/// Earliest local date worth visiting for a calendar-based rule. A counted
+/// rule must still visit earlier candidates, including exclusions, because
+/// a month can have zero, one or several matching dates.
+pub(super) fn first_candidate_date(
+    event: &Event,
+    range_start: DateTime<Local>,
+    max_count: Option<usize>,
+) -> NaiveDate {
+    let first = event.start.date_naive();
+    if max_count.is_some() {
+        return first;
+    }
+    let earliest = if event.all_day {
+        // All-day spans count calendar dates, even across daylight saving.
+        range_start
+            .date_naive()
+            .checked_sub_signed(event.end.date_naive() - first)
+    } else {
+        // Timed spans count elapsed time. Allow an extra date for a local
+        // offset transition or a start shifted out of a gap.
+        range_start
+            .checked_sub_signed(event.end - event.start)
+            .and_then(|time| time.date_naive().pred_opt())
+    };
+    earliest.unwrap_or(first).max(first)
+}
+
+fn is_valid_occurrence(event: &Event, occurrence_start: DateTime<Local>) -> bool {
     if occurrence_start < event.start {
         return false;
     }
@@ -31,25 +58,38 @@ pub(super) fn push_if_in_range(
     range_start: DateTime<Local>,
     range_end: DateTime<Local>,
 ) {
-    if start >= range_start && start <= range_end {
+    // COUNT applies to the generated series before excluded dates are removed.
+    if start > range_end || !is_valid_occurrence(event, start) {
+        return;
+    }
+
+    let end = if event.all_day {
+        // Preserve the original number of calendar days across offset changes.
+        // A local midnight-to-midnight occurrence can span 23 or 25 hours.
+        let span = event.end.date_naive() - event.start.date_naive();
+        let end_date = start.date_naive() + span;
+        if end_date < range_start.date_naive() {
+            return;
+        }
+        resolve_local_datetime(end_date, event.end.time()).unwrap_or(start + duration)
+    } else {
+        start + duration
+    };
+
+    // Include earlier starts still in progress. The end is exclusive.
+    if end > range_start {
         let mut occurrence = event.clone();
         occurrence.start = start;
-        occurrence.end = start + duration;
+        occurrence.end = end;
         occurrences.push(occurrence);
     }
 }
 
-pub(super) fn resolve_local_datetime(date: NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
+pub(in crate::services::event) fn resolve_local_datetime(
+    date: NaiveDate,
+    time: NaiveTime,
+) -> Option<DateTime<Local>> {
     resolve_datetime_in_timezone(&Local, date.and_time(time))
-}
-
-pub(super) fn advance_days_preserving_local_time(
-    current_start: DateTime<Local>,
-    interval_days: i64,
-) -> DateTime<Local> {
-    let next_date = current_start.date_naive() + Duration::days(interval_days);
-    resolve_local_datetime(next_date, current_start.time())
-        .unwrap_or(current_start + Duration::days(interval_days))
 }
 
 fn resolve_datetime_in_timezone<Tz>(timezone: &Tz, naive: NaiveDateTime) -> Option<DateTime<Tz>>
@@ -75,24 +115,14 @@ where
     }
 }
 
-pub(super) fn advance_month(current_date: NaiveDate, interval: i64) -> NaiveDate {
-    let new_month = current_date.month() as i64 + interval;
-    let years_to_add = (new_month - 1) / 12;
-    let final_month = ((new_month - 1) % 12 + 1) as u32;
-    let final_year = current_date.year() as i64 + years_to_add;
-
-    NaiveDate::from_ymd_opt(final_year as i32, final_month, current_date.day().min(28))
-        .unwrap_or(current_date + Duration::days(30))
-}
-
-pub(super) fn select_month_boundary(current_date: NaiveDate, flag: i32) -> Option<NaiveDate> {
-    if flag == 1 {
-        NaiveDate::from_ymd_opt(current_date.year(), current_date.month(), 1)
-    } else if flag == -1 {
-        let next = advance_month(current_date, 1);
-        next.pred_opt()
-    } else {
-        Some(current_date)
+pub(super) fn select_month_boundary(first: NaiveDate, day: i32) -> Option<NaiveDate> {
+    match day {
+        1..=31 => first.with_day(day as u32),
+        -31..=-1 => first
+            .checked_add_months(chrono::Months::new(1))?
+            .checked_add_signed(Duration::days(i64::from(day)))
+            .filter(|date| date.month() == first.month()),
+        _ => None,
     }
 }
 
@@ -110,8 +140,7 @@ pub(super) fn select_positional_weekday(
             % 7) as i64;
         Some(first + Duration::days(days_until_target))
     } else if position == -1 {
-        let next = advance_month(current_date, 1);
-        let last = next.pred_opt()?;
+        let last = select_month_boundary(current_date, -1)?;
         let last_weekday = last.weekday();
         let days_back_to_target = ((last_weekday.num_days_from_monday() as i32
             - weekday.num_days_from_monday() as i32

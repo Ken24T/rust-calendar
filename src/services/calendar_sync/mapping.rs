@@ -3,7 +3,7 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
 use rusqlite::{params, Connection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::models::calendar_source::{SYNC_CAPABILITY_READ_ONLY, SYNC_CAPABILITY_READ_WRITE};
 use crate::models::event_sync_map::EventSyncMap;
@@ -184,7 +184,9 @@ impl<'a> EventSyncMapService<'a> {
 
     pub fn sync_capability_for_local_event(&self, local_event_id: i64) -> Result<Option<String>> {
         let result = self.conn.query_row(
-            "SELECT cs.sync_capability
+            "SELECT CASE WHEN cs.source_type='microsoft_graph' AND esm.local_event_id NOT IN
+                     (SELECT local_event_id FROM microsoft_editable_events) THEN 'read_only'
+                     ELSE cs.sync_capability END
              FROM event_sync_map esm
              JOIN calendar_sources cs ON cs.id = esm.source_id
              WHERE esm.local_event_id = ?1
@@ -236,6 +238,35 @@ impl<'a> EventSyncMapService<'a> {
         }
     }
 
+    /// Read the newest source name per requested event, as for a single event,
+    /// in one pass even when a search matches thousands of appointments.
+    pub(crate) fn source_names_for_events(
+        &self,
+        requested: &HashSet<i64>,
+    ) -> Result<HashMap<i64, String>> {
+        let mut names = HashMap::new();
+        if requested.is_empty() {
+            return Ok(names);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT esm.local_event_id, cs.name FROM event_sync_map esm
+             JOIN calendar_sources cs ON cs.id = esm.source_id ORDER BY esm.id DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get(0)?;
+            if requested.contains(&id) {
+                if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(id) {
+                    entry.insert(row.get(1)?);
+                }
+                if names.len() == requested.len() {
+                    break;
+                }
+            }
+        }
+        Ok(names)
+    }
+
     pub fn list_synced_local_event_ids(&self) -> Result<HashSet<i64>> {
         let mut stmt = self
             .conn
@@ -275,6 +306,20 @@ impl<'a> EventSyncMapService<'a> {
         Ok(ids.into_iter().collect())
     }
 
+    /// Pausing or disconnecting a provider does not turn cached events
+    /// into editable local events. Match the user-edit guard in EventService.
+    pub(crate) fn list_non_editable_event_ids(&self) -> Result<HashSet<i64>> {
+        let mut query = self.conn.prepare(
+            "SELECT esm.local_event_id FROM event_sync_map esm
+             JOIN calendar_sources cs ON cs.id = esm.source_id
+             WHERE cs.enabled=0 OR cs.sync_capability<>?1 OR (cs.source_type<>'google_ics'
+                AND esm.local_event_id NOT IN (SELECT local_event_id FROM microsoft_editable_events))",
+        )?;
+        let rows = query.query_map([SYNC_CAPABILITY_READ_WRITE], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()
+            .context("Failed to load non-editable event IDs")
+    }
+
     pub fn list_read_only_synced_local_event_ids_for_enabled_sources(
         &self,
     ) -> Result<HashSet<i64>> {
@@ -284,7 +329,9 @@ impl<'a> EventSyncMapService<'a> {
                 "SELECT DISTINCT esm.local_event_id
                  FROM event_sync_map esm
                  JOIN calendar_sources cs ON cs.id = esm.source_id
-                 WHERE cs.enabled = 1 AND cs.sync_capability = ?1",
+                 WHERE cs.enabled = 1 AND (cs.sync_capability = ?1 OR
+                 (cs.source_type='microsoft_graph' AND esm.local_event_id NOT IN
+                    (SELECT local_event_id FROM microsoft_editable_events)))",
             )
             .context("Failed to prepare read-only synced local event ids query")?;
 
@@ -336,7 +383,9 @@ impl<'a> EventSyncMapService<'a> {
                  JOIN calendar_sources cs ON cs.id = esm.source_id
                  WHERE cs.enabled = 1
                    AND esm.source_id = ?1
-                   AND cs.sync_capability = ?2",
+                   AND (cs.sync_capability = ?2 OR
+                     (cs.source_type='microsoft_graph' AND esm.local_event_id NOT IN
+                        (SELECT local_event_id FROM microsoft_editable_events)))",
             )
             .context(
                 "Failed to prepare read-only synced local event ids query for enabled source",

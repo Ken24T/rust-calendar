@@ -3,10 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 pub const GOOGLE_ICS_SOURCE_TYPE: &str = "google_ics";
+pub const MICROSOFT_GRAPH_SOURCE_TYPE: &str = "microsoft_graph";
 pub const SYNC_CAPABILITY_READ_ONLY: &str = "read_only";
 pub const SYNC_CAPABILITY_READ_WRITE: &str = "read_write";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarSource {
     pub id: Option<i64>,
     pub name: String,
@@ -24,20 +25,61 @@ pub struct CalendarSource {
     pub last_push_at: Option<String>,
 }
 
+// Private URLs and incremental sync tokens never belong in diagnostics.
+impl std::fmt::Debug for CalendarSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CalendarSource")
+            .field("id", &self.id)
+            .field("enabled", &self.enabled)
+            .field("sync_capability", &self.sync_capability)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SyncRoute {
+    GoogleFeed,
+    GoogleApi,
+    Outlook,
+}
+
 impl CalendarSource {
+    pub(crate) fn route(&self) -> Result<SyncRoute, String> {
+        match (self.source_type.as_str(), self.sync_capability.as_str()) {
+            (GOOGLE_ICS_SOURCE_TYPE, SYNC_CAPABILITY_READ_ONLY) => Ok(SyncRoute::GoogleFeed),
+            (GOOGLE_ICS_SOURCE_TYPE, SYNC_CAPABILITY_READ_WRITE) => Ok(SyncRoute::GoogleApi),
+            (
+                MICROSOFT_GRAPH_SOURCE_TYPE,
+                SYNC_CAPABILITY_READ_ONLY | SYNC_CAPABILITY_READ_WRITE,
+            ) if self.ics_url.is_empty() && self.api_sync_token.is_none() => Ok(SyncRoute::Outlook),
+            _ => Err("Unsupported calendar provider or access mode".to_owned()),
+        }
+    }
+
+    pub fn is_outlook(&self) -> bool {
+        self.source_type == MICROSOFT_GRAPH_SOURCE_TYPE
+    }
+
+    pub(crate) fn outlook_edits(&self) -> bool {
+        self.is_outlook() && self.sync_capability == SYNC_CAPABILITY_READ_WRITE
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        if self.source_type == GOOGLE_ICS_SOURCE_TYPE
+            && !Self::is_valid_google_ics_url(&self.ics_url)
+        {
+            return Err("Calendar source URL must be a valid Google Calendar ICS URL".to_string());
+        }
+        self.validate_settings()
+    }
+
+    pub(crate) fn validate_settings(&self) -> Result<(), String> {
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Calendar source name cannot be empty".to_string());
         }
 
-        if self.source_type != GOOGLE_ICS_SOURCE_TYPE {
-            return Err("Calendar source type must be 'google_ics'".to_string());
-        }
-
-        if !Self::is_valid_google_ics_url(&self.ics_url) {
-            return Err("Calendar source URL must be a valid Google Calendar ICS URL".to_string());
-        }
+        self.route()?;
 
         if self.poll_interval_minutes <= 0 {
             return Err("Poll interval must be greater than 0 minutes".to_string());
@@ -49,12 +91,6 @@ impl CalendarSource {
 
         if self.sync_future_days <= 0 {
             return Err("Future sync window must be greater than 0 days".to_string());
-        }
-
-        if self.sync_capability != SYNC_CAPABILITY_READ_ONLY
-            && self.sync_capability != SYNC_CAPABILITY_READ_WRITE
-        {
-            return Err("Sync capability must be either 'read_only' or 'read_write'".to_string());
         }
 
         Ok(())

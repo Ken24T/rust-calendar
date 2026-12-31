@@ -22,32 +22,23 @@ pub(crate) fn sanitize_error_message(message: &str, source_url: &str) -> String 
 }
 
 fn redact_embedded_urls(input: &str) -> String {
-    let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        if input[i..].starts_with("https://") || input[i..].starts_with("http://") {
-            let start = i;
-            let mut end = i;
-            while end < bytes.len() {
-                let c = bytes[end] as char;
-                if c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>') {
-                    break;
-                }
-                end += 1;
-            }
-
-            let url = &input[start..end];
-            out.push_str(&redact_url(url));
-            i = end;
-            continue;
+    let mut remaining = input;
+    while let Some(start) = remaining.find("http") {
+        out.push_str(&remaining[..start]);
+        remaining = &remaining[start..];
+        if remaining.starts_with("https://") || remaining.starts_with("http://") {
+            let end = remaining
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>'))
+                .unwrap_or(remaining.len());
+            out.push_str(&redact_url(&remaining[..end]));
+            remaining = &remaining[end..];
+        } else {
+            out.push_str("http");
+            remaining = &remaining[4..];
         }
-
-        out.push(bytes[i] as char);
-        i += 1;
     }
-
+    out.push_str(remaining);
     out
 }
 
@@ -65,15 +56,11 @@ fn redact_bearer_tokens(input: &str) -> String {
         out.push_str(marker);
 
         let token_start = marker_pos + marker.len();
-        let mut token_end = token_start;
-        let bytes = input.as_bytes();
-        while token_end < input.len() {
-            let c = bytes[token_end] as char;
-            if c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '>') {
-                break;
-            }
-            token_end += 1;
-        }
+        let token = input[token_start..].trim_start();
+        let token_len = token
+            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '>'))
+            .unwrap_or(token.len());
+        let token_end = input.len() - token.len() + token_len;
 
         out.push_str("***redacted***");
         cursor = token_end;
@@ -86,6 +73,15 @@ fn redact_bearer_tokens(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{redact_url, sanitize_error_message, REDACTED_URL};
+
+    #[test]
+    fn preserves_non_ascii_diagnostics_while_hiding_private_values() {
+        let text = "Réessayer 📆 https://example.com/privé　Bearer  sécret　終了";
+        assert_eq!(
+            sanitize_error_message(text, ""),
+            "Réessayer 📆 ***redacted-url***　Bearer ***redacted***　終了"
+        );
+    }
 
     #[test]
     fn redact_url_google_ics() {

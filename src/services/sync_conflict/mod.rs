@@ -1,13 +1,25 @@
 #![allow(dead_code)]
 
-use anyhow::{anyhow, Context, Result};
-use chrono::Local;
+use anyhow::{anyhow, ensure, Context, Result};
+use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use rusqlite::{params, Connection};
 
+use crate::models::outbound_sync_operation::OUTBOUND_STATUS_FAILED;
 use crate::models::sync_conflict::{
     SyncConflict, SYNC_CONFLICT_RESOLUTION_REMOTE_WINS, SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL,
     SYNC_CONFLICT_STATUS_OPEN, SYNC_CONFLICT_STATUS_RESOLVED,
 };
+use crate::services::{database::write_transaction, outbound_sync::OutboundSyncService};
+
+/// SQLite's CURRENT_TIMESTAMP is UTC without a suffix. App writes use
+/// RFC 3339 with a local offset and can include subsecond precision.
+fn change_time(value: Option<&str>) -> Result<DateTime<Utc>> {
+    let value = value.context("Missing change time")?;
+    DateTime::parse_from_rfc3339(value)
+        .map(|t| t.to_utc())
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").map(|t| t.and_utc()))
+        .context("Cannot verify the time of the queued change")
+}
 
 pub struct SyncConflictService<'a> {
     conn: &'a Connection,
@@ -125,32 +137,64 @@ impl<'a> SyncConflictService<'a> {
     }
 
     pub fn mark_resolved(&self, conflict_id: i64, resolution: &str) -> Result<()> {
+        let conflict = self
+            .get_by_id(conflict_id)?
+            .context("Conflict no longer exists")?;
+        self.resolve_reviewed(&conflict, resolution)
+    }
+
+    /// Commit the reviewed choice and its queue change together. A worker can
+    /// replace an open conflict while the Settings window is being displayed.
+    pub fn resolve_reviewed(&self, reviewed: &SyncConflict, resolution: &str) -> Result<()> {
         Self::validate_resolution(resolution)?;
-        let now = Local::now().to_rfc3339();
-        let rows_affected = self
-            .conn
-            .execute(
-                "UPDATE sync_conflicts
-                 SET status = ?1,
-                     resolution = ?2,
-                     resolved_at = ?3,
-                     updated_at = ?4
-                 WHERE id = ?5",
-                params![
-                    SYNC_CONFLICT_STATUS_RESOLVED,
-                    resolution,
-                    now,
-                    Local::now().to_rfc3339(),
-                    conflict_id,
-                ],
-            )
-            .context("Failed to resolve sync conflict")?;
+        let id = reviewed.id.context("Conflict is missing an ID")?;
+        write_transaction(self.conn, || {
+            ensure!(
+                reviewed.status == SYNC_CONFLICT_STATUS_OPEN
+                    && self.get_by_id(id)?.as_ref() == Some(reviewed),
+                "This conflict changed. Review the latest version before choosing again."
+            );
+            self.apply_queue_choice(reviewed, resolution)?;
+            let now = Local::now().to_rfc3339();
+            let changed = self.conn.execute(
+                "UPDATE sync_conflicts SET status = ?1, resolution = ?2, resolved_at = ?3, updated_at = ?3
+                 WHERE id = ?4 AND status = ?5",
+                params![SYNC_CONFLICT_STATUS_RESOLVED, resolution, now, id, SYNC_CONFLICT_STATUS_OPEN],
+            ).context("Failed to resolve sync conflict")?;
+            ensure!(changed == 1, "The conflict is no longer open");
+            Ok(())
+        })
+    }
 
-        if rows_affected == 0 {
-            return Err(anyhow!("Sync conflict with id {} not found", conflict_id));
+    fn apply_queue_choice(&self, conflict: &SyncConflict, resolution: &str) -> Result<()> {
+        let queue = OutboundSyncService::new(self.conn);
+        let Some(id) = conflict.outbound_operation_id else {
+            ensure!(
+                resolution == SYNC_CONFLICT_RESOLUTION_REMOTE_WINS,
+                "Conflict has no outbound operation to retry"
+            );
+            return Ok(());
+        };
+
+        // A later edit reuses the row ID. Never discard it or reset its
+        // retry delay based on a decision about an earlier edit.
+        let operation = queue
+            .active_operation_for_identity(conflict.source_id, &conflict.external_uid)?
+            .context("The queued change is no longer active")?;
+        ensure!(
+            operation.id == Some(id)
+                && operation.status == OUTBOUND_STATUS_FAILED
+                && conflict.local_operation_type.as_deref()
+                    == Some(operation.operation_type.as_str())
+                && change_time(operation.updated_at.as_deref())?
+                    <= change_time(conflict.updated_at.as_deref())?,
+            "The queued change has been replaced. Review the latest change before continuing."
+        );
+        if resolution == SYNC_CONFLICT_RESOLUTION_RETRY_LOCAL {
+            queue.reset_operation_to_pending(id)
+        } else {
+            queue.mark_operation_completed(id)
         }
-
-        Ok(())
     }
 
     pub fn resolve_open_for_identity(
@@ -270,6 +314,16 @@ mod tests {
     };
     use crate::services::database::Database;
     use rusqlite::params;
+
+    #[test]
+    fn change_times_preserve_precision_across_database_formats() {
+        use super::change_time;
+        let utc = change_time(Some("2026-12-29 07:00:00")).unwrap();
+        assert_eq!(utc, change_time(Some("2026-12-29T18:00:00+11:00")).unwrap());
+        assert!(change_time(Some("2026-12-29T18:00:00.000000001+11:00")).unwrap() > utc);
+        assert!(change_time(Some("invalid")).is_err());
+        assert!(change_time(None).is_err());
+    }
 
     fn create_source(conn: &rusqlite::Connection) -> i64 {
         conn.execute(

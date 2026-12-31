@@ -25,6 +25,11 @@ pub struct LinkedCountdownCard {
 /// State for the event editing dialog
 pub struct EventDialogState {
     pub event_id: Option<i64>,
+    pub(crate) outlook_destination: Option<i64>,
+    /// The saved event (or series master) when editing began.
+    pub(crate) original: Option<Event>,
+    /// The rule the editor can express, which may omit imported clauses.
+    pub(super) initial_rule: Option<String>,
     pub detached_occurrence_parent_id: Option<i64>,
     pub detached_occurrence_date: Option<DateTime<Local>>,
     pub title: String,
@@ -103,6 +108,9 @@ impl EventDialogState {
 
         Self {
             event_id: None,
+            outlook_destination: None,
+            original: None,
+            initial_rule: None,
             detached_occurrence_parent_id: None,
             detached_occurrence_date: None,
             title: String::new(),
@@ -168,8 +176,11 @@ impl EventDialogState {
             .map(|rrule| ParsedRRule::parse(rrule))
             .unwrap_or_default();
 
-        Self {
+        let mut state = Self {
             event_id: event.id,
+            outlook_destination: None,
+            original: Some(event.clone()),
+            initial_rule: None,
             detached_occurrence_parent_id: None,
             detached_occurrence_date: None,
             title: event.title.clone(),
@@ -206,7 +217,9 @@ impl EventDialogState {
             active_date_picker: None,
             date_picker_viewing: date,
             is_past_event: is_past,
-        }
+        };
+        state.initial_rule = state.build_rrule();
+        state
     }
 
     pub fn from_occurrence(
@@ -216,6 +229,9 @@ impl EventDialogState {
         occurrence_date: DateTime<Local>,
     ) -> Self {
         let mut state = Self::from_event(event, settings);
+        // An expanded occurrence is not the stored parent.
+        state.original = None;
+        state.initial_rule = None;
         state.event_id = None;
         state.detached_occurrence_parent_id = Some(parent_event_id);
         state.detached_occurrence_date = Some(occurrence_date);
@@ -509,7 +525,8 @@ mod tests {
         let mut state = EventDialogState::from_event(&created, &Settings::default());
         state.title = "Changed".to_string();
 
-        let saved = state.save(&db).unwrap();
+        let (saved, history) = state.save(&db).unwrap();
+        assert!(history.is_some());
         assert_eq!(saved.title, "Changed");
     }
 
@@ -566,7 +583,8 @@ mod tests {
         );
         state.title = "Edited occurrence".to_string();
 
-        let saved = state.save(&db).unwrap();
+        let (saved, history) = state.save(&db).unwrap();
+        assert!(history.is_none());
         assert_ne!(saved.id, Some(event_id));
         assert_eq!(saved.title, "Edited occurrence");
         assert!(saved.recurrence_rule.is_none());

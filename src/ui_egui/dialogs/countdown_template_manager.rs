@@ -1,6 +1,7 @@
 //! Countdown card template management dialog for creating, editing, and
 //! deleting reusable visual templates (colours, fonts, default dimensions).
 
+use super::fields::{control_width, CARD_FIELDS};
 use crate::services::countdown::{
     CountdownCardTemplate, CountdownCardTemplateId, CountdownCardVisuals, CountdownService,
     RgbaColor, DEFAULT_TEMPLATE_ID,
@@ -117,12 +118,8 @@ pub fn render_countdown_template_manager_dialog(
 
     let mut dialog_open = state.open;
 
-    egui::Window::new("🎨 Card Templates")
+    super::form_window(ctx, "🎨 Card Templates", [580.0, 480.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_size([580.0, 480.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             // Error/success messages
             if let Some(ref error) = state.error_message {
@@ -141,6 +138,7 @@ pub fn render_countdown_template_manager_dialog(
                 .map(|t| (t.id, t.name.clone()))
                 .collect();
 
+            let body_height = super::form_body_height(ui);
             ui.columns(2, |columns| {
                 // LEFT: template list
                 columns[0].vertical(|ui| {
@@ -149,16 +147,20 @@ pub fn render_countdown_template_manager_dialog(
 
                     egui::Frame::none()
                         .stroke(egui::Stroke::new(
-                            1.0,
+                            1.0_f32,
                             ui.visuals().widgets.noninteractive.bg_stroke.color,
                         ))
                         .rounding(4.0)
                         .inner_margin(4.0)
                         .show(ui, |ui| {
+                            // Keep the New Template button below the list.
+                            let button_height = ui.spacing().interact_size.y
+                                + ui.spacing().item_spacing.y + 4.0;
+                            let list_height = super::form_body_height(ui) - button_height;
                             egui::ScrollArea::vertical()
                                 .id_source("countdown_template_list")
-                                .max_height(200.0)
-                                .min_scrolled_height(200.0)
+                                .auto_shrink([false, true])
+                                .max_height(list_height.clamp(48.0, 200.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(140.0);
 
@@ -208,7 +210,7 @@ pub fn render_countdown_template_manager_dialog(
                 columns[1].vertical(|ui| {
                     egui::ScrollArea::vertical()
                         .id_source("template_editor_scroll")
-                        .max_height(ui.available_height() - 8.0)
+                        .max_height(body_height)
                         .show(ui, |ui| {
                             let is_editing = state.editing_template_id.is_some();
 
@@ -220,11 +222,10 @@ pub fn render_countdown_template_manager_dialog(
                             ui.add_space(8.0);
 
                             // Name field
-                            ui.horizontal(|ui| {
-                                ui.label("Name:");
-                                ui.add(
+                            CARD_FIELDS.row(ui, "Name:", |ui| {
+                                ui.add_sized(
+                                    [control_width(ui), ui.spacing().interact_size.y],
                                     egui::TextEdit::singleline(&mut state.name_input)
-                                        .desired_width(140.0)
                                         .hint_text("Template name"),
                                 );
                             });
@@ -260,26 +261,18 @@ pub fn render_countdown_template_manager_dialog(
                             // Fonts
                             ui.label(RichText::new("Fonts").strong().size(13.0));
                             ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                ui.label("Title size:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut state.visuals.title_font_size,
-                                        10.0..=48.0,
-                                    )
+                            CARD_FIELDS.slider(
+                                ui,
+                                "Title size:",
+                                egui::Slider::new(&mut state.visuals.title_font_size, 10.0..=48.0)
                                     .suffix(" pt"),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Days size:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut state.visuals.days_font_size,
-                                        32.0..=220.0,
-                                    )
+                            );
+                            CARD_FIELDS.slider(
+                                ui,
+                                "Days size:",
+                                egui::Slider::new(&mut state.visuals.days_font_size, 32.0..=220.0)
                                     .suffix(" pt"),
-                                );
-                            });
+                            );
 
                             ui.add_space(8.0);
 
@@ -293,26 +286,18 @@ pub fn render_countdown_template_manager_dialog(
                                     .weak(),
                             );
                             ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                ui.label("Width:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut state.default_card_width,
-                                        60.0..=400.0,
-                                    )
+                            CARD_FIELDS.slider(
+                                ui,
+                                "Width:",
+                                egui::Slider::new(&mut state.default_card_width, 60.0..=400.0)
                                     .suffix(" px"),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Height:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut state.default_card_height,
-                                        60.0..=400.0,
-                                    )
+                            );
+                            CARD_FIELDS.slider(
+                                ui,
+                                "Height:",
+                                egui::Slider::new(&mut state.default_card_height, 60.0..=400.0)
                                     .suffix(" px"),
-                                );
-                            });
+                            );
 
                             ui.add_space(12.0);
 
@@ -405,9 +390,7 @@ pub fn render_countdown_template_manager_dialog(
                 });
             });
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
+            super::form_separator(ui);
 
             // Footer
             ui.horizontal(|ui| {
@@ -491,8 +474,7 @@ fn handle_template_save(
 
 /// Render a labelled colour-picker row.
 fn render_color_row(ui: &mut egui::Ui, label: &str, color: &mut RgbaColor) {
-    ui.horizontal(|ui| {
-        ui.label(label);
+    CARD_FIELDS.row(ui, label, |ui| {
         let mut c32 = rgba_to_color32(*color);
         if egui::color_picker::color_edit_button_srgba(
             ui,

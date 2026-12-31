@@ -25,7 +25,10 @@ pub struct CardSettingsSnapshot {
 }
 
 /// Manages active countdown cards while the calendar app is running.
+#[derive(Clone)]
 pub struct CountdownService {
+    pub(super) revision: i64,
+    pub(super) saved: Option<std::sync::Arc<super::storage::SavedCountdowns>>,
     pub(super) cards: Vec<CountdownCardState>,
     pub(super) next_id: u64,
     pub(super) dirty: bool,
@@ -33,9 +36,13 @@ pub struct CountdownService {
     pub(super) last_geometry_update: Option<Instant>,
     pub(super) visual_defaults: CountdownCardVisuals,
     pub(super) app_window_geometry: Option<CountdownCardGeometry>,
+    pub(super) app_window_maximized: bool,
+    pub(super) app_window_minimized: bool,
     pub(super) notification_config: CountdownNotificationConfig,
     pub(super) auto_dismiss_defaults: CountdownAutoDismissConfig,
     pub(super) display_mode: CountdownDisplayMode,
+    pub(super) category_toolbars_hidden: bool,
+    pub(super) container_cards_only: bool,
     pub(super) container_geometry: Option<CountdownCardGeometry>,
     pub(super) card_order: Vec<CountdownCardId>,
     pub(super) categories: Vec<CountdownCategory>,
@@ -59,21 +66,11 @@ impl CountdownService {
                 .visuals
                 .days_font_size
                 .clamp(MIN_DAYS_FONT_SIZE, MAX_DAYS_FONT_SIZE);
-            // Reset use_default_* flags to false (unchecked by default)
-            card.visuals.use_default_title_bg = false;
-            card.visuals.use_default_title_fg = false;
-            card.visuals.use_default_body_bg = false;
-            card.visuals.use_default_days_fg = false;
         }
         snapshot.visual_defaults.days_font_size = snapshot
             .visual_defaults
             .days_font_size
             .clamp(MIN_DAYS_FONT_SIZE, MAX_DAYS_FONT_SIZE);
-        // Reset use_default_* flags to false for defaults too
-        snapshot.visual_defaults.use_default_title_bg = false;
-        snapshot.visual_defaults.use_default_title_fg = false;
-        snapshot.visual_defaults.use_default_body_bg = false;
-        snapshot.visual_defaults.use_default_days_fg = false;
 
         // Seed the default template if none exist (mirrors DB schema seed)
         if snapshot.templates.is_empty() {
@@ -87,6 +84,8 @@ impl CountdownService {
         }
 
         Self {
+            revision: 0,
+            saved: None,
             cards: snapshot.cards,
             next_id: snapshot.next_id.max(1),
             dirty: false,
@@ -94,9 +93,13 @@ impl CountdownService {
             last_geometry_update: None,
             visual_defaults: snapshot.visual_defaults,
             app_window_geometry: snapshot.app_window_geometry,
+            app_window_maximized: snapshot.app_window_maximized,
+            app_window_minimized: snapshot.app_window_minimized,
             notification_config: snapshot.notification_config,
             auto_dismiss_defaults: snapshot.auto_dismiss_defaults,
             display_mode: snapshot.display_mode,
+            category_toolbars_hidden: snapshot.category_toolbars_hidden,
+            container_cards_only: snapshot.container_cards_only,
             container_geometry: snapshot.container_geometry,
             card_order: snapshot.card_order,
             categories: snapshot.categories,
@@ -298,6 +301,7 @@ impl CountdownService {
             title_override: None,
             auto_title_override: false,
             geometry,
+            cards_only: false,
             visuals: self.effective_visual_defaults_for(category_id),
             last_computed_days: None,
             comment: event_body,

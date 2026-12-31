@@ -1,88 +1,77 @@
-//! Status bar component showing view info, date, event count, and contextual hints.
+//! Status bar component showing calendar details and sync status.
 //!
 //! The status bar displays:
 //! - Current view type and date
 //! - Event counts (today's events + visible period events)
 //! - Next upcoming event with countdown
-//! - Save/sync status indicator
-//! - Contextual keyboard shortcuts based on current state
+//! - Calendar zoom and save/sync status
+//! - A close hint while a dialog is open
 
 use super::state::ViewType;
 use super::CalendarApp;
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use crate::ui_egui::theme::tinted_text;
+use chrono::{Datelike, Duration};
 use egui::{Color32, RichText, Sense};
 
-/// Status bar section separator
-const SEPARATOR_WIDTH: f32 = 8.0;
-
-/// Get theme-aware secondary text color
-fn secondary_text_color(is_dark: bool) -> Color32 {
-    if is_dark {
-        Color32::from_gray(160)
-    } else {
-        Color32::from_gray(100)
-    }
-}
-
-/// Get theme-aware hint text color
-fn hint_text_color(is_dark: bool) -> Color32 {
-    if is_dark {
-        Color32::from_gray(140)
-    } else {
-        Color32::from_gray(110)
-    }
-}
-
-/// Get theme-aware separator color
-fn separator_color(is_dark: bool) -> Color32 {
-    if is_dark {
-        Color32::from_gray(80)
-    } else {
-        Color32::from_gray(180)
-    }
-}
-
 impl CalendarApp {
+    fn status_text(&self) -> Color32 {
+        tinted_text(
+            self.active_theme.text_secondary,
+            self.active_theme.panel_tint(),
+        )
+    }
+
+    fn status_accent(&self) -> Color32 {
+        self.active_theme
+            .accent_text(self.active_theme.panel_tint())
+    }
+
     /// Render the status bar at the bottom of the window
     pub(super) fn render_status_bar(&mut self, ctx: &egui::Context) {
-        let is_dark = self.active_theme.is_dark;
-
         egui::TopBottomPanel::bottom("status_bar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(self.active_theme.panel_tint()))
             .exact_height(24.0)
             .show(ctx, |ui| {
+                super::set_panel_text_style(ui);
                 ui.horizontal_centered(|ui| {
-                    // Left side: View info, date, event counts
-                    self.render_status_left(ui, is_dark);
+                    let width = ui.available_width();
+                    if width < 840.0 {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                    }
+                    self.render_status_left(ui, width);
 
-                    // Spacer
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Right side: Hints, save status, next event (rendered right-to-left)
-                        self.render_status_right(ui, is_dark);
+                        self.render_status_right(ui);
                     });
                 });
             });
     }
 
     /// Render left side of status bar: view indicator, date, event counts
-    fn render_status_left(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let secondary_color = secondary_text_color(is_dark);
-        let sep_color = separator_color(is_dark);
+    fn render_status_left(&mut self, ui: &mut egui::Ui, width: f32) {
+        let secondary_color = self.status_text();
+        let sep_color = self.active_theme.day_border;
 
         // View indicator
         let view_name = match self.current_view {
             ViewType::Day => "📅 Day",
             ViewType::Week => "📆 Week",
             ViewType::WorkWeek => "💼 Work Week",
-            ViewType::Month => "🗓️ Month",
+            ViewType::Month => "📅 Month",
         };
-        ui.label(RichText::new(view_name).small());
+        ui.label(RichText::new(view_name).small().color(self.status_accent()));
 
-        ui.add_space(SEPARATOR_WIDTH);
         ui.separator();
-        ui.add_space(SEPARATOR_WIDTH);
 
         // Current date - clickable to open date picker
-        let date_str = self.current_date.format("%A, %B %d, %Y").to_string();
+        let format = if width < 520.0 {
+            "%d %b %Y"
+        } else if width < 840.0 {
+            "%a %d %b %Y"
+        } else {
+            "%A, %B %d, %Y"
+        };
+        let date_str = self.current_date.format(format).to_string();
         let date_response =
             ui.add(egui::Label::new(RichText::new(&date_str).small()).sense(Sense::click()));
         if date_response.clicked() {
@@ -93,9 +82,7 @@ impl CalendarApp {
         }
         date_response.on_hover_text("Click to go to a specific date");
 
-        ui.add_space(SEPARATOR_WIDTH);
         ui.separator();
-        ui.add_space(SEPARATOR_WIDTH);
 
         // Week number
         let week_num = self.current_date.iso_week().week();
@@ -105,19 +92,14 @@ impl CalendarApp {
                 .color(secondary_color),
         );
 
-        ui.add_space(SEPARATOR_WIDTH);
         ui.separator();
-        ui.add_space(SEPARATOR_WIDTH);
 
         // Event counts - clickable to open search
-        let (today_count, visible_count) = self.get_event_counts();
+        let today_count = self.frame_events.today_count;
+        let visible_count = self.frame_events.visible.len();
 
         // Today's events (always shown)
-        let today_text = if today_count == 1 {
-            "1 today".to_string()
-        } else {
-            format!("{} today", today_count)
-        };
+        let today_text = format!("{today_count} today");
         let today_response =
             ui.add(egui::Label::new(RichText::new(&today_text).small()).sense(Sense::click()));
         if today_response.clicked() {
@@ -126,52 +108,41 @@ impl CalendarApp {
         if today_response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        today_response.on_hover_text("Click to search events");
-
-        // Visible period events (if different from today)
-        if self.current_view != ViewType::Day {
-            ui.label(RichText::new(" · ").small().color(sep_color));
-            let visible_text = if visible_count == 1 {
-                "1 in view".to_string()
-            } else {
-                format!("{} in view", visible_count)
-            };
-            ui.label(RichText::new(&visible_text).small());
+        // Leave room for sync, save and zoom even in a narrow Work Week.
+        if self.current_view != ViewType::Day && ui.available_width() < 240.0 {
+            today_response
+                .on_hover_text(format!("{visible_count} in view\nClick to search events"));
+        } else {
+            today_response.on_hover_text("Click to search events");
+            if self.current_view != ViewType::Day {
+                ui.label(RichText::new(" · ").small().color(sep_color));
+                ui.label(RichText::new(format!("{visible_count} in view")).small());
+            }
         }
     }
 
-    /// Render right side of status bar: save status, next event, keyboard hints
-    fn render_status_right(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let hint_color = hint_text_color(is_dark);
-        let sep_color = separator_color(is_dark);
-
-        // Keyboard hints (contextual)
-        self.render_contextual_hints(ui, hint_color, sep_color);
-
-        ui.add_space(SEPARATOR_WIDTH);
+    /// Render the current zoom, save status, next event and dialog close hint
+    fn render_status_right(&mut self, ui: &mut egui::Ui) {
+        // Allocate essential information from the right edge first. A long
+        // sync message or event title must never cover the date or search.
+        // Use the live calendar zoom so previews and cancellation are visible
+        // independently of the monitor scale and countdown settings.
+        let zoom = ui.ctx().zoom_factor() * 100.0;
+        ui.label(RichText::new(format!("{zoom:.0}%")).small())
+            .on_hover_text("Calendar zoom\nCtrl++ to zoom in, Ctrl+− to zoom out, Ctrl+0 to reset");
         ui.separator();
-        ui.add_space(SEPARATOR_WIDTH);
-
-        // Save/sync status
-        self.render_save_status(ui, is_dark);
-
-        ui.add_space(SEPARATOR_WIDTH);
+        self.render_save_status(ui, self.active_theme.is_dark);
         ui.separator();
-        ui.add_space(SEPARATOR_WIDTH);
+        self.render_calendar_sync_status(ui, self.active_theme.is_dark);
 
-        // Calendar sync scheduler status
-        self.render_calendar_sync_status(ui, is_dark);
-
-        ui.add_space(SEPARATOR_WIDTH);
-        ui.separator();
-        ui.add_space(SEPARATOR_WIDTH);
-
-        // Next upcoming event
-        self.render_next_event(ui, is_dark);
+        if ui.available_width() > 120.0 {
+            ui.separator();
+            self.render_next_event(ui);
+        }
+        self.render_dialog_close_hint(ui);
     }
 
-    /// Render contextual keyboard hints based on current app state
-    fn render_contextual_hints(&self, ui: &mut egui::Ui, hint_color: Color32, sep_color: Color32) {
+    fn render_dialog_close_hint(&self, ui: &mut egui::Ui) {
         let any_dialog_open = self.show_event_dialog
             || self.show_settings_dialog
             || self.state.show_search_dialog
@@ -180,20 +151,19 @@ impl CalendarApp {
             || self.state.show_about_dialog
             || self.confirm_dialog.is_open();
 
-        if any_dialog_open {
-            // Dialog is open - show Esc hint
-            ui.label(RichText::new("Esc: Close").small().color(hint_color));
-        } else {
-            // No dialog - show navigation hints
-            ui.label(RichText::new("Ctrl+N: New").small().color(hint_color));
-            ui.add_space(4.0);
-            ui.label(RichText::new("·").small().color(sep_color));
-            ui.add_space(4.0);
-            ui.label(RichText::new("D/W/M: View").small().color(hint_color));
-            ui.add_space(4.0);
-            ui.label(RichText::new("·").small().color(sep_color));
-            ui.add_space(4.0);
-            ui.label(RichText::new("Arrows: Navigate").small().color(hint_color));
+        if !any_dialog_open {
+            return;
+        }
+
+        let galley = ui.painter().layout_no_wrap(
+            "Esc: Close".to_owned(),
+            egui::TextStyle::Small.resolve(ui.style()),
+            self.status_text(),
+        );
+        let gap = ui.spacing().item_spacing.x;
+        if galley.size().x + 2.0 * gap <= ui.available_width() {
+            ui.add(egui::Separator::default().spacing(gap));
+            ui.label(galley);
         }
     }
 
@@ -216,23 +186,27 @@ impl CalendarApp {
 
         if countdown_dirty {
             // Unsaved changes
-            let response = ui.label(RichText::new("● Unsaved").small().color(unsaved_color));
+            let response = ui.label(
+                RichText::new("● Unsaved")
+                    .small()
+                    .color(tinted_text(unsaved_color, self.active_theme.panel_tint())),
+            );
             response.on_hover_text("There are unsaved changes");
         } else {
             // All saved
-            let response = ui.label(RichText::new("✓ Saved").small().color(saved_color));
+            let response = ui.label(
+                RichText::new("✔ Saved")
+                    .small()
+                    .color(tinted_text(saved_color, self.active_theme.panel_tint())),
+            );
             response.on_hover_text("All changes saved");
         }
     }
 
     /// Render calendar sync scheduler status and next-run countdown.
     fn render_calendar_sync_status(&self, ui: &mut egui::Ui, is_dark: bool) {
-        let neutral_color = secondary_text_color(is_dark);
-        let info_color = if is_dark {
-            Color32::from_rgb(110, 180, 255)
-        } else {
-            Color32::from_rgb(50, 110, 190)
-        };
+        let neutral_color = self.status_text();
+        let info_color = self.status_accent();
         let error_color = if is_dark {
             Color32::from_rgb(255, 150, 150)
         } else {
@@ -251,7 +225,7 @@ impl CalendarApp {
             };
 
             let color = if self.calendar_sync_status_is_error {
-                error_color
+                tinted_text(error_color, self.active_theme.panel_tint())
             } else {
                 info_color
             };
@@ -259,34 +233,28 @@ impl CalendarApp {
             (with_countdown, color)
         } else if let Some(wait) = countdown_text {
             (format!("↻ Calendar sync in {}", wait), neutral_color)
+        } else if ui.available_width() < 110.0 {
+            ("↻ Sync idle".to_string(), neutral_color)
         } else {
             ("↻ Calendar sync idle".to_string(), neutral_color)
         };
 
-        let response = ui.label(RichText::new(status_text).small().color(color));
-        response.on_hover_text("Google Calendar sync status and next scheduled run");
+        ui.add(egui::Label::new(RichText::new(&status_text).small().color(color)).truncate())
+            .on_hover_text(status_text);
     }
 
     /// Render next upcoming event with countdown
-    fn render_next_event(&self, ui: &mut egui::Ui, is_dark: bool) {
-        // Theme-aware accent color for next event
-        let accent_color = if is_dark {
-            Color32::from_rgb(100, 180, 255)
-        } else {
-            Color32::from_rgb(40, 100, 180)
-        };
-        let muted_color = secondary_text_color(is_dark);
-
-        if let Some((title, countdown)) = self.get_next_upcoming_event() {
-            let truncated_title = if title.len() > 25 {
-                format!("{}…", &title[..24])
-            } else {
-                title.clone()
-            };
-
+    fn render_next_event(&self, ui: &mut egui::Ui) {
+        let accent_color = self.status_accent();
+        let muted_color = self.status_text();
+        if let Some((title, duration)) = &self.frame_events.next {
+            let countdown = format_duration_short(*duration);
+            let truncated_title = short_title(title);
             let next_text = format!("Next: {} in {}", truncated_title, countdown);
-            let response = ui.label(RichText::new(&next_text).small().color(accent_color));
-            response.on_hover_text(format!("Upcoming: {}", title));
+            ui.add(
+                egui::Label::new(RichText::new(&next_text).small().color(accent_color)).truncate(),
+            )
+            .on_hover_text(format!("Upcoming: {title} in {countdown}"));
         } else {
             ui.label(
                 RichText::new("No upcoming events")
@@ -295,109 +263,13 @@ impl CalendarApp {
             );
         }
     }
+}
 
-    /// Get event counts: (today's events, visible period events)
-    fn get_event_counts(&self) -> (usize, usize) {
-        let event_service = self.context.event_service();
-        let today = Local::now().date_naive();
-
-        // Today's events
-        let today_start = Local
-            .from_local_datetime(&today.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let today_end = Local
-            .from_local_datetime(&today.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        let today_count = event_service
-            .expand_recurring_events(today_start, today_end)
-            .map(|events| events.len())
-            .unwrap_or(0);
-
-        // Visible period events
-        let visible_count = self.get_visible_event_count();
-
-        (today_count, visible_count)
-    }
-
-    /// Get the count of events visible in the current view period
-    fn get_visible_event_count(&self) -> usize {
-        let event_service = self.context.event_service();
-
-        let (start_date, end_date) = match self.current_view {
-            ViewType::Day => (self.current_date, self.current_date),
-            ViewType::Week => {
-                let weekday = self.current_date.weekday().num_days_from_sunday() as i64;
-                let offset = (weekday - self.settings.first_day_of_week as i64 + 7) % 7;
-                let week_start = self.current_date - Duration::days(offset);
-                let week_end = week_start + Duration::days(6);
-                (week_start, week_end)
-            }
-            ViewType::WorkWeek => {
-                let weekday = self.current_date.weekday().num_days_from_sunday() as i64;
-                let offset = (weekday - self.settings.first_day_of_work_week as i64 + 7) % 7;
-                let work_start = self.current_date - Duration::days(offset);
-                let work_end = work_start + Duration::days(4);
-                (work_start, work_end)
-            }
-            ViewType::Month => {
-                let first_of_month = self.current_date.with_day(1).unwrap();
-                let last_of_month = if self.current_date.month() == 12 {
-                    NaiveDate::from_ymd_opt(self.current_date.year() + 1, 1, 1)
-                        .unwrap()
-                        .pred_opt()
-                        .unwrap()
-                } else {
-                    NaiveDate::from_ymd_opt(
-                        self.current_date.year(),
-                        self.current_date.month() + 1,
-                        1,
-                    )
-                    .unwrap()
-                    .pred_opt()
-                    .unwrap()
-                };
-                (first_of_month, last_of_month)
-            }
-        };
-
-        let start_datetime = Local
-            .from_local_datetime(&start_date.and_hms_opt(0, 0, 0).unwrap())
-            .single()
-            .unwrap();
-        let end_datetime = Local
-            .from_local_datetime(&end_date.and_hms_opt(23, 59, 59).unwrap())
-            .single()
-            .unwrap();
-
-        event_service
-            .expand_recurring_events(start_datetime, end_datetime)
-            .map(|events| events.len())
-            .unwrap_or(0)
-    }
-
-    /// Get the next upcoming event title and countdown string
-    fn get_next_upcoming_event(&self) -> Option<(String, String)> {
-        let event_service = self.context.event_service();
-        let now = Local::now();
-
-        // Look ahead up to 7 days for the next event
-        let end = now + Duration::days(7);
-
-        let events = event_service.expand_recurring_events(now, end).ok()?;
-
-        // Find the next event that starts after now
-        let next_event = events
-            .into_iter()
-            .filter(|e| e.start > now)
-            .min_by_key(|e| e.start)?;
-
-        let duration = next_event.start.signed_duration_since(now);
-        let countdown = format_duration_short(duration);
-
-        Some((next_event.title.clone(), countdown))
+fn short_title(title: &str) -> String {
+    if title.chars().nth(25).is_some() {
+        format!("{}…", title.chars().take(24).collect::<String>())
+    } else {
+        title.to_owned()
     }
 }
 
@@ -436,5 +308,21 @@ fn format_duration_short(duration: Duration) -> String {
         format!("{}m", minutes)
     } else {
         "< 1m".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_title;
+
+    #[test]
+    fn upcoming_titles_never_split_utf8() {
+        let prefix = "a".repeat(23);
+        assert_eq!(
+            short_title(&format!("{prefix}🎂 party")),
+            format!("{prefix}🎂…")
+        );
+        assert_eq!(short_title("Déjeuner à Sydney"), "Déjeuner à Sydney");
+        assert_eq!(short_title(&"é".repeat(25)), "é".repeat(25));
     }
 }

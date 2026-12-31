@@ -6,48 +6,11 @@ This document outlines planned enhancements for future development.
 
 ## 1. Dim Past All-Day Events
 
-**Priority:** Low  
-**Complexity:** Simple  
-**Status:** Planned
+**Status** — Implemented in development
 
-### Current Behavior
-
-
-- Past timed events are dimmed to 50% opacity in Day, Week, and Month views
-- All-day events are NOT dimmed, even when they're in the past
-
-### Desired Behavior
-
-
-- All-day events that have ended should also be dimmed to 50% opacity
-- Consistent visual treatment for all past events
-
-### Implementation Notes
-
-#### Files to Modify
-
-
-- `src/ui_egui/views/week_shared.rs` - Ribbon/all-day event rendering
-- `src/ui_egui/views/day_view.rs` - All-day event section
-- `src/ui_egui/views/month_view.rs` - Already handles timed events, check all-day
-
-#### Logic
-
-```rust
-// For all-day events, check if end date is before today
-let today = Local::now().date_naive();
-let is_past = event.end.date_naive() < today;
-
-// For multi-day all-day events, only dim if the ENTIRE event has passed
-// e.g., "Newcastle Trip" spanning Nov 24-27 should not be dimmed on Nov 25
-```
-
-#### Considerations
-
-
-- Multi-day events: Only dim after the last day has passed
-- Current day all-day events: Should NOT be dimmed
-- Consistent with timed event dimming (50% opacity via `linear_multiply(0.5)`)
+Day, Week, Work Week and Month use the last displayed local date to dim a
+completed all-day event. The Day ribbon follows the existing visibility setting.
+See [All-Day Event Ribbon](USER_GUIDE.md#all-day-event-ribbon).
 
 ---
 
@@ -148,9 +111,8 @@ fn format_date_range(start: DateTime<Local>, end: DateTime<Local>, all_day: bool
 
 ## Implementation Order
 
-1. **Dim Past All-Day Events** — Quick win, 1–2 hours
-2. **Countdown Card Tooltip Date Range** — Quick win, 30 mins
+1. **Countdown Card Tooltip Date Range** — Quick win, 30 mins
 
 ---
 
-<!-- Last Updated: March 2, 2026 -->
+<!-- Last Updated: December 28, 2026 -->

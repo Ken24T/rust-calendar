@@ -51,10 +51,14 @@ pub fn render_countdown_menu_items(
     }
 }
 
+#[cfg(test)]
+mod all_day_tests;
 mod day_context_menu;
 mod day_event_rendering;
 mod day_time_slot;
 pub mod day_view;
+mod event_change;
+mod event_gesture;
 mod event_helpers;
 mod event_rendering;
 mod month_context_menu;
@@ -62,13 +66,16 @@ mod month_day_cell;
 pub mod month_view;
 mod palette;
 pub mod quarter_view;
+mod ribbon;
+mod slot_interactions;
 mod time_grid;
 mod time_grid_cell;
 mod time_grid_context_menu;
+mod time_slots;
 pub mod utils;
+mod week_columns;
 pub mod week_shared;
 pub mod week_view;
-pub mod workweek_view;
 
 pub use event_helpers::*;
 

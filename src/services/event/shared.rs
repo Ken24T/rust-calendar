@@ -8,7 +8,10 @@ pub(crate) fn serialize_exceptions(exceptions: Option<&Vec<DateTime<Local>>>) ->
     })
 }
 
-pub(crate) fn deserialize_exceptions(json: Option<String>) -> Result<Option<Vec<DateTime<Local>>>> {
+pub(super) fn deserialize_exceptions(
+    json: Option<String>,
+    all_day: bool,
+) -> Result<Option<Vec<DateTime<Local>>>> {
     let Some(json) = json else {
         return Ok(None);
     };
@@ -17,15 +20,22 @@ pub(crate) fn deserialize_exceptions(json: Option<String>) -> Result<Option<Vec<
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     let parsed = dates
         .into_iter()
-        .filter_map(|value| DateTime::parse_from_rfc3339(&value).ok())
-        .map(|dt| dt.with_timezone(&Local))
+        .filter_map(|value| event_datetime(value, all_day).ok())
         .collect();
 
     Ok(Some(parsed))
 }
 
-pub(crate) fn to_local_datetime(value: String) -> Result<DateTime<Local>> {
-    DateTime::parse_from_rfc3339(&value)
-        .map(|dt| dt.with_timezone(&Local))
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+pub(super) fn event_datetime(value: String, all_day: bool) -> Result<DateTime<Local>> {
+    let dt = DateTime::parse_from_rfc3339(&value)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    if all_day {
+        // An all-day date stays on the same day when the user changes zones.
+        if let Some(local) =
+            super::recurrence::utils::resolve_local_datetime(dt.date_naive(), dt.time())
+        {
+            return Ok(local);
+        }
+    }
+    Ok(dt.with_timezone(&Local))
 }

@@ -11,9 +11,26 @@ use super::palette::apply_event_palette_if_needed;
 use super::service::CountdownService;
 
 impl CountdownService {
-    /// Synchronize stored card titles with the latest event label.
-    /// Only updates cards that are still using the automatic event title (no override).
+    pub(crate) fn sync_from_event(&mut self, event: &crate::models::event::Event) {
+        if let Some(event_id) = event.id {
+            let event_color = event
+                .color
+                .as_ref()
+                .and_then(|hex| crate::services::countdown::RgbaColor::from_hex_str(hex));
+
+            self.sync_title_for_event(event_id, event.title.clone());
+            self.sync_event_color_for_event(event_id, event_color);
+            if !event.is_recurring() {
+                self.sync_event_window(event_id, event.start, event.end);
+            }
+        }
+    }
+
+    /// A linked card follows the event name unless the user supplied a title.
     pub fn sync_title_for_event(&mut self, event_id: i64, title: impl Into<String>) {
+        // Previous versions saved the event location as an automatic override.
+        // Only clear generated labels, even if a manual title matches the location.
+        self.sync_title_override_for_event(event_id, None);
         let title = title.into();
         let mut changed = false;
         for card in self
@@ -55,7 +72,6 @@ impl CountdownService {
         }
     }
 
-    #[allow(dead_code)]
     pub fn sync_title_override_for_event(&mut self, event_id: i64, label: Option<String>) {
         let mut changed = false;
         for card in self
@@ -68,7 +84,7 @@ impl CountdownService {
                 continue;
             }
 
-            if card.title_override != label {
+            if card.title_override != label || card.auto_title_override != label.is_some() {
                 card.title_override = label.clone();
                 card.auto_title_override = label.is_some();
                 changed = true;
@@ -99,6 +115,46 @@ impl CountdownService {
 
         if changed {
             self.dirty = true;
+        }
+    }
+
+    /// Move an automatic countdown with its linked event. A countdown created
+    /// during an event tracks its end. Independently selected targets stay put.
+    pub(crate) fn sync_event_window(
+        &mut self,
+        event_id: i64,
+        start: DateTime<Local>,
+        end: DateTime<Local>,
+    ) {
+        let mut resort = false;
+        let now = Local::now();
+        for card in self
+            .cards
+            .iter_mut()
+            .filter(|card| card.event_id == Some(event_id))
+        {
+            if card.event_start == Some(start) && card.event_end == Some(end) {
+                continue;
+            }
+            let target = Some(card.start_at);
+            let updated = if target == card.event_start {
+                start
+            } else if target == card.event_end {
+                end
+            } else {
+                card.start_at
+            };
+            card.event_start = Some(start);
+            card.event_end = Some(end);
+            self.dirty = true;
+            if card.start_at != updated {
+                card.start_at = updated;
+                card.record_days_remaining(card.compute_days_remaining(now));
+                resort = true;
+            }
+        }
+        if resort {
+            self.sort_cards_by_date();
         }
     }
 
@@ -217,5 +273,38 @@ mod tests {
         svc.sync_start_at_for_event(10, new_start);
         assert_eq!(svc.cards()[0].start_at, new_start);
         assert!(svc.is_dirty());
+    }
+
+    #[test]
+    fn moved_event_keeps_end_targets_and_custom_dates() {
+        let start = Local::now() + Duration::days(3);
+        let end = start + Duration::hours(1);
+        let custom = start - Duration::hours(4);
+        let next = start + Duration::days(8);
+        let finish = next + Duration::minutes(50);
+        let mut svc = CountdownService::new();
+        for (target, expected) in [(start, next), (end, finish), (custom, custom)] {
+            let id = svc.create_card(
+                Some(10),
+                "Event",
+                target,
+                Some(start),
+                Some(end),
+                None,
+                None,
+                120.0,
+                110.0,
+            );
+            svc.sync_event_window(10, next, finish);
+            let card = svc.cards().iter().find(|c| c.id == id).unwrap();
+            assert_eq!(card.start_at, expected);
+            assert_eq!(
+                (card.event_start, card.event_end),
+                (Some(next), Some(finish))
+            );
+        }
+        svc.mark_clean();
+        svc.sync_event_window(10, next, finish);
+        assert!(!svc.is_dirty());
     }
 }
