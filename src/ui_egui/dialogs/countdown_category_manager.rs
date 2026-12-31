@@ -1,6 +1,7 @@
 //! Countdown category management dialog for creating, editing, and deleting
 //! countdown card categories (separate from event categories).
 
+use super::fields::{control_width, CARD_FIELDS};
 use crate::services::countdown::{
     CountdownCardTemplate, CountdownCardTemplateId, CountdownCardVisuals, CountdownCategory,
     CountdownCategoryId, CountdownService, LayoutOrientation, RgbaColor, DEFAULT_CATEGORY_ID,
@@ -10,17 +11,6 @@ use egui::{Color32, RichText};
 /// Convert an [`RgbaColor`] to an egui [`Color32`].
 fn rgba_to_color32(c: RgbaColor) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
-}
-
-/// Convert an egui [`Color32`] to an [`RgbaColor`].
-#[allow(dead_code)]
-fn color32_to_rgba(c: Color32) -> RgbaColor {
-    RgbaColor {
-        r: c.r(),
-        g: c.g(),
-        b: c.b(),
-        a: c.a(),
-    }
 }
 
 /// State for the countdown category management dialog.
@@ -142,12 +132,8 @@ pub fn render_countdown_category_manager_dialog(
 
     let mut dialog_open = state.open;
 
-    egui::Window::new("📂 Countdown Categories")
+    super::form_window(ctx, "📂 Countdown Categories", [620.0, 520.0])
         .open(&mut dialog_open)
-        .collapsible(false)
-        .resizable(true)
-        .default_size([620.0, 520.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             // Error/success messages at top
             if let Some(ref error) = state.error_message {
@@ -169,6 +155,7 @@ pub fn render_countdown_category_manager_dialog(
                 })
                 .collect();
 
+            let body_height = super::form_body_height(ui);
             ui.columns(2, |columns| {
                 // LEFT: category list
                 columns[0].vertical(|ui| {
@@ -177,7 +164,7 @@ pub fn render_countdown_category_manager_dialog(
 
                     egui::Frame::none()
                         .stroke(egui::Stroke::new(
-                            1.0,
+                            1.0_f32,
                             ui.visuals().widgets.noninteractive.bg_stroke.color,
                         ))
                         .rounding(4.0)
@@ -185,8 +172,8 @@ pub fn render_countdown_category_manager_dialog(
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .id_source("countdown_category_list")
-                                .max_height(220.0)
-                                .min_scrolled_height(220.0)
+                                .auto_shrink([false, true])
+                                .max_height(super::form_body_height(ui).min(220.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(160.0);
 
@@ -232,7 +219,7 @@ pub fn render_countdown_category_manager_dialog(
                 columns[1].vertical(|ui| {
                     egui::ScrollArea::vertical()
                         .id_source("category_editor_scroll")
-                        .max_height(ui.available_height() - 8.0)
+                        .max_height(body_height)
                         .show(ui, |ui| {
                     let is_editing = state.editing_category_id.is_some();
                     let is_default = state
@@ -248,14 +235,14 @@ pub fn render_countdown_category_manager_dialog(
                     ui.add_space(8.0);
 
                     // Name field
-                    ui.horizontal(|ui| {
-                        ui.label("Name:");
-                        ui.add_enabled(
-                            !is_default,
-                            egui::TextEdit::singleline(&mut state.name_input)
-                                .desired_width(130.0)
-                                .hint_text("Category name"),
-                        );
+                    CARD_FIELDS.row(ui, "Name:", |ui| {
+                        ui.add_enabled_ui(!is_default, |ui| {
+                            ui.add_sized(
+                                [control_width(ui), ui.spacing().interact_size.y],
+                                egui::TextEdit::singleline(&mut state.name_input)
+                                    .hint_text("Category name"),
+                            );
+                        });
                     });
                     if is_default {
                         ui.label(
@@ -268,8 +255,7 @@ pub fn render_countdown_category_manager_dialog(
                     ui.add_space(4.0);
 
                     // Display order field
-                    ui.horizontal(|ui| {
-                        ui.label("Order:");
+                    CARD_FIELDS.row(ui, "Order:", |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut state.display_order_input)
                                 .desired_width(50.0)
@@ -382,8 +368,7 @@ pub fn render_countdown_category_manager_dialog(
                                 .map(|t| (t.id, t.name.clone()))
                                 .collect();
 
-                            ui.horizontal(|ui| {
-                                ui.label("Template:");
+                            CARD_FIELDS.row(ui, "Template:", |ui| {
                                 let current_label = state
                                     .template_id
                                     .and_then(|tid| {
@@ -396,7 +381,8 @@ pub fn render_countdown_category_manager_dialog(
 
                                 egui::ComboBox::from_id_source("category_template_combo")
                                     .selected_text(current_label)
-                                    .width(160.0)
+                                    .width(control_width(ui))
+                                    .truncate()
                                     .show_ui(ui, |ui| {
                                         // "None" option = inherit global defaults
                                         if ui
@@ -435,8 +421,7 @@ pub fn render_countdown_category_manager_dialog(
                             ui.add_space(8.0);
 
                             // Orientation selector
-                            ui.horizontal(|ui| {
-                                ui.label("Orientation:");
+                            CARD_FIELDS.wrapped(ui, "Orientation:", |ui| {
                                 ui.radio_value(
                                     &mut state.orientation,
                                     LayoutOrientation::Auto,
@@ -466,28 +451,20 @@ pub fn render_countdown_category_manager_dialog(
                             ui.add_space(2.0);
 
                             // Card width
-                            ui.horizontal(|ui| {
-                                ui.label("Width:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut state.default_card_width,
-                                        60.0..=400.0,
-                                    )
+                            CARD_FIELDS.slider(
+                                ui,
+                                "Width:",
+                                egui::Slider::new(&mut state.default_card_width, 60.0..=400.0)
                                     .suffix(" px"),
-                                );
-                            });
+                            );
 
                             // Card height
-                            ui.horizontal(|ui| {
-                                ui.label("Height:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut state.default_card_height,
-                                        60.0..=400.0,
-                                    )
+                            CARD_FIELDS.slider(
+                                ui,
+                                "Height:",
+                                egui::Slider::new(&mut state.default_card_height, 60.0..=400.0)
                                     .suffix(" px"),
-                                );
-                            });
+                            );
 
                             // Template preview (show resolved colours)
                             if let Some(tid) = state.template_id {
@@ -504,9 +481,7 @@ pub fn render_countdown_category_manager_dialog(
                 });
             });
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
+            super::form_separator(ui);
 
             // Footer
             ui.horizontal(|ui| {
@@ -602,47 +577,19 @@ fn handle_save(
     }
 }
 
-/// Render a labelled colour-picker row for a category default colour.
-#[allow(dead_code)]
-fn render_category_color_row(ui: &mut egui::Ui, label: &str, color: &mut RgbaColor) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        let mut c32 = rgba_to_color32(*color);
-        if egui::color_picker::color_edit_button_srgba(
-            ui,
-            &mut c32,
-            egui::color_picker::Alpha::Opaque,
-        )
-        .changed()
-        {
-            *color = color32_to_rgba(c32);
-        }
-    });
-}
-
 /// Render a read-only preview of a template's colours and fonts.
 fn render_template_preview(ui: &mut egui::Ui, tmpl: &CountdownCardTemplate) {
-    ui.horizontal(|ui| {
-        let swatch = |ui: &mut egui::Ui, label: &str, c: RgbaColor| {
-            ui.label(label);
-            let c32 = rgba_to_color32(c);
-            let (rect, _resp) =
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, c32);
-        };
-        swatch(ui, "Title BG:", tmpl.visuals.title_bg_color);
-        swatch(ui, "Body BG:", tmpl.visuals.body_bg_color);
+    let swatch = |ui: &mut egui::Ui, color: RgbaColor| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, rgba_to_color32(color));
+    };
+    CARD_FIELDS.row(ui, "Title BG:", |ui| {
+        swatch(ui, tmpl.visuals.title_bg_color);
+        CARD_FIELDS.row(ui, "Body BG:", |ui| swatch(ui, tmpl.visuals.body_bg_color));
     });
-    ui.horizontal(|ui| {
-        let swatch = |ui: &mut egui::Ui, label: &str, c: RgbaColor| {
-            ui.label(label);
-            let c32 = rgba_to_color32(c);
-            let (rect, _resp) =
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, c32);
-        };
-        swatch(ui, "Title FG:", tmpl.visuals.title_fg_color);
-        swatch(ui, "Days FG:", tmpl.visuals.days_fg_color);
+    CARD_FIELDS.row(ui, "Title FG:", |ui| {
+        swatch(ui, tmpl.visuals.title_fg_color);
+        CARD_FIELDS.row(ui, "Days FG:", |ui| swatch(ui, tmpl.visuals.days_fg_color));
     });
     ui.label(
         RichText::new(format!(

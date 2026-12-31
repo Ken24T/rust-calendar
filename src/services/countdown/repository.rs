@@ -3,7 +3,6 @@
 //! This module provides CRUD operations for countdown cards stored in SQLite.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Local};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::models::{
@@ -42,7 +41,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                     auto_dismiss_delay_seconds,
                     last_computed_days, last_warning_state, last_notification_time,
-                    category_id
+                    category_id, cards_only
              FROM countdown_cards
              ORDER BY id",
         )?;
@@ -73,7 +72,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                     auto_dismiss_delay_seconds,
                     last_computed_days, last_warning_state, last_notification_time,
-                    category_id
+                    category_id, cards_only
              FROM countdown_cards WHERE id = ?",
         )?;
 
@@ -100,7 +99,7 @@ impl<'a> CountdownRepository<'a> {
                     auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                     auto_dismiss_delay_seconds,
                     last_computed_days, last_warning_state, last_notification_time,
-                    category_id
+                    category_id, cards_only
              FROM countdown_cards WHERE event_id = ?",
         )?;
 
@@ -120,7 +119,8 @@ impl<'a> CountdownRepository<'a> {
         let last_warning_str = card.last_warning_state.map(warning_state_to_string);
         let last_notif_str = card.last_notification_time.map(|t| t.to_rfc3339());
 
-        self.conn
+        let inserted = self
+            .conn
             .execute(
                 "INSERT INTO countdown_cards (
                 id, event_id, event_title, start_at, event_start, event_end,
@@ -137,7 +137,7 @@ impl<'a> CountdownRepository<'a> {
                 auto_dismiss_enabled, auto_dismiss_on_event_start, auto_dismiss_on_event_end,
                 auto_dismiss_delay_seconds,
                 last_computed_days, last_warning_state, last_notification_time,
-                category_id
+                category_id, cards_only
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                 ?11, ?12, ?13, ?14,
@@ -150,7 +150,7 @@ impl<'a> CountdownRepository<'a> {
                 ?38,
                 ?39, ?40, ?41, ?42,
                 ?43, ?44, ?45,
-                ?46
+                ?46, ?47
             )",
                 params![
                     card.id.0 as i64,
@@ -199,9 +199,11 @@ impl<'a> CountdownRepository<'a> {
                     last_warning_str,
                     last_notif_str,
                     card.category_id.0,
+                    card.cards_only,
                 ],
             )
             .context("Failed to insert countdown card")?;
+        anyhow::ensure!(inserted == 1, "No countdown card was inserted");
 
         Ok(())
     }
@@ -232,7 +234,7 @@ impl<'a> CountdownRepository<'a> {
                 auto_dismiss_enabled = ?39, auto_dismiss_on_event_start = ?40, auto_dismiss_on_event_end = ?41,
                 auto_dismiss_delay_seconds = ?42,
                 last_computed_days = ?43, last_warning_state = ?44, last_notification_time = ?45,
-                category_id = ?46,
+                category_id = ?46, cards_only = ?47,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = ?1",
             params![
@@ -282,6 +284,7 @@ impl<'a> CountdownRepository<'a> {
                 last_warning_str,
                 last_notif_str,
                 card.category_id.0,
+                card.cards_only,
             ],
         ).context("Failed to update countdown card")?;
 
@@ -315,29 +318,15 @@ fn row_to_card_state(row: &Row<'_>) -> rusqlite::Result<CountdownCardState> {
     let id: i64 = row.get(0)?;
     let event_id: Option<i64> = row.get(1)?;
     let event_title: String = row.get(2)?;
-    let start_at_str: String = row.get(3)?;
-    let event_start_str: Option<String> = row.get(4)?;
-    let event_end_str: Option<String> = row.get(5)?;
+    // A malformed date must stop load and restore validation. Substituting
+    // the current time could dismiss a card or send a false notification.
+    let start_at = row.get(3)?;
+    let event_start = row.get(4)?;
+    let event_end = row.get(5)?;
     let title_override: Option<String> = row.get(6)?;
     let auto_title_override: bool = row.get(7)?;
     let comment: Option<String> = row.get(8)?;
     let event_color_str: Option<String> = row.get(9)?;
-
-    let start_at = DateTime::parse_from_rfc3339(&start_at_str)
-        .map(|dt| dt.with_timezone(&Local))
-        .unwrap_or_else(|_| Local::now());
-
-    let event_start = event_start_str.and_then(|s| {
-        DateTime::parse_from_rfc3339(&s)
-            .map(|dt| dt.with_timezone(&Local))
-            .ok()
-    });
-
-    let event_end = event_end_str.and_then(|s| {
-        DateTime::parse_from_rfc3339(&s)
-            .map(|dt| dt.with_timezone(&Local))
-            .ok()
-    });
 
     let event_color = event_color_str.and_then(|s| {
         let parts: Vec<&str> = s.split(',').collect();
@@ -384,15 +373,10 @@ fn row_to_card_state(row: &Row<'_>) -> rusqlite::Result<CountdownCardState> {
 
     let last_computed_days: Option<i64> = row.get(42)?;
     let last_warning_str: Option<String> = row.get(43)?;
-    let last_notification_str: Option<String> = row.get(44)?;
+    let last_notification_time = row.get(44)?;
     let category_id: i64 = row.get(45)?;
 
     let last_warning_state = last_warning_str.and_then(|s| string_to_warning_state(&s));
-    let last_notification_time = last_notification_str.and_then(|s| {
-        DateTime::parse_from_rfc3339(&s)
-            .map(|dt| dt.with_timezone(&Local))
-            .ok()
-    });
 
     Ok(CountdownCardState {
         id: CountdownCardId(id as u64),
@@ -412,6 +396,7 @@ fn row_to_card_state(row: &Row<'_>) -> rusqlite::Result<CountdownCardState> {
         last_notification_time,
         auto_dismiss,
         category_id: CountdownCategoryId(category_id),
+        cards_only: row.get("cards_only")?,
     })
 }
 

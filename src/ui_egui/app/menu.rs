@@ -1,20 +1,25 @@
 use super::CalendarApp;
 use crate::services::countdown::CountdownDisplayMode;
 use crate::services::template::TemplateService;
+use crate::ui_egui::dialogs::theme_dialog::colour_menu;
 use crate::ui_egui::event_dialog::EventDialogState;
+use crate::ui_egui::theme::ThemePreset;
 use egui::Context;
 
 impl CalendarApp {
     pub(super) fn render_menu_bar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
-                self.render_file_menu(ui, ctx);
-                self.render_edit_menu(ui);
-                self.render_view_menu(ui, ctx);
-                self.render_events_menu(ui);
-                self.render_help_menu(ui);
+        egui::TopBottomPanel::top("menu_bar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(self.active_theme.menu_fill()))
+            .show(ctx, |ui| {
+                self.active_theme.style_menu(ui.visuals_mut());
+                egui::menu::bar(ui, |ui| {
+                    self.render_file_menu(ui, ctx);
+                    self.render_edit_menu(ui);
+                    self.render_view_menu(ui, ctx);
+                    self.render_events_menu(ui);
+                    self.render_help_menu(ui);
+                });
             });
-        });
     }
 
     fn render_file_menu(&mut self, ui: &mut egui::Ui, ctx: &Context) {
@@ -77,9 +82,7 @@ impl CalendarApp {
 
             // --- Backups ---
             if ui.button("💾 Backup Database...    Ctrl+B").clicked() {
-                if let Err(e) = self.state.backup_manager_state.create_backup() {
-                    log::error!("Failed to create backup: {}", e);
-                }
+                self.create_calendar_backup();
                 ui.close_menu();
             }
             if ui.button("📂 Manage Backups...").clicked() {
@@ -136,7 +139,7 @@ impl CalendarApp {
             ui.separator();
 
             if ui.button("🎨 Manage Themes...").clicked() {
-                self.state.theme_dialog_state.open(&self.settings.theme);
+                self.state.theme_dialog_state.open(&self.active_theme.name);
                 ui.close_menu();
             }
             if ui.button("📂 Manage Categories...").clicked() {
@@ -160,36 +163,29 @@ impl CalendarApp {
         });
     }
 
-    /// Perform undo operation
     pub(super) fn perform_undo(&mut self) {
-        let event_service = self.context.event_service();
-        match self.undo_manager.undo(&event_service) {
-            Ok(Some(desc)) => {
-                self.toast_manager.info(format!("Undone: {}", desc));
-            }
-            Ok(None) => {
-                // Nothing to undo
-            }
-            Err(e) => {
-                log::error!("Undo failed: {}", e);
-                self.toast_manager.error(format!("Undo failed: {}", e));
-            }
-        }
+        self.apply_history(true);
     }
 
-    /// Perform redo operation
     pub(super) fn perform_redo(&mut self) {
-        let event_service = self.context.event_service();
-        match self.undo_manager.redo(&event_service) {
-            Ok(Some(desc)) => {
-                self.toast_manager.info(format!("Redone: {}", desc));
+        self.apply_history(false);
+    }
+
+    fn apply_history(&mut self, undo: bool) {
+        let events =
+            crate::services::event::EventService::new(self.context.database().connection());
+        let cards = self.context.countdown_service_mut();
+        match self.undo_manager.apply(&events, Some(cards), undo) {
+            Ok(Some(description)) => {
+                let action = if undo { "Undone" } else { "Redone" };
+                self.toast_manager.info(format!("{action}: {description}"));
             }
-            Ok(None) => {
-                // Nothing to redo
-            }
-            Err(e) => {
-                log::error!("Redo failed: {}", e);
-                self.toast_manager.error(format!("Redo failed: {}", e));
+            Ok(None) => {}
+            Err(error) => {
+                let action = if undo { "Undo" } else { "Redo" };
+                log::error!("{action} failed: {error}");
+                self.toast_manager
+                    .error(format!("{action} failed: {error}"));
             }
         }
     }
@@ -207,7 +203,10 @@ impl CalendarApp {
             }
 
             if ui
-                .checkbox(&mut self.show_ribbon, "Show All-Day Events Ribbon")
+                .checkbox(&mut self.show_ribbon, "Show Event Ribbon")
+                .on_hover_text(
+                    "Show all-day events and bookings covering a full day above the time grid.",
+                )
                 .clicked()
             {
                 self.settings.show_ribbon = self.show_ribbon;
@@ -269,30 +268,36 @@ impl CalendarApp {
 
             // Themes submenu
             ui.menu_button("🎨 Themes", |ui| {
-                let theme_service = self.context.theme_service();
-                let available_themes = theme_service.list_themes().unwrap_or_default();
-                let current_theme = self.settings.theme.clone();
-
-                for theme_name in &available_themes {
-                    let is_selected = theme_name == &current_theme;
-                    if ui.selectable_label(is_selected, theme_name).clicked() {
-                        if theme_service.get_theme(theme_name).is_ok() {
-                            self.settings.theme = theme_name.clone();
-                            let settings_service = self.context.settings_service();
-                            if let Err(err) = settings_service.update(&self.settings) {
-                                log::error!("Failed to update settings: {}", err);
-                            }
-                            // Flag to apply theme on next frame (we don't have ctx here)
-                            self.state.pending_theme_apply = true;
-                        }
+                let current = &self.active_theme.name;
+                let mut choice = colour_menu(ui, current);
+                let custom = self
+                    .context
+                    .theme_service()
+                    .list_custom_themes()
+                    .unwrap_or_default();
+                let mut item = |name: &str| {
+                    if ui
+                        .selectable_label(name.eq_ignore_ascii_case(current), name)
+                        .clicked()
+                    {
+                        choice = Some(name.to_owned());
                         ui.close_menu();
                     }
+                };
+                for preset in ThemePreset::CLASSIC_ROWS.into_iter().flatten() {
+                    item(preset.name());
+                }
+                for name in &custom {
+                    item(name);
+                }
+                if let Some(name) = choice {
+                    self.select_theme(ctx, name);
                 }
 
                 ui.separator();
 
                 if ui.button("🎨 Manage Themes...").clicked() {
-                    self.state.theme_dialog_state.open(&self.settings.theme);
+                    self.state.theme_dialog_state.open(&self.active_theme.name);
                     ui.close_menu();
                 }
             });
@@ -354,6 +359,21 @@ impl CalendarApp {
 
                 ui.separator();
 
+                if current_mode == CountdownDisplayMode::CategoryContainers {
+                    let service = self.context.countdown_service_mut();
+                    let mut visible = service.category_toolbars_visible();
+                    if ui
+                        .checkbox(&mut visible, "Show Category Toolbars")
+                        .changed()
+                    {
+                        service.set_category_toolbars_visible(visible);
+                        ui.close_menu();
+                    }
+                }
+
+                self.countdown_ui
+                    .cards_only_menu(ui, self.context.countdown_service_mut());
+
                 // Reset positions option - helpful when cards get lost on disconnected monitors
                 let card_count = self.context.countdown_service().cards().len();
                 let reset_label = if card_count > 0 {
@@ -362,11 +382,19 @@ impl CalendarApp {
                     "🔄 Reset Card Positions".to_string()
                 };
 
-                if ui.button(&reset_label)
-                    .on_hover_text("Reset all countdown cards and container to default positions on the primary monitor")
+                let can_position = self.window_backend != super::windowing::WindowBackend::Wayland;
+                if ui
+                    .add_enabled(can_position, egui::Button::new(reset_label))
+                    .on_disabled_hover_text("Reset is unavailable on native Wayland")
+                    .on_hover_text(
+                        "Reset all cards and containers to defaults on the primary monitor",
+                    )
                     .clicked()
                 {
-                    self.context.countdown_service_mut().reset_all_positions();
+                    let origin = self.state.displays.primary_origin(ui.ctx());
+                    self.context
+                        .countdown_service_mut()
+                        .reset_positions_at(origin);
                     // Full reset of all UI state to prevent flashing from stale state
                     self.countdown_ui.reset_all_ui_state();
                     self.toast_manager.info("Card positions reset to defaults");

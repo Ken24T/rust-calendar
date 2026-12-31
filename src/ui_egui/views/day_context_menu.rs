@@ -39,8 +39,8 @@ pub fn render_slot_context_menu(
     rect: Rect,
     date: NaiveDate,
     time: NaiveTime,
-    pointer_event: &Option<Event>,
-    single_event_fallback: &Option<Event>,
+    pointer_event: Option<&Event>,
+    single_event_fallback: Option<&Event>,
     synced_event_ids: &HashSet<i64>,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
@@ -65,7 +65,7 @@ pub fn render_slot_context_menu(
     );
 
     if response.secondary_clicked() {
-        context_menu_event = pointer_event.clone();
+        context_menu_event = pointer_event.cloned();
         ui.memory_mut(|mem| mem.open_popup(popup_id));
     }
 
@@ -80,7 +80,7 @@ pub fn render_slot_context_menu(
 
             let popup_event = context_menu_event
                 .clone()
-                .or_else(|| single_event_fallback.clone());
+                .or_else(|| single_event_fallback.cloned());
 
             if let Some(event) = popup_event {
                 let event_is_synced = is_synced_event(event.id, synced_event_ids);

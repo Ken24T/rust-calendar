@@ -246,7 +246,7 @@ impl ToastManager {
                         .fill(bg_color)
                         .rounding(6.0)
                         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-                        .stroke(egui::Stroke::new(1.0, text_color.gamma_multiply(0.3)))
+                        .stroke(egui::Stroke::new(1.0_f32, text_color.gamma_multiply(0.3)))
                         .show(ui, |ui| {
                             ui.set_min_width(toast_width - 24.0);
                             ui.horizontal(|ui| {

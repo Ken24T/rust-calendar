@@ -1,32 +1,26 @@
-//! Shared utilities and rendering logic for week-based views (Week and WorkWeek).
-//!
-//! This module extracts common code to reduce duplication between week_view.rs and workweek_view.rs.
-//!
-//! Sibling modules (re-exported for API compatibility):
-//! - `event_rendering` — individual event block painting, colours, tooltips
-//! - `time_grid` — interactive time-slot grid with cells, drag/drop, resize, context menus
+//! Shared time slots, interaction results and ribbon bars for Day and both week views.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Align, Color32, CursorIcon, Rect, Sense, Vec2};
 use std::collections::HashSet;
 
+use super::event_change::{editable, Action};
+use super::event_gesture::{DropResult, GestureFrame};
+use super::palette::EventPalette;
+use super::ribbon::RibbonSegment;
 use super::{
     countdown_menu_state, is_synced_event, render_countdown_menu_items, AutoFocusRequest,
     CountdownMenuState, CountdownRequest,
 };
 use crate::models::event::Event;
-use crate::services::database::Database;
-use crate::ui_egui::resize::{draw_handles, HandleRects, ResizeContext, ResizeManager, ResizeView};
+use crate::ui_egui::resize::{draw_handles, HandleRects};
 
 // Re-export items from extracted modules so existing consumers compile unchanged.
 pub use super::event_rendering::{format_event_tooltip, parse_color};
-pub use super::time_grid::render_time_grid;
-pub use super::time_grid_cell::TimeCellConfig;
 
 /// Constants for time grid rendering
 pub const SLOT_INTERVAL: i64 = 15;
 pub const TIME_LABEL_WIDTH: f32 = 50.0;
-pub const COLUMN_SPACING: f32 = 1.0;
 pub const SLOT_HEIGHT: f32 = 30.0;
 
 /// Request for delete confirmation (event_id, event_title, is_occurrence_only)
@@ -49,14 +43,12 @@ pub struct EventInteractionResult {
     pub occurrence_to_edit: Option<Event>,
     /// IDs of events that were deleted (need countdown card cleanup)
     pub deleted_event_ids: Vec<i64>,
-    /// Events that were moved via drag-and-drop (need countdown card sync)
-    pub moved_events: Vec<Event>,
+    /// At most one release per frame. The app applies the command after rendering.
+    pub event_drop: Option<DropResult>,
     /// Request to show delete confirmation dialog
     pub delete_confirm_request: Option<DeleteConfirmRequest>,
     /// Request to create event from template (template_id, date, optional time)
     pub template_selection: Option<(i64, NaiveDate, Option<NaiveTime>)>,
-    /// Undo requests: (old_event, new_event) pairs for drag/resize operations
-    pub undo_requests: Vec<(Event, Event)>,
 }
 
 impl EventInteractionResult {
@@ -68,14 +60,15 @@ impl EventInteractionResult {
             self.occurrence_to_edit = other.occurrence_to_edit;
         }
         self.deleted_event_ids.extend(other.deleted_event_ids);
-        self.moved_events.extend(other.moved_events);
+        if other.event_drop.is_some() {
+            self.event_drop = other.event_drop;
+        }
         if other.delete_confirm_request.is_some() {
             self.delete_confirm_request = other.delete_confirm_request;
         }
         if other.template_selection.is_some() {
             self.template_selection = other.template_selection;
         }
-        self.undo_requests.extend(other.undo_requests);
     }
 }
 
@@ -96,116 +89,47 @@ pub fn maybe_focus_slot(
     }
 }
 
-/// Render an event in the all-day ribbon area.
-/// Returns the interaction result and the event rect (for resize handle tracking).
-///
-/// Parameters:
-/// - `show_left_handle`: True if this is the first day of the event (can resize start date)
-/// - `show_right_handle`: True if this is the last day of the event (can resize end date)
-/// - `current_date`: The date of the column being rendered (for resize tracking)
-pub fn render_ribbon_event(
+/// A week column exposes a handle only at an actual endpoint of the event.
+/// Day view has no adjacent date columns and passes no column date.
+pub(super) fn render_ribbon_event(
     ui: &mut egui::Ui,
-    event: &Event,
+    segment: RibbonSegment<'_>,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
-    _database: &'static Database,
+    gesture: &mut GestureFrame,
     synced_event_ids: &HashSet<i64>,
 ) -> EventInteractionResult {
-    render_ribbon_event_with_handles(
-        ui,
-        event,
-        countdown_requests,
-        active_countdown_events,
-        _database,
-        synced_event_ids,
-        true,
-        true,
-        None,
-    )
-    .0
-}
-
-/// Extended ribbon event renderer with resize handle support.
-/// Returns (EventInteractionResult, Option<Rect>) where Rect is the event's bounding box.
-#[allow(clippy::too_many_arguments)]
-pub fn render_ribbon_event_with_handles(
-    ui: &mut egui::Ui,
-    event: &Event,
-    countdown_requests: &mut Vec<CountdownRequest>,
-    active_countdown_events: &HashSet<i64>,
-    _database: &'static Database,
-    synced_event_ids: &HashSet<i64>,
-    show_left_handle: bool,
-    show_right_handle: bool,
-    _current_date: Option<NaiveDate>,
-) -> (EventInteractionResult, Option<Rect>) {
+    let event = segment.event;
+    let current_date = segment.column;
+    let show_left_handle = current_date == Some(event.start.date_naive());
+    let show_right_handle = current_date == Some(super::event_display_end_date(event));
     let mut result = EventInteractionResult::default();
     let is_synced = is_synced_event(event.id, synced_event_ids);
 
     let now = Local::now();
-    let is_past = event.end < now;
-
-    let base_color = event
-        .color
-        .as_deref()
-        .and_then(parse_color)
-        .unwrap_or(Color32::from_rgb(100, 150, 200));
-
-    // Dim past events with stronger dimming for visibility
-    let event_color = if is_past {
-        Color32::from_rgba_unmultiplied(
-            (base_color.r() as f32 * 0.4) as u8,
-            (base_color.g() as f32 * 0.4) as u8,
-            (base_color.b() as f32 * 0.4) as u8,
-            140,
-        )
-    } else {
-        base_color
-    };
-
-    // Text color for past events
-    let text_color = if is_past {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 150)
-    } else {
-        Color32::WHITE
-    };
-
+    let colors = EventPalette::for_event(event, now);
+    let text_color = colors.text;
     let available_width = ui.available_width();
 
-    // Use directional rounding to visually distinguish multi-day spans from
-    // separate single-day events in adjacent columns.
-    //   - show_left_handle=true  → this is the first (or only) day: round left corners
-    //   - show_right_handle=true → this is the last (or only) day: round right corners
-    //   - Middle days of multi-day events: no rounding (flat sides = continuous bar)
-    let corner_radius = 4.0;
+    // Only join adjacent columns in a multi-day strip. Standalone Day
+    // ribbons have two rounded ends even though they have no resize handles.
+    let round_left = current_date.is_none() || show_left_handle;
+    let round_right = current_date.is_none() || show_right_handle;
+    let left = if round_left { 4.0 } else { 0.0 };
+    let right = if round_right { 4.0 } else { 0.0 };
     let rounding = egui::Rounding {
-        nw: if show_left_handle { corner_radius } else { 0.0 },
-        sw: if show_left_handle { corner_radius } else { 0.0 },
-        ne: if show_right_handle {
-            corner_radius
-        } else {
-            0.0
-        },
-        se: if show_right_handle {
-            corner_radius
-        } else {
-            0.0
-        },
+        nw: left,
+        sw: left,
+        ne: right,
+        se: right,
     };
 
-    // Adjust horizontal inner margin so multi-day ribbons extend to column
-    // edges, creating a visually continuous bar across adjacent day columns.
-    //   - First day: left padding for text inset, zero right padding (extends to edge)
-    //   - Last day: zero left padding (extends from edge), right padding for text inset
-    //   - Middle day: zero both sides (full bleed)
-    //   - Single day (both handles): normal padding on both sides
-    let h_pad = 6.0;
-    let left_pad = if show_left_handle { h_pad } else { 0.0 };
-    let right_pad = if show_right_handle { h_pad } else { 0.0 };
+    let left_pad = if round_left { 6.0 } else { 0.0 };
+    let right_pad = if round_right { 6.0 } else { 0.0 };
     let frame_margin = left_pad + right_pad;
 
     let event_frame = egui::Frame::none()
-        .fill(event_color)
+        .fill(colors.background)
         .rounding(rounding)
         .inner_margin(egui::Margin {
             left: left_pad,
@@ -242,9 +166,9 @@ pub fn render_ribbon_event_with_handles(
                 }
 
                 let display_title = if is_synced {
-                    format!("🔒 {}", event.title)
+                    format!("🔒 {}", segment.title())
                 } else {
-                    event.title.clone()
+                    segment.title()
                 };
 
                 let title_width = ui.available_width().max(0.0);
@@ -261,33 +185,23 @@ pub fn render_ribbon_event_with_handles(
         })
         .response;
 
-    // Add tooltip with days-until info for future events
-    let now = Local::now();
-    // Use click_and_drag sensing to detect resize drag start
-    let interactive_response = if event.start > now {
-        let days_until = (event.start.date_naive() - now.date_naive()).num_days();
-        let tooltip = if days_until == 0 {
-            format!("{}\nToday", event.title)
-        } else if days_until == 1 {
-            format!("{}\nTomorrow", event.title)
-        } else {
-            format!("{}\n{} days from now", event.title, days_until)
-        };
-        let tooltip = if is_synced {
-            format!("{}\n🔒 Synced read-only event", tooltip)
-        } else {
-            tooltip
-        };
-        response
-            .interact(Sense::click_and_drag())
-            .on_hover_text(tooltip)
+    // Ribbon handles change all-day dates. Timed bookings retain their exact endpoints.
+    let can_resize = event.all_day
+        && editable(event, is_synced)
+        && !colors.is_past
+        && (show_left_handle || show_right_handle);
+    let response = response.interact(if can_resize {
+        Sense::click_and_drag()
     } else {
-        let response = response.interact(Sense::click_and_drag());
-        if is_synced {
-            response.on_hover_text("🔒 Synced read-only event")
-        } else {
-            response
-        }
+        Sense::click()
+    });
+
+    let interactive_response = if !event.all_day || event.start > now || is_synced {
+        response.on_hover_ui(|ui| {
+            ui.label(segment.tooltip(now, is_synced));
+        })
+    } else {
+        response
     };
 
     interactive_response.context_menu(|ui| {
@@ -317,7 +231,7 @@ pub fn render_ribbon_event_with_handles(
         }
 
         // Show countdown option prominently for future events
-        match countdown_menu_state(event, active_countdown_events, Local::now()) {
+        match countdown_menu_state(event, active_countdown_events, now) {
             CountdownMenuState::Hidden => {}
             CountdownMenuState::Active => {
                 ui.label(
@@ -408,12 +322,6 @@ pub fn render_ribbon_event_with_handles(
     // Get the event rect for resize handle tracking
     let event_rect = interactive_response.rect;
 
-    // Draw resize handles if applicable (not past, not recurring, handles enabled)
-    let can_resize = !is_synced
-        && !is_past
-        && event.recurrence_rule.is_none()
-        && (show_left_handle || show_right_handle);
-
     let mut on_resize_handle = false;
     if can_resize {
         let handles =
@@ -426,33 +334,13 @@ pub fn render_ribbon_event_with_handles(
 
         // Draw handles when hovering over the event
         if interactive_response.hovered() || hovered_handle.is_some() {
-            let handle_color = event
-                .color
-                .as_deref()
-                .and_then(parse_color)
-                .unwrap_or(Color32::from_rgb(100, 150, 200));
-            draw_handles(ui, &handles, hovered_handle, handle_color);
+            draw_handles(ui, &handles, hovered_handle, colors.background);
         }
 
         // Set cursor for resize handles
         if let Some(handle) = hovered_handle {
-            ui.output_mut(|out| out.cursor_icon = handle.cursor_icon());
-        }
-
-        // Detect drag start on handles to initiate resize
-        if interactive_response.drag_started() {
-            let drag_start_pos = interactive_response.interact_pointer_pos();
-            if let Some(pos) = drag_start_pos {
-                if let Some(handle) = handles.hit_test(pos) {
-                    // Start resize operation
-                    if let Some(resize_context) =
-                        ResizeContext::from_event(event, handle, ResizeView::Ribbon)
-                    {
-                        ResizeManager::begin(ui.ctx(), resize_context);
-                        ui.output_mut(|out| out.cursor_icon = handle.cursor_icon());
-                    }
-                }
-            }
+            ui.ctx().set_cursor_icon(handle.cursor_icon());
+            gesture.press(&interactive_response, event, Action::Resize(handle));
         }
     }
 
@@ -461,17 +349,8 @@ pub fn render_ribbon_event_with_handles(
         ui.output_mut(|out| out.cursor_icon = CursorIcon::PointingHand);
     }
 
-    (result, Some(event_rect))
+    result
 }
-
-// render_event_in_cell, render_event_continuation, format_event_tooltip
-// moved to event_rendering.rs
-
-// parse_color moved to event_rendering.rs
-// draw_current_time_indicator, TimeCellConfig, render_time_cell, render_time_grid
-// moved to time_grid.rs
-
-// NOTE: All of these are re-exported at the top of this file for backwards compatibility.
 
 /// Get the start of the week containing the given date.
 pub fn get_week_start(date: NaiveDate, first_day_of_week: u8) -> NaiveDate {

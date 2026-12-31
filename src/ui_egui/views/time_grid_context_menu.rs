@@ -38,8 +38,8 @@ pub fn render_time_cell_context_menu(
     response: &egui::Response,
     date: NaiveDate,
     time: NaiveTime,
-    pointer_event: &Option<Event>,
-    single_event_fallback: &Option<Event>,
+    pointer_event: Option<&Event>,
+    single_event_fallback: Option<&Event>,
     synced_event_ids: &HashSet<i64>,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
@@ -58,7 +58,7 @@ pub fn render_time_cell_context_menu(
 
     let show_context_menu = response.secondary_clicked();
     if show_context_menu {
-        context_menu_event = pointer_event.clone();
+        context_menu_event = pointer_event.cloned();
         ui.memory_mut(|mem| mem.open_popup(popup_id));
     }
 
@@ -72,7 +72,7 @@ pub fn render_time_cell_context_menu(
             ui.set_min_width(150.0);
             let popup_event = context_menu_event
                 .clone()
-                .or_else(|| single_event_fallback.clone());
+                .or_else(|| single_event_fallback.cloned());
 
             if let Some(event) = popup_event {
                 render_event_menu(

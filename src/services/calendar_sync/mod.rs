@@ -3,8 +3,15 @@
 pub mod engine;
 pub mod fetcher;
 mod google_api;
+pub(crate) mod links;
 pub mod mapping;
+pub mod microsoft;
+mod retry_after;
 mod sanitizer;
+mod source_changes;
+#[cfg(test)]
+mod source_revision;
+pub(crate) use source_changes::ConfirmOriginalCalendar;
 pub mod scheduler;
 
 use anyhow::{anyhow, Context, Result};
@@ -39,8 +46,17 @@ impl<'a> CalendarSourceService<'a> {
     }
 
     pub fn create(&self, mut source: CalendarSource) -> Result<CalendarSource> {
+        anyhow::ensure!(!source.is_outlook(), "Connect Outlook from Settings first.");
         source.validate().map_err(|err| anyhow!(err))?;
 
+        let url = std::mem::take(&mut source.ics_url);
+        self.with_link(&url, None, |stored| {
+            source.ics_url = stored.to_owned();
+            self.insert_source(source)
+        })
+    }
+
+    fn insert_source(&self, mut source: CalendarSource) -> Result<CalendarSource> {
         let now = Local::now().to_rfc3339();
         self.conn
             .execute(
@@ -111,53 +127,6 @@ impl<'a> CalendarSourceService<'a> {
         }
     }
 
-    pub fn update(&self, source: &CalendarSource) -> Result<()> {
-        source.validate().map_err(|err| anyhow!(err))?;
-
-        let id = source
-            .id
-            .ok_or_else(|| anyhow!("Calendar source ID is required for update"))?;
-
-        let rows_affected = self
-            .conn
-            .execute(
-                "UPDATE calendar_sources
-             SET name = ?1,
-                 source_type = ?2,
-                 ics_url = ?3,
-                 enabled = ?4,
-                 poll_interval_minutes = ?5,
-                 sync_past_days = ?6,
-                 sync_future_days = ?7,
-                 sync_capability = ?8,
-                 api_sync_token = ?9,
-                 last_push_at = ?10,
-                 updated_at = ?11
-             WHERE id = ?12",
-                params![
-                    source.name,
-                    source.source_type,
-                    source.ics_url,
-                    source.enabled as i32,
-                    source.poll_interval_minutes,
-                    source.sync_past_days,
-                    source.sync_future_days,
-                    source.sync_capability,
-                    source.api_sync_token,
-                    source.last_push_at,
-                    Local::now().to_rfc3339(),
-                    id,
-                ],
-            )
-            .context("Failed to update calendar source")?;
-
-        if rows_affected == 0 {
-            return Err(anyhow!("Calendar source with id {} not found", id));
-        }
-
-        Ok(())
-    }
-
     pub fn set_enabled(&self, id: i64, enabled: bool) -> Result<()> {
         let rows_affected = self
             .conn
@@ -166,34 +135,6 @@ impl<'a> CalendarSourceService<'a> {
                 params![enabled as i32, Local::now().to_rfc3339(), id],
             )
             .context("Failed to update calendar source enabled state")?;
-
-        if rows_affected == 0 {
-            return Err(anyhow!("Calendar source with id {} not found", id));
-        }
-
-        Ok(())
-    }
-
-    pub fn set_sync_capability(&self, id: i64, capability: &str) -> Result<()> {
-        if capability != crate::models::calendar_source::SYNC_CAPABILITY_READ_ONLY
-            && capability != crate::models::calendar_source::SYNC_CAPABILITY_READ_WRITE
-        {
-            return Err(anyhow!(
-                "Invalid sync capability '{}': expected read_only or read_write",
-                capability
-            ));
-        }
-
-        let rows_affected = self
-            .conn
-            .execute(
-                "UPDATE calendar_sources
-                 SET sync_capability = ?1,
-                     updated_at = ?2
-                 WHERE id = ?3",
-                params![capability, Local::now().to_rfc3339(), id],
-            )
-            .context("Failed to update calendar source sync capability")?;
 
         if rows_affected == 0 {
             return Err(anyhow!("Calendar source with id {} not found", id));
@@ -257,34 +198,36 @@ impl<'a> CalendarSourceService<'a> {
         error: Option<&str>,
         diagnostics: Option<&SyncRunDiagnostics>,
     ) -> Result<()> {
-        let rows_affected = self
-            .conn
-            .execute(
-                "UPDATE calendar_sources
-                 SET last_sync_at = ?1,
+        crate::services::database::write_transaction(self.conn, || {
+            let rows_affected = self
+                .conn
+                .execute(
+                    "UPDATE calendar_sources
+                 SET last_sync_at = CASE WHEN ?2 = 'success' THEN ?1 ELSE last_sync_at END,
                      last_sync_status = ?2,
                      last_error = ?3,
                      updated_at = ?4
                  WHERE id = ?5",
-                params![
-                    Local::now().to_rfc3339(),
-                    status,
-                    error,
-                    Local::now().to_rfc3339(),
-                    id,
-                ],
-            )
-            .context("Failed to update calendar source sync status")?;
+                    params![
+                        Local::now().to_rfc3339(),
+                        status,
+                        error,
+                        Local::now().to_rfc3339(),
+                        id,
+                    ],
+                )
+                .context("Failed to update calendar source sync status")?;
 
-        if rows_affected == 0 {
-            return Err(anyhow!("Calendar source with id {} not found", id));
-        }
+            if rows_affected == 0 {
+                return Err(anyhow!("Calendar source with id {} not found", id));
+            }
 
-        if let Some(diag) = diagnostics {
-            self.record_sync_run(diag)?;
-        }
+            if let Some(diag) = diagnostics {
+                self.record_sync_run(diag)?;
+            }
 
-        Ok(())
+            Ok(())
+        })
     }
 
     pub fn record_sync_run(&self, diagnostics: &SyncRunDiagnostics) -> Result<()> {
@@ -357,19 +300,6 @@ impl<'a> CalendarSourceService<'a> {
         let rows = stmt.query_map(params![source_id, safe_limit], Self::row_to_sync_run)?;
         rows.collect::<Result<Vec<_>, _>>()
             .context("Failed to list recent sync runs")
-    }
-
-    pub fn delete(&self, id: i64) -> Result<()> {
-        let rows_affected = self
-            .conn
-            .execute("DELETE FROM calendar_sources WHERE id = ?1", [id])
-            .context("Failed to delete calendar source")?;
-
-        if rows_affected == 0 {
-            return Err(anyhow!("Calendar source with id {} not found", id));
-        }
-
-        Ok(())
     }
 
     fn row_to_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarSource> {

@@ -68,7 +68,8 @@ impl<'a> CountdownRepository<'a> {
         &self,
         template: &CountdownCardTemplate,
     ) -> Result<CountdownCardTemplateId> {
-        self.conn
+        let inserted = self
+            .conn
             .execute(
                 "INSERT INTO countdown_card_templates (
                     name,
@@ -114,6 +115,7 @@ impl<'a> CountdownRepository<'a> {
                 ],
             )
             .context("Failed to insert countdown card template")?;
+        anyhow::ensure!(inserted == 1, "No countdown card template was inserted");
 
         let id = self.conn.last_insert_rowid();
         Ok(CountdownCardTemplateId(id))

@@ -18,14 +18,21 @@ impl CalendarApp {
 
     pub(super) fn notify_synced_event_read_only(&mut self) {
         self.toast_manager.warning(
-            "Synced events are read-only in Rust Calendar. Edit or delete them in Google Calendar, then re-sync. You can still create countdown cards from event menus or Search.",
+            "Synced events are read-only in Rust Calendar. Edit or delete them in the original calendar, then re-sync. You can still create countdown cards from event menus or Search.",
         );
     }
 
     pub(super) fn notify_synced_event_read_only_for(&mut self, event_id: i64) {
+        let outlook = crate::services::calendar_sync::microsoft::Outlook::new(
+            self.context.database().connection(),
+        );
+        if outlook.is_pending(event_id).unwrap_or(false) {
+            self.toast_manager.info("This appointment has a pending Outlook change. Sync or review it in Settings first.");
+            return;
+        }
         if let Some(source_name) = self.synced_event_source_name(event_id) {
             self.toast_manager.warning(format!(
-                "Synced event from '{}' is read-only in Rust Calendar. Edit or delete it in Google Calendar, then re-sync. You can still create countdown cards.",
+                "Synced event from '{}' is read-only in Rust Calendar. Edit or delete it in the original calendar, then re-sync. You can still create countdown cards.",
                 source_name
             ));
             return;

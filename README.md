@@ -11,10 +11,9 @@ with local-first data storage and no cloud dependencies.
 ### Calendar Views
 
 - **Day** — detailed hourly schedule
-- **Work Week** — Monday through Friday
+- **Work Week** — your chosen weekdays, Monday to Friday by default
 - **Week** — full 7-day view
 - **Month** — traditional calendar grid
-- **Quarter** — 3-month overview
 
 ### Event Management
 
@@ -33,18 +32,19 @@ with local-first data storage and no cloud dependencies.
 - Configurable positioning (left, right, or hidden) and adjustable width
 - Auto-updates as you navigate the calendar
 
-### Multi-Day Event Ribbon
+### Event Ribbon
 
-- Top banner for events spanning two or more days
-- Multiple display modes (compact, expanded, auto)
-- Progress indicators for ongoing events
+- Show all-day events and bookings covering a complete local day above
+  the time grid in Day, Week and Work Week
+- Keep the original start and finish times for multi-day bookings
+- All-day events stay bright through the final day, then dim across views
 
 ### Countdown Timers
 
 - Tear events from the calendar to create desktop countdown widgets
 - Individual floating windows, combined container, or category containers mode
-- Always-on-top, persistent countdown display
-- View-menu show/hide toggle that preserves each card's saved position when restored
+- Floating countdowns remember their sizes. Cinnamon on native Wayland,
+  X11 and Windows also support restoring window positions.
 - Category containers with collapsible headers, sort modes, and quick-add
 - Four-tier visual inheritance: Global → Template → Category → Card
 - Reusable card templates (colours, fonts, default dimensions)
@@ -55,6 +55,8 @@ with local-first data storage and no cloud dependencies.
 
 ### Customisation
 
+- [Separate scales](docs/USER_GUIDE.md#view) for the calendar and countdown
+  cards, each adjustable from 80% to 150%
 - Light and dark themes with TOML-based theme definitions
 - Custom theme creation
 - Adjustable column widths (drag to resize)
@@ -64,10 +66,18 @@ with local-first data storage and no cloud dependencies.
 
 ### System Tray
 
-- Optional "Minimise to system tray on close" setting
-- Tray context menu (Show Calendar, Exit) and left-click restore
+- Optional [minimise on close](docs/USER_GUIDE.md#system-tray) keeps countdowns and sync running.
+- Native Wayland uses the taskbar. [XWayland](docs/USER_GUIDE.md#use-xwayland-for-this-calendar)
+  supports tray hiding and saved window positions after restart.
+- Use **Show Calendar** or **Exit** from the tray menu where supported.
 - Countdown cards remain visible while the main window is hidden
 - Cross-platform support (Windows and Linux)
+
+### Calendar safety
+
+- One app instance per calendar. Opening it again asks the existing window to return.
+- Verified backups include committed edits. Restore keeps a safety copy and
+  reloads the open calendar. See [Backup](docs/USER_GUIDE.md#backup).
 
 ### Reminders and Notifications
 
@@ -80,58 +90,82 @@ with local-first data storage and no cloud dependencies.
 - `Ctrl+N` — new event
 - `Ctrl+T` — go to today
 - `Ctrl+S` — open settings
+- `Ctrl++` or `Ctrl+-` — adjust calendar scale, with `Ctrl+0` to reset
 - `Ctrl+B` — backup database
 - `Left` / `Right` — navigate previous/next period
 - `Up` / `Down` — navigate vertically (contextual)
 - `Escape` — close dialogs
 
+### Google Calendar
+
+Read-only subscriptions use an ICS address. For writable calendars, see
+[Google sign-in](docs/GOOGLE_OAUTH_SETUP.md). On Mint, unlock your login
+keyring for private subscriptions and Google credentials.
+
+### Microsoft 365 work calendars
+
+The [Outlook pilot](docs/OUTLOOK_SETUP.md) adds each work account’s primary
+calendar alongside Google. Preview in read-only mode, then optionally enable
+creating, editing and deleting your own standalone appointments.
+
 ## Getting Started
 
 ### Prerequisites
 
-1. Install Rust (1.75+) from [rustup.rs](https://rustup.rs/)
-2. Platform-specific dependencies:
+Install [Rust](https://rustup.rs/) 1.89 or later. Windows builds need Visual
+Studio Build Tools with the C++ workload and Windows SDK.
 
-   **Linux** (Debian/Ubuntu/Mint):
+On Debian, Ubuntu or Linux Mint, preview the package plan first.
 
-   ```bash
-  ./scripts/install-linux-build-deps.sh
-   ```
+```bash
+./scripts/install-linux-build-deps.sh --dry-run
+```
 
-  This installs the top-level packages needed for local builds and SHIP verification:
-  `build-essential`, `libglib2.0-dev`, `libgtk-3-dev`, `libssl-dev`,
-  `libayatana-appindicator3-dev`, and `libxdo-dev`. Apt pulls in the remaining
-  GTK, GLib, Cairo, Pango, GDK Pixbuf, and X11 development packages automatically.
-
-  To preview the package plan without changing the machine:
-
-  ```bash
-  ./scripts/install-linux-build-deps.sh --dry-run
-  ```
-
-   **Windows**: Visual Studio Build Tools with C++ development tools
+Run `./scripts/install-linux-build-deps.sh` to install the compiler tools,
+pkg-config, GTK 3, GLib, OpenSSL, Ayatana and X11 development dependencies.
+The helper also installs `libxkbcommon-x11-0` for X11 and XWayland startup.
+This step uses sudo. The calendar installer runs as your regular user.
 
 ### Build and Run
 
 ```bash
 git clone https://github.com/Ken24T/rust-calendar.git
 cd rust-calendar
-
-cargo build --release
-cargo run --release
+cargo build --release --locked
+cargo run --release --locked
 ```
+
+A debug build opens `calendar.db` in its working directory. A release build
+uses the user data directory. **Help → About** shows the actual file path,
+Git revision, compiler, display backend and SQLite version. On Linux, use
+`target/release/rust-calendar --version` to identify a build without opening
+a calendar.
 
 ### Local Installation
 
-After building a release binary, you can install Rust Calendar into your local user profile.
-
-**Linux**:
+#### Linux
 
 ```bash
 ./packaging/install.sh
+./packaging/install.sh --validate
 ```
 
-**Windows** (current user, no admin rights required):
+The installer checks the executable and shared libraries before replacing
+`~/.local/bin/rust-calendar`. In a graphical session a test window briefly
+renders an empty calendar. If you installed over SSH without a display, run
+`--validate` after signing in to the desktop. An open app continues running
+the old executable until you choose **File → Exit** and reopen it.
+
+Use `./packaging/install.sh --rollback` to restore the previous distinct
+executable. Rollback leaves the database, backups and keyring untouched.
+An older build may lack the database lock or support for protected links.
+Exit the running calendar first and check compatibility before opening a
+newer database with an older build. Use `--uninstall` to remove the app,
+its rollback copy, icon and menu entry. Calendar data stays in place.
+
+#### Windows
+
+The installer runs for the current user without administrator rights.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\packaging\install-windows.ps1
@@ -148,13 +182,13 @@ The Windows installer places `rust-calendar.exe` under `%LOCALAPPDATA%\Programs\
 ### Running Tests
 
 ```bash
-cargo test          # unit + integration + doc-tests
-cargo clippy        # lint (zero warnings required)
-cargo bench         # criterion benchmarks
+cargo fmt --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo bench --locked
 ```
 
-On Linux, SHIP verification also depends on the system packages installed by
-`./scripts/install-linux-build-deps.sh`.
+See [desktop checks and profiling](docs/TESTING.md#continuous-integration) for the installer and view tests.
 
 ## Project Structure
 
@@ -180,7 +214,7 @@ rust-calendar/
 - **GUI**: [egui/eframe](https://github.com/emilk/egui) — immediate-mode, cross-platform
 - **Database**: SQLite via [rusqlite](https://github.com/rusqlite/rusqlite) (bundled)
 - **Date/Time**: [chrono](https://github.com/chronotope/chrono)
-- **Recurrence**: [rrule](https://github.com/fmeringdal/rust-rrule) — RFC 5545 compliant
+- **Recurrence** — [local expansion of recurring events](src/services/event/recurrence/mod.rs) for supported iCalendar rules
 - **Notifications**: [notify-rust](https://github.com/hoodie/notify-rust) (Linux), Windows toast API
 - **Data Paths**: [directories](https://github.com/dirs-dev/directories-rs) — XDG/AppData resolution
 

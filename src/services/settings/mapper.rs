@@ -1,8 +1,15 @@
-use crate::models::settings::Settings;
+use crate::models::settings::{default_ui_scale, valid_ui_scale, Settings};
 use anyhow::Result;
 use rusqlite::Row;
 
 pub fn row_to_settings(row: &Row) -> Result<Settings, rusqlite::Error> {
+    // A damaged scale must not make either window inaccessible.
+    let scale = |column: &str| {
+        row.get::<_, u16>(column)
+            .ok()
+            .filter(|&value| valid_ui_scale(value))
+            .unwrap_or_else(default_ui_scale)
+    };
     Ok(Settings {
         id: Some(row.get(0)?),
         theme: row.get(1)?,
@@ -28,5 +35,8 @@ pub fn row_to_settings(row: &Row) -> Result<Settings, rusqlite::Error> {
         sync_startup_delay_minutes: row.get::<_, i64>(21).unwrap_or(15),
         minimize_to_tray: row.get::<_, i32>(22).unwrap_or(0) != 0,
         show_countdown_cards: row.get::<_, i32>(23).unwrap_or(1) != 0,
+        prefer_xwayland: row.get(24)?,
+        ui_scale_percent: scale("ui_scale_percent"),
+        countdown_scale_percent: scale("countdown_scale_percent"),
     })
 }

@@ -25,7 +25,8 @@ impl<'a> SettingsService<'a> {
                     current_view, default_event_duration, first_day_of_work_week, last_day_of_work_week,
                     default_event_start_time, default_card_width, default_card_height,
                     auto_create_countdown_on_import, edit_before_import, sidebar_width,
-                          sync_startup_delay_minutes, minimize_to_tray, show_countdown_cards
+                    sync_startup_delay_minutes, minimize_to_tray, show_countdown_cards, prefer_xwayland,
+                    ui_scale_percent, countdown_scale_percent
              FROM settings WHERE id = 1",
                 [],
                 row_to_settings,
@@ -43,8 +44,9 @@ impl<'a> SettingsService<'a> {
 
         let conn = self.db.connection();
 
-        conn.execute(
-            "UPDATE settings \
+        let affected = conn
+            .execute(
+                "UPDATE settings \
              SET theme = ?1, \
                  use_system_theme = ?2, \
                  first_day_of_week = ?3, \
@@ -68,35 +70,45 @@ impl<'a> SettingsService<'a> {
                  sync_startup_delay_minutes = ?21, \
                  minimize_to_tray = ?22, \
                  show_countdown_cards = ?23, \
+                 prefer_xwayland = ?24, \
+                 ui_scale_percent = ?25, \
+                 countdown_scale_percent = ?26, \
                  updated_at = CURRENT_TIMESTAMP \
              WHERE id = 1",
-            params![
-                &settings.theme,
-                settings.use_system_theme as i32,
-                settings.first_day_of_week,
-                &settings.time_format,
-                &settings.date_format,
-                settings.show_my_day as i32,
-                settings.my_day_position_right as i32,
-                settings.show_ribbon as i32,
-                settings.show_sidebar as i32,
-                settings.show_week_numbers as i32,
-                &settings.current_view,
-                settings.default_event_duration,
-                settings.first_day_of_work_week,
-                settings.last_day_of_work_week,
-                &settings.default_event_start_time,
-                settings.default_card_width,
-                settings.default_card_height,
-                settings.auto_create_countdown_on_import as i32,
-                settings.edit_before_import as i32,
-                settings.sidebar_width,
-                settings.sync_startup_delay_minutes,
-                settings.minimize_to_tray as i32,
-                settings.show_countdown_cards as i32,
-            ],
-        )
-        .context("Failed to update settings")?;
+                params![
+                    &settings.theme,
+                    settings.use_system_theme as i32,
+                    settings.first_day_of_week,
+                    &settings.time_format,
+                    &settings.date_format,
+                    settings.show_my_day as i32,
+                    settings.my_day_position_right as i32,
+                    settings.show_ribbon as i32,
+                    settings.show_sidebar as i32,
+                    settings.show_week_numbers as i32,
+                    &settings.current_view,
+                    settings.default_event_duration,
+                    settings.first_day_of_work_week,
+                    settings.last_day_of_work_week,
+                    &settings.default_event_start_time,
+                    settings.default_card_width,
+                    settings.default_card_height,
+                    settings.auto_create_countdown_on_import as i32,
+                    settings.edit_before_import as i32,
+                    settings.sidebar_width,
+                    settings.sync_startup_delay_minutes,
+                    settings.minimize_to_tray as i32,
+                    settings.show_countdown_cards as i32,
+                    settings.prefer_xwayland,
+                    settings.ui_scale_percent,
+                    settings.countdown_scale_percent,
+                ],
+            )
+            .context("Failed to update settings")?;
+        anyhow::ensure!(
+            affected == 1,
+            "The calendar settings row could not be updated"
+        );
 
         Ok(())
     }
@@ -150,6 +162,15 @@ mod tests {
     }
 
     #[test]
+    fn missing_row_does_not_report_a_successful_save() {
+        let db = setup_test_db();
+        let service = SettingsService::new(&db);
+        let settings = service.get().unwrap();
+        db.connection().execute("DELETE FROM settings", []).unwrap();
+        assert!(service.update(&settings).is_err());
+    }
+
+    #[test]
     fn test_update_invalid_settings() {
         let db = setup_test_db();
         let service = SettingsService::new(&db);
@@ -189,6 +210,7 @@ mod tests {
         settings.show_my_day = true;
         settings.show_ribbon = true;
         settings.show_countdown_cards = false;
+        settings.prefer_xwayland = true;
 
         service.update(&settings).unwrap();
 
@@ -196,6 +218,9 @@ mod tests {
         assert!(updated.show_my_day);
         assert!(updated.show_ribbon);
         assert!(!updated.show_countdown_cards);
+        assert!(updated.prefer_xwayland);
+        service.reset().unwrap();
+        assert!(!service.get().unwrap().prefer_xwayland);
     }
 
     #[test]

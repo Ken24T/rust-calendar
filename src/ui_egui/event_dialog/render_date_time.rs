@@ -7,9 +7,8 @@ use chrono::Local;
 use egui::{Color32, RichText};
 
 use super::state::{DatePickerTarget, EventDialogState};
-use super::widgets::{
-    indented_row, labeled_row, render_inline_date_picker, render_time_picker, DatePickerAction,
-};
+use super::widgets::{indented_row, labeled_row, render_time_picker};
+use crate::ui_egui::inline_date_picker::{render_inline_date_picker, DatePickerAction};
 
 /// Render the Date and Time section of the event dialog.
 pub fn render_date_time_section(ui: &mut egui::Ui, state: &mut EventDialogState) {
@@ -60,7 +59,7 @@ pub fn render_date_time_section(ui: &mut egui::Ui, state: &mut EventDialogState)
         indented_row(ui, |ui| {
             let action = render_inline_date_picker(
                 ui,
-                DatePickerTarget::StartDate,
+                "start",
                 state.date,
                 &mut state.date_picker_viewing,
                 None, // No constraint for start date
@@ -112,7 +111,7 @@ pub fn render_date_time_section(ui: &mut egui::Ui, state: &mut EventDialogState)
         indented_row(ui, |ui| {
             let action = render_inline_date_picker(
                 ui,
-                DatePickerTarget::EndDate,
+                "end",
                 state.end_date,
                 &mut state.date_picker_viewing,
                 Some(state.date), // Constrain: end date cannot be before start date

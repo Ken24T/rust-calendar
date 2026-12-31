@@ -19,42 +19,138 @@ In practical terms, this means:
 
 ## Health Signals In Settings
 
-The calendar sync settings section now shows:
+In **Settings → Calendar Sync**, each Google calendar shows its access,
+sync frequency or paused state, and any sync warnings. Expand its row to
+see the last successful sync and any error details. Open **Sync history**
+for the three most recent attempts, their local times, durations and results.
 
-- the latest source status
-- recent sync runs with status, duration, counters, and any recorded error
-- outbound queue counts for writable sources
-- the latest outbound failure when a queue item is stuck
+Writable calendars show counts for edits waiting, sending, failed or
+sent. If an edit is stuck, check the latest outbound error.
 
-Use these signals before taking recovery actions. They distinguish temporary API
-pressure from durable sync-identity problems.
+## Pause, resume or remove a subscription
+
+In **Settings → Calendar Sync**, wait for any active sync or sign-in to
+finish. Choose **Edit calendar**. **Update** applies changes immediately.
+The **Save** button at the bottom of Settings applies preferences such as
+the wait after startup. Closing Settings does not undo a completed update.
+
+| Goal | Action | Result |
+| --- | --- | --- |
+| Stop syncing temporarily | Clear **Sync this calendar**, leave **Send edits to Google** unchanged and select **Update**. | The app keeps the links, queued edits and conflicts. Linked events become read-only. Manual sync and previews are disabled. |
+| Resume | Tick **Sync this calendar** and select **Update**. | Scheduled sync resumes and may send pending edits. |
+| Stop sending edits | Resolve open conflicts and finish pending or failed pushes. Clear **Send edits to Google** and select **Update**. | The source can still download events. The app blocks this change while edits or conflicts remain outstanding. |
+| Detach this calendar | Select **Remove…** and check the name. Choose **Cancel** to keep it or **Remove source** to confirm. | Confirmation discards this source's links, unsent edits and conflicts. Local events remain and Google events are unchanged. |
+
+**Preview Sync** and **Sync Now** use the saved settings of an enabled
+source. Preview checks incoming changes without applying them or sending
+edits. A writable sync processes queued edits before downloading changes.
+Adding or enabling a source can start scheduled sync without a preview.
+
+Changing the date range or **Send edits to Google** setting starts a fresh download
+on the next API sync. Renaming or pausing a source preserves its sync token.
 
 ## Backoff And Quota Behaviour
 
-When Google requests throttling through `Retry-After`, the source status is
-recorded as `backoff` instead of generic `failed`.
+If Google returns HTTP 429 or 503, the calendar shows **Waiting to retry**.
+Scheduled sync rounds a numeric `Retry-After` delay up to whole minutes and starts
+the wait when that source finishes. Other calendars keep their own schedules.
+After sleep, each overdue source gets one catch-up check. A source still in
+backoff waits until its deadline.
 
-Expected operator behaviour:
+If this happens during an upload, the calendar stops the batch. The affected
+edit keeps its retry time and the remaining edits stay queued. On retry the
+calendar checks the remote event before repeating the write.
+
+### Checking recovery
 
 1. Leave the source enabled.
 2. Wait for the next scheduled retry window.
-3. Check recent sync runs to confirm the source returns to `success`.
+3. Open **Sync history** and check that the latest result is **Synced**.
 
-Do not use manual recovery for a normal `backoff` condition. It is a transient
-quota or availability state, not a broken sync identity.
+Normal `backoff` indicates temporary quota or availability pressure. Let the
+scheduled retry run before attempting manual recovery.
+
+## Linked countdowns
+
+Closing Settings leaves a manual sync running. When a manual or scheduled
+sync finishes, the calendar refreshes linked cards before checking for
+automatic dismissal. For a moved single event, a countdown to its start
+or end follows that time. A custom target date and card notes are preserved.
+Preview leaves the cards untouched.
+
+## Sign-in and private subscriptions
+
+The Google access token grants API access. The separate sync token records
+where the next incremental download starts. When sign-in fails, unlock the
+desktop credential store. Under **Google account**, choose **Manage Google
+account** and select **Refresh Token**. If the grant has expired or been
+revoked, select **Reconnect**. Keep the source and its event mappings intact.
+
+### Restore a missing private link
+
+1. Unlock the desktop credential store. For a writable calendar, check the
+   account email and [reconnect if necessary](GOOGLE_OAUTH_SETUP.md#recover-a-connection).
+2. Choose **Edit calendar** on the existing calendar. To review edits
+   before syncing, clear **Sync this calendar** and select **Update**.
+   Reopen **Edit calendar** when ready.
+3. Paste the original calendar's address into **Private link (ICS)** and
+   select **Update**. Leaving the field blank keeps the saved link.
+4. If the old link is unavailable, the app may ask you to confirm the
+   identity. Select **Reconnect same calendar** only after verifying the
+   address. Queued edits can go to that calendar when syncing resumes.
+   If in doubt, close Settings to discard the unconfirmed change.
+5. When ready, enable the source, select **Update** and check **Preview Sync**.
+
+Use **Add Google calendar** for a different calendar. An existing source with linked
+data cannot transfer those links or edits to a different calendar ID.
 
 ## Sync Token Recovery
 
-If Google invalidates an incremental sync token, the sync engine automatically
-falls back to a full incremental refresh path for that source. This is handled
-internally and should not require manual operator action unless repeated failures
-continue after the token reset.
+If Google invalidates a sync token, the app fetches the configured date range
+again. The previous token stays in the database until the complete refresh,
+including the new token, commits. An incomplete response or a database error
+leaves the previous events and token together.
 
 If repeated failures persist after token recovery:
 
 1. Check the most recent sync run errors in settings.
 2. Confirm the Google account is still connected and authorised.
 3. Re-run sync after the transient failure clears.
+
+## Deletions and changes to a series
+
+**Preview Sync** shows pending changes without applying them. A cancellation
+can contain just the Google event ID. Rust Calendar matches it within that
+source. An unknown ID leaves local events alone. Ambiguous IDs stop the
+sync and keep the previous sync token. See Google's
+[event status reference](https://developers.google.com/workspace/calendar/api/v3/reference/events#status).
+
+A moved instance replaces the original time slot. A cancelled instance hides
+only its original occurrence. Refreshing the series preserves these changes.
+
+## Interrupted Pushes
+
+A worker claims a push for five minutes. If the app exits during a push,
+leave the source enabled. The first sync after the claim expires checks
+Google for the change. If Google already has the edit or has removed the
+deleted event, the app records completion locally.
+
+When Google still has the original version, the app uses that version tag to
+guard the retry. If the remote version has changed or cannot be confirmed,
+review the latest error and any open conflict in Settings. Compare the copies
+before choosing **Retry Local**.
+
+If a local deletion fails and Google still has the same version, the event
+stays out of the calendar while the retry is pending. If Google sends a
+newer version, Rust Calendar shows it and records a conflict. Bulk retry
+leaves that deletion on hold for review.
+
+Choose **Keep Remote** to keep the version from Google and discard the held
+local change. **Retry Failed Pushes** will then skip that discarded change.
+Choose **Retry Local** only if you want to send that change again, including
+a deletion. Rust Calendar saves the decision and the queue change together.
+If another edit or sync has changed the conflict, review the latest entry
+before trying again.
 
 ## Broken Mapping Symptoms
 
@@ -77,8 +173,8 @@ Typical symptoms:
 Use `Retry Failed Pushes` only for transient failures such as temporary Google
 errors or retryable backoff conditions.
 
-It intentionally skips broken-mapping failures so the queue does not keep
-reviving work that cannot succeed.
+A manual retry checks Google for a previous successful write. Broken mappings
+and open conflicts require individual review and are skipped by this button.
 
 ### Disconnect Broken Mapping
 
@@ -114,8 +210,8 @@ manual recovery step.
 
 When a writable source shows trouble:
 
-1. Check `Last status` and the recent sync run history.
-2. If the status is `backoff`, wait for the scheduled retry.
+1. Check the calendar summary and open **Sync history**.
+2. If you see **Waiting to retry**, allow the scheduled retry to run.
 3. If the latest outbound error is transient, use `Retry Failed Pushes`.
 4. If the latest outbound error says `missing remote_event_id`, use
    `Disconnect Broken Mapping` only if you want to preserve the local event and

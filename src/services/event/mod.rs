@@ -5,6 +5,7 @@
 use rusqlite::Connection;
 
 pub mod crud;
+mod edits;
 pub mod queries;
 pub mod recurrence;
 mod shared;

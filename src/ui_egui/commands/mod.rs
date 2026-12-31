@@ -1,75 +1,150 @@
-// Undo/Redo Command System
-//
-// Implements the Command pattern for event operations,
-// enabling undo and redo functionality.
+//! Undo and redo for committed event changes.
 
 use crate::models::event::Event;
+use crate::services::countdown::{CountdownService, LinkedCards};
 use crate::services::event::EventService;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::sync::Mutex;
 
-/// Trait for undoable commands
+pub type EventCommand = Box<dyn Command + Send + Sync>;
+
 pub trait Command: std::fmt::Debug {
-    /// Execute the command (do/redo)
-    fn execute(&self, event_service: &EventService) -> Result<()>;
+    fn execute(&self, events: &EventService) -> Result<()>;
+    fn undo(&self, events: &EventService) -> Result<()>;
 
-    /// Undo the command
-    fn undo(&self, event_service: &EventService) -> Result<()>;
+    /// Existing commands that have no linked cards can use the basic methods.
+    fn apply(
+        &self,
+        events: &EventService,
+        _cards: Option<&mut CountdownService>,
+        undo: bool,
+    ) -> Result<()> {
+        if undo {
+            self.undo(events)
+        } else {
+            self.execute(events)
+        }
+    }
 
-    /// Get a human-readable description of the command
+    /// Exclude history that now points at a removed remote identity.
+    fn affects(&self, _id: i64) -> bool {
+        false
+    }
+
     fn description(&self) -> String;
 }
 
-/// Command for creating an event
-/// Uses Mutex to allow updating the event ID after redo (recreation)
+/// A local creation and deletion have inverse effects. Each removal captures
+/// the current linked cards, including any edits made since the last undo.
 #[derive(Debug)]
-pub struct CreateEventCommand {
-    /// The event that was created (with ID set after execution)
-    /// Wrapped in Mutex so we can update the ID after recreation
-    event: Mutex<Event>,
+struct LocalEvent {
+    event: Event,
+    parent: Option<(Event, Event)>,
+    links: Mutex<LinkedCards>,
 }
+
+impl LocalEvent {
+    fn new(event: Event) -> Self {
+        Self {
+            event,
+            parent: None,
+            links: Mutex::default(),
+        }
+    }
+
+    fn replay(
+        &self,
+        events: &EventService,
+        cards: Option<&mut CountdownService>,
+        restore: bool,
+    ) -> Result<()> {
+        let id = self.event.id.context("Missing event ID")?;
+        let master = self.parent.as_ref().map(|(before, after)| {
+            if restore {
+                (before, after)
+            } else {
+                (after, before)
+            }
+        });
+        let mut links = self
+            .links
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Countdown history unavailable"))?;
+        if restore {
+            let staged =
+                events.replay_local(&self.event, true, master, |conn| match cards.as_ref() {
+                    Some(cards) => cards.stage_restored_links(conn, id, &links),
+                    None => Ok(None),
+                })?;
+            if let (Some(live), Some(restored)) = (cards, staged) {
+                *live = restored;
+            }
+        } else {
+            events.replay_local(&self.event, false, master, |_| Ok(()))?;
+            if let Some(cards) = cards {
+                *links = cards.linked_cards(id);
+                cards.remove_cards_for_event(id);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct CreateEventCommand(LocalEvent);
 
 impl CreateEventCommand {
     pub fn new(event: Event) -> Self {
-        Self {
-            event: Mutex::new(event),
-        }
+        Self(LocalEvent::new(event))
+    }
+
+    pub(crate) fn detached(event: Event, before: Event, after: Event) -> Self {
+        let mut command = Self::new(event);
+        command.0.parent = Some((before, after));
+        command
     }
 }
 
 impl Command for CreateEventCommand {
-    fn execute(&self, event_service: &EventService) -> Result<()> {
-        // Re-create the event (for redo) and update stored ID
-        let mut event = self.event.lock().unwrap();
-        let mut new_event = event.clone();
-        new_event.id = None; // Clear ID so it creates a new record
-        let created = event_service.create_local(new_event)?;
-        // Update our stored event with the new ID so undo works
-        event.id = created.id;
-        Ok(())
+    fn execute(&self, events: &EventService) -> Result<()> {
+        self.0.replay(events, None, true)
     }
 
-    fn undo(&self, event_service: &EventService) -> Result<()> {
-        // Delete the event
-        let event = self.event.lock().unwrap();
-        if let Some(id) = event.id {
-            event_service.delete_local(id)?;
-        }
-        Ok(())
+    fn undo(&self, events: &EventService) -> Result<()> {
+        self.0.replay(events, None, false)
+    }
+
+    fn apply(
+        &self,
+        events: &EventService,
+        cards: Option<&mut CountdownService>,
+        undo: bool,
+    ) -> Result<()> {
+        self.0.replay(events, cards, !undo)
+    }
+
+    fn affects(&self, id: i64) -> bool {
+        self.0.event.id == Some(id)
+            || self
+                .0
+                .parent
+                .as_ref()
+                .is_some_and(|(series, _)| series.id == Some(id))
     }
 
     fn description(&self) -> String {
-        let event = self.event.lock().unwrap();
-        format!("Create event \"{}\"", event.title)
+        let action = if self.0.parent.is_some() {
+            "Edit occurrence"
+        } else {
+            "Create event"
+        };
+        format!("{action} \"{}\"", self.0.event.title)
     }
 }
 
-/// Command for updating an event
 #[derive(Debug, Clone)]
 pub struct UpdateEventCommand {
-    /// The event state before the update
     pub old_event: Event,
-    /// The event state after the update
     pub new_event: Event,
 }
 
@@ -83,14 +158,40 @@ impl UpdateEventCommand {
 }
 
 impl Command for UpdateEventCommand {
-    fn execute(&self, event_service: &EventService) -> Result<()> {
-        event_service.update_local(&self.new_event)?;
+    fn execute(&self, events: &EventService) -> Result<()> {
+        events.update_if_current(&self.old_event, &self.new_event)
+    }
+
+    fn undo(&self, events: &EventService) -> Result<()> {
+        events.update_if_current(&self.new_event, &self.old_event)
+    }
+
+    fn apply(
+        &self,
+        events: &EventService,
+        cards: Option<&mut CountdownService>,
+        undo: bool,
+    ) -> Result<()> {
+        let (expected, target) = if undo {
+            self.undo(events)?;
+            (&self.new_event, &self.old_event)
+        } else {
+            self.execute(events)?;
+            (&self.old_event, &self.new_event)
+        };
+        if let Some(cards) = cards {
+            cards.sync_from_event(target);
+            if expected.description != target.description {
+                if let Some(id) = target.id {
+                    cards.sync_comment_for_event(id, target.description.clone());
+                }
+            }
+        }
         Ok(())
     }
 
-    fn undo(&self, event_service: &EventService) -> Result<()> {
-        event_service.update_local(&self.old_event)?;
-        Ok(())
+    fn affects(&self, id: i64) -> bool {
+        self.new_event.id == Some(id)
     }
 
     fn description(&self) -> String {
@@ -98,58 +199,65 @@ impl Command for UpdateEventCommand {
     }
 }
 
-/// Command for deleting an event
-/// Uses Mutex to allow updating the event ID after undo (recreation)
 #[derive(Debug)]
-pub struct DeleteEventCommand {
-    /// The event that was deleted (stored for undo)
-    /// Wrapped in Mutex so we can update the ID after recreation
-    event: Mutex<Event>,
-}
+pub struct DeleteEventCommand(LocalEvent);
 
 impl DeleteEventCommand {
     pub fn new(event: Event) -> Self {
-        Self {
-            event: Mutex::new(event),
+        Self(LocalEvent::new(event))
+    }
+
+    pub(crate) fn with_cards(event: Event, cards: &CountdownService) -> Self {
+        let mut entry = LocalEvent::new(event);
+        if let Some(id) = entry.event.id {
+            entry.links = Mutex::new(cards.linked_cards(id));
         }
+        Self(entry)
     }
 }
 
 impl Command for DeleteEventCommand {
-    fn execute(&self, event_service: &EventService) -> Result<()> {
-        let event = self.event.lock().unwrap();
-        if let Some(id) = event.id {
-            event_service.delete_local(id)?;
-        }
-        Ok(())
+    fn execute(&self, events: &EventService) -> Result<()> {
+        self.0.replay(events, None, false)
     }
 
-    fn undo(&self, event_service: &EventService) -> Result<()> {
-        // Re-create the event and update stored ID
-        let mut event = self.event.lock().unwrap();
-        let mut new_event = event.clone();
-        new_event.id = None; // Clear ID so it creates a new record
-        let created = event_service.create_local(new_event)?;
-        // Update our stored event with the new ID so redo works
-        event.id = created.id;
-        Ok(())
+    fn undo(&self, events: &EventService) -> Result<()> {
+        self.0.replay(events, None, true)
+    }
+
+    fn apply(
+        &self,
+        events: &EventService,
+        cards: Option<&mut CountdownService>,
+        undo: bool,
+    ) -> Result<()> {
+        self.0.replay(events, cards, undo)
+    }
+
+    fn affects(&self, id: i64) -> bool {
+        self.0.event.id == Some(id)
     }
 
     fn description(&self) -> String {
-        let event = self.event.lock().unwrap();
-        format!("Delete event \"{}\"", event.title)
+        format!("Delete event \"{}\"", self.0.event.title)
     }
 }
 
 /// Manager for undo/redo stacks
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct UndoManager {
     /// Stack of commands that can be undone
-    undo_stack: Vec<Box<dyn Command + Send + Sync>>,
+    undo_stack: Vec<EventCommand>,
     /// Stack of commands that can be redone
-    redo_stack: Vec<Box<dyn Command + Send + Sync>>,
+    redo_stack: Vec<EventCommand>,
     /// Maximum number of commands to keep in history
     max_history: usize,
+}
+
+impl Default for UndoManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl UndoManager {
@@ -162,7 +270,7 @@ impl UndoManager {
     }
 
     /// Push a command onto the undo stack after it has been executed
-    pub fn push(&mut self, command: Box<dyn Command + Send + Sync>) {
+    pub fn push(&mut self, command: EventCommand) {
         // Clear redo stack when a new command is executed
         self.redo_stack.clear();
 
@@ -175,28 +283,38 @@ impl UndoManager {
         }
     }
 
-    /// Undo the last command
-    pub fn undo(&mut self, event_service: &EventService) -> Result<Option<String>> {
-        if let Some(command) = self.undo_stack.pop() {
-            let description = command.description();
-            command.undo(event_service)?;
-            self.redo_stack.push(command);
-            Ok(Some(description))
-        } else {
-            Ok(None)
-        }
+    pub(crate) fn forget_event(&mut self, id: i64) {
+        self.redo_stack.clear();
+        self.undo_stack.retain(|command| !command.affects(id));
     }
 
-    /// Redo the last undone command
-    pub fn redo(&mut self, event_service: &EventService) -> Result<Option<String>> {
-        if let Some(command) = self.redo_stack.pop() {
-            let description = command.description();
-            command.execute(event_service)?;
-            self.undo_stack.push(command);
-            Ok(Some(description))
+    pub fn undo(&mut self, events: &EventService) -> Result<Option<String>> {
+        self.apply(events, None, true)
+    }
+
+    pub fn redo(&mut self, events: &EventService) -> Result<Option<String>> {
+        self.apply(events, None, false)
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        events: &EventService,
+        cards: Option<&mut CountdownService>,
+        undo: bool,
+    ) -> Result<Option<String>> {
+        let (from, to) = if undo {
+            (&mut self.undo_stack, &mut self.redo_stack)
         } else {
-            Ok(None)
-        }
+            (&mut self.redo_stack, &mut self.undo_stack)
+        };
+        let Some(command) = from.last() else {
+            return Ok(None);
+        };
+        // A failed write can be retried. Transfer history only after commit.
+        command.apply(events, cards, undo)?;
+        let description = command.description();
+        to.push(from.pop().expect("command was just applied"));
+        Ok(Some(description))
     }
 
     /// Check if there are commands to undo

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use egui::{Context, Id, Pos2, Rect, Vec2};
 
 use crate::models::event::Event;
@@ -45,25 +45,14 @@ impl DragContext {
     }
 
     pub fn hovered_start(&self) -> Option<DateTime<Local>> {
-        match (self.hovered_date, self.hovered_time) {
-            (Some(date), Some(time)) => {
-                // Try to create DateTime from naive date/time
-                // Handle DST transitions where time might not exist
-                match date.and_time(time).and_local_timezone(Local) {
-                    chrono::LocalResult::Single(dt) => Some(dt),
-                    chrono::LocalResult::Ambiguous(dt, _) => Some(dt), // Use earlier time
-                    chrono::LocalResult::None => {
-                        // Time doesn't exist (DST spring forward) - try one hour later
-                        let adjusted_time = time + chrono::Duration::hours(1);
-                        date.and_time(adjusted_time)
-                            .and_local_timezone(Local)
-                            .single()
-                    }
-                }
-            }
-            _ => None,
-        }
+        local_time(Local, self.hovered_date?.and_time(self.hovered_time?))
     }
+}
+
+/// Match the editor: use the first occurrence of a repeated time and reject
+/// gaps instead of silently moving the event an hour from the pointer.
+pub(crate) fn local_time<T: TimeZone>(zone: T, time: NaiveDateTime) -> Option<DateTime<T>> {
+    zone.from_local_datetime(&time).earliest()
 }
 
 pub struct DragManager;

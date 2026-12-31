@@ -180,12 +180,12 @@ impl QuarterView {
             palette.border
         };
         ui.painter()
-            .rect_stroke(rect, 2.0, Stroke::new(1.0, border_color));
+            .rect_stroke(rect, 2.0, Stroke::new(1.0_f32, border_color));
 
         // Hover effect
         if response.hovered() {
             ui.painter()
-                .rect_stroke(rect, 2.0, Stroke::new(2.0, palette.hover_border));
+                .rect_stroke(rect, 2.0, Stroke::new(2.0_f32, palette.hover_border));
         }
 
         // Day number

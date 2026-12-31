@@ -15,7 +15,7 @@ This project adheres to a code of conduct that all contributors are expected to 
 
 ### Prerequisites
 
-- Rust 1.75 or later ([install from rustup.rs](https://rustup.rs/))
+- Rust 1.89 or later ([install from rustup.rs](https://rustup.rs/))
 - Git for version control
 - A code editor (VS Code with rust-analyzer recommended)
 - **Linux**: system dependencies:
@@ -134,7 +134,7 @@ We use a feature branch workflow:
 
 ### Modularity
 
-**File Size**: Keep files under 300 lines. See [MODULARITY.md](docs/MODULARITY.md) for details.
+**Modularity review**: Follow the [shared code and documentation policy](.github/DEVELOPMENT_POLICY.md). See [MODULARITY.md](docs/MODULARITY.md) for Rust examples.
 
 **Single Responsibility**: Each module should have one clear purpose.
 

@@ -2,6 +2,7 @@
 name = "rust-calendar"
 version = "2.4.42"
 edition = "2021"
+rust-version = "1.89"
 authors = ["Ken24T"]
 description = "A modern cross-platform desktop calendar application with theming and event management"
 license = "MIT OR Apache-2.0"
@@ -21,11 +22,13 @@ path = "src/main.rs"
 # GUI Framework - Using egui for flexible immediate-mode UI
 eframe = { version = "0.28", default-features = true }
 egui = "0.28"
+raw-window-handle = "0.6"
 egui_extras = { version = "0.28", features = ["datepicker", "image"] }
 png = "0.17"
 
 # Database
-rusqlite = { version = "0.31", features = ["bundled", "chrono"] }
+rusqlite = { version = "0.44", features = ["bundled", "chrono", "backup"] }
+tempfile = "3.26"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -35,21 +38,12 @@ serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.8"
 
-# Recurrence rules (RFC 5545)
-rrule = "0.11"
-
 # Cross-platform desktop notifications
 notify-rust = "4.10"
-
-# iCalendar support
-ical = "0.10"
 
 # Configuration
 toml = "0.8"
 directories = "5.0"
-
-# File handling
-walkdir = "2.4"                  # Directory traversal
 
 # Logging
 log = "0.4"
@@ -68,6 +62,13 @@ webbrowser = "1.0"
 urlencoding = "2.1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
+# Browser-based desktop sign-in and OS credential storage
+oauth2 = { version = "5", default-features = false, features = ["reqwest-blocking", "rustls-tls"] }
+httparse = "1"
+url = "2"
+zeroize = { version = "1.8", features = ["derive"] }
+ring = "0.17"
+
 # System theme detection
 dark-light = "1.1"
 
@@ -80,12 +81,12 @@ printpdf = "0.7"
 [dev-dependencies]
 # Testing frameworks
 mockall = "0.12"                 # Mocking framework
-tempfile = "3.10"                # Temporary files for tests
 proptest = "1.4"                 # Property-based testing
 test-case = "3.3"                # Parameterized tests
 
 # Test utilities
 pretty_assertions = "1.4"        # Better assertion output
+rusqlite = { version = "0.44", features = ["trace"] } # Count SQL statements during UI tests
 serial_test = "3.0"              # Sequential test execution
 
 # Benchmarking
@@ -106,10 +107,23 @@ strip = true
 # Hide console window on Windows for release builds
 [target.'cfg(windows)'.build-dependencies]
 
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+x11rb = { version = "0.13", features = ["randr"] }
+winit = { version = "0.29", default-features = false, features = ["x11"] }
+xkbcommon-dl = { version = "0.4", features = ["x11"] }
+keyring = { version = "3.6", features = ["async-secret-service", "async-io", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
+
 [target.'cfg(unix)'.dependencies]
 gtk = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
 windows = { version = "0.54", features = [
     "Win32_UI_Notifications",
     "Win32_UI_Shell",

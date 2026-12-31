@@ -12,3 +12,4 @@ pub mod reminder;
 pub mod settings;
 pub mod sync_conflict;
 pub mod template;
+pub mod theme;

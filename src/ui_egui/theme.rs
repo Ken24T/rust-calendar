@@ -3,6 +3,11 @@
 //! Defines the CalendarTheme structure and provides conversion functions
 //! between egui::Color32 and the database color format.
 
+mod colours;
+mod surfaces;
+pub use crate::models::theme::ThemePreset;
+pub(crate) use surfaces::{card_slider, luminance, readable, tinted_text};
+
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
@@ -98,48 +103,7 @@ fn default_header_text() -> Color32 {
     Color32::from_rgb(60, 60, 60)
 }
 
-/// Built-in theme presets
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThemePreset {
-    Light,
-    Dark,
-    SolarizedLight,
-    SolarizedDark,
-    Nord,
-    Dracula,
-    HighContrast,
-    Sepia,
-}
-
 impl ThemePreset {
-    /// Get all available presets
-    pub fn all() -> &'static [ThemePreset] {
-        &[
-            ThemePreset::Light,
-            ThemePreset::Dark,
-            ThemePreset::SolarizedLight,
-            ThemePreset::SolarizedDark,
-            ThemePreset::Nord,
-            ThemePreset::Dracula,
-            ThemePreset::HighContrast,
-            ThemePreset::Sepia,
-        ]
-    }
-
-    /// Get the display name for this preset
-    pub fn name(&self) -> &'static str {
-        match self {
-            ThemePreset::Light => "Light",
-            ThemePreset::Dark => "Dark",
-            ThemePreset::SolarizedLight => "Solarized Light",
-            ThemePreset::SolarizedDark => "Solarized Dark",
-            ThemePreset::Nord => "Nord",
-            ThemePreset::Dracula => "Dracula",
-            ThemePreset::HighContrast => "High Contrast",
-            ThemePreset::Sepia => "Sepia",
-        }
-    }
-
     /// Get an icon/emoji for this preset
     pub fn icon(&self) -> &'static str {
         match self {
@@ -151,6 +115,8 @@ impl ThemePreset {
             ThemePreset::Dracula => "🧛",
             ThemePreset::HighContrast => "◐",
             ThemePreset::Sepia => "📜",
+            ThemePreset::Colour { dark: true, .. } => "🌙",
+            ThemePreset::Colour { dark: false, .. } => "☀",
         }
     }
 
@@ -165,21 +131,7 @@ impl ThemePreset {
             ThemePreset::Dracula => CalendarTheme::dracula(),
             ThemePreset::HighContrast => CalendarTheme::high_contrast(),
             ThemePreset::Sepia => CalendarTheme::sepia(),
-        }
-    }
-
-    /// Try to match a theme name to a preset
-    pub fn from_name(name: &str) -> Option<ThemePreset> {
-        match name.to_lowercase().as_str() {
-            "light" => Some(ThemePreset::Light),
-            "dark" => Some(ThemePreset::Dark),
-            "solarized light" => Some(ThemePreset::SolarizedLight),
-            "solarized dark" => Some(ThemePreset::SolarizedDark),
-            "nord" => Some(ThemePreset::Nord),
-            "dracula" => Some(ThemePreset::Dracula),
-            "high contrast" => Some(ThemePreset::HighContrast),
-            "sepia" => Some(ThemePreset::Sepia),
-            _ => None,
+            ThemePreset::Colour { family, dark } => colours::theme(*family, *dark, self.name()),
         }
     }
 }
@@ -231,25 +183,13 @@ impl CalendarTheme {
             egui::Visuals::light()
         };
 
-        // Customize visuals based on our theme
-        visuals.window_fill = self.app_background;
-        visuals.panel_fill = self.app_background;
-        visuals.extreme_bg_color = self.app_background; // Prevents black gaps between panels
-
-        // Override widget colors to match our theme
-        visuals.widgets.noninteractive.bg_fill = self.day_background;
-        visuals.widgets.inactive.bg_fill = self.day_background;
-        visuals.widgets.hovered.bg_fill = self.today_background;
-        visuals.widgets.active.bg_fill = self.today_background;
-
-        // Set text colors
-        visuals.override_text_color = Some(self.text_primary);
-
+        self.style_surfaces(&mut visuals);
         ctx.set_visuals(visuals);
 
-        // Also adjust spacing/interaction to reduce gaps between panels
+        // Floating dialogs need clearance around headings and actions.
+        // Docked calendar panels set their own frame margins.
         let mut style = (*ctx.style()).clone();
-        style.spacing.window_margin = egui::Margin::ZERO;
+        style.spacing.window_margin = egui::Margin::symmetric(14.0, 8.0);
         // Reduce resize grab radius to eliminate gaps
         style.interaction.resize_grab_radius_side = 0.0;
         ctx.set_style(style);

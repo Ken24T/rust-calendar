@@ -1,9 +1,45 @@
 mod connection;
+mod instance;
 mod migrations;
+pub(crate) mod privacy;
 mod schema;
 mod schema_countdown;
+mod schema_microsoft;
 
+pub(crate) use connection::ChangeStamp;
 pub use connection::Database;
+
+/// Acquire the write lock before reading any state used by a multi-step edit.
+/// All services in the closure share this connection. Keep network I/O outside.
+pub(crate) fn write_transaction<T>(
+    conn: &rusqlite::Connection,
+    write: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let result = write()?;
+    tx.commit()?;
+    Ok(result)
+}
+
+/// Only the installed calendar owns the shared legacy data and backup folders.
+pub(crate) fn installed_calendar_path() -> Option<std::path::PathBuf> {
+    directories::ProjectDirs::from("com", "KenBoyle", "RustCalendar")
+        .map(|dirs| dirs.data_dir().join("calendar.db"))
+}
+
+pub(crate) fn is_installed_calendar(path: &std::path::Path) -> bool {
+    installed_calendar_path().is_some_and(|installed| {
+        installed.canonicalize().unwrap_or(installed)
+            == path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    })
+}
+
+/// Append to the full filename so calendar.db and calendar.sqlite stay distinct.
+pub(crate) fn sidecar(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    name.into()
+}
 
 #[cfg(test)]
 mod tests {

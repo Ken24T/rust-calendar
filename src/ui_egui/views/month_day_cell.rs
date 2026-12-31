@@ -8,9 +8,9 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::HashSet;
 
 use super::month_context_menu;
-use super::palette::CalendarCellPalette;
-use super::week_shared::{parse_color, DeleteConfirmRequest};
-use super::{is_synced_event, CountdownRequest};
+use super::palette::{CalendarCellPalette, EventPalette};
+use super::week_shared::DeleteConfirmRequest;
+use super::{event_is_past, is_synced_event, CountdownRequest};
 use crate::models::event::Event;
 use crate::services::database::Database;
 
@@ -91,9 +91,8 @@ impl MonthView {
         countdown_requests: &mut Vec<CountdownRequest>,
         active_countdown_events: &HashSet<i64>,
         palette: CalendarCellPalette,
-        col_width: f32,
+        desired_size: Vec2,
     ) -> (MonthViewAction, Option<DeleteConfirmRequest>, Option<Event>) {
-        let desired_size = Vec2::new(col_width, 80.0);
         let (rect, response) =
             ui.allocate_exact_size(desired_size, Sense::click().union(Sense::hover()));
 
@@ -114,28 +113,17 @@ impl MonthView {
             palette.border
         };
         ui.painter()
-            .rect_stroke(rect, 2.0, Stroke::new(1.0, border_color));
+            .rect_stroke(rect, 2.0, Stroke::new(1.0_f32, border_color));
 
         // Hover emphasis with cursor change
         if response.hovered() {
             ui.painter()
-                .rect_stroke(rect, 2.0, Stroke::new(2.0, palette.hover_border));
-            ui.painter().rect_filled(
-                rect,
-                2.0,
-                Color32::from_rgba_unmultiplied(100, 150, 200, 30),
-            );
+                .rect_stroke(rect, 2.0, Stroke::new(2.0_f32, palette.hover_border));
+            ui.painter().rect_filled(rect, 2.0, palette.hover_overlay);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
         // Day number label - clickable to switch to day view
-        let day_text = format!("{}", day);
-        let text_color = if is_today {
-            palette.today_text
-        } else {
-            palette.text
-        };
-
         // Define clickable area for the day number (don't allocate, just check pointer)
         let day_number_rect = Rect::from_min_size(
             Pos2::new(rect.left() + 2.0, rect.top() + 2.0),
@@ -146,21 +134,30 @@ impl MonthView {
         let day_number_hovered = pointer_pos.is_some_and(|pos| day_number_rect.contains(pos));
         let day_number_clicked = response.clicked() && day_number_hovered;
 
+        // Keep the badge inside the date row and leave the larger click target intact.
+        let badge = day_number_rect.shrink2(egui::vec2(2.0, 0.5));
+        let text_color = if is_today {
+            ui.painter().rect_filled(badge, 6.0, palette.today_border);
+            palette.badge_text
+        } else {
+            palette.text
+        };
+
         // Underline on hover to indicate clickability
         if day_number_hovered {
             ui.painter().line_segment(
                 [
-                    Pos2::new(rect.left() + 5.0, rect.top() + 18.0),
-                    Pos2::new(rect.left() + 25.0, rect.top() + 18.0),
+                    badge.left_bottom() + egui::vec2(3.0, -2.0),
+                    badge.right_bottom() - egui::vec2(3.0, 2.0),
                 ],
-                Stroke::new(1.0, text_color),
+                Stroke::new(1.0_f32, text_color),
             );
         }
 
         ui.painter().text(
-            Pos2::new(rect.left() + 5.0, rect.top() + 5.0),
-            egui::Align2::LEFT_TOP,
-            &day_text,
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            day.to_string(),
             egui::FontId::proportional(14.0),
             text_color,
         );
@@ -170,31 +167,16 @@ impl MonthView {
             return (MonthViewAction::SwitchToDayView(date), None, None);
         }
 
-        let mut event_hitboxes: Vec<(Rect, Event)> = Vec::new();
+        let mut event_hitboxes: Vec<(Rect, &Event)> = Vec::new();
+        // The date and overflow link share the first line. Each title has
+        // its own 16-point hit box and two points of separation.
         let mut y_offset = 24.0;
+        let visible = (((rect.height() - y_offset) / 18.0).floor() as usize).min(3);
         let now = Local::now();
 
-        for &event in events.iter().take(3) {
+        for &event in events.iter().take(visible) {
             let event_is_synced = is_synced_event(event.id, synced_event_ids);
-            let is_past = event.end < now;
-
-            let base_color = event
-                .color
-                .as_deref()
-                .and_then(parse_color)
-                .unwrap_or(Color32::from_rgb(100, 150, 200));
-
-            // Dim past events with stronger dimming for visibility (matching week view)
-            let event_color = if is_past {
-                Color32::from_rgba_unmultiplied(
-                    (base_color.r() as f32 * 0.4) as u8,
-                    (base_color.g() as f32 * 0.4) as u8,
-                    (base_color.b() as f32 * 0.4) as u8,
-                    140,
-                )
-            } else {
-                base_color
-            };
+            let colors = EventPalette::for_event(event, now);
 
             // Event indicator bar
             let event_rect = Rect::from_min_size(
@@ -202,15 +184,10 @@ impl MonthView {
                 Vec2::new(rect.width() - 6.0, 16.0),
             );
 
-            ui.painter().rect_filled(event_rect, 2.0, event_color);
-            event_hitboxes.push((event_rect, event.clone()));
+            ui.painter().rect_filled(event_rect, 2.0, colors.background);
+            event_hitboxes.push((event_rect, event));
 
-            // Dim text for past events (matching week view)
-            let text_color = if is_past {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 150)
-            } else {
-                Color32::WHITE
-            };
+            let text_color = colors.text;
 
             // Build title text with location icon and category badge if present
             let location_icon = if event
@@ -271,23 +248,22 @@ impl MonthView {
                 .iter()
                 .rev()
                 .find(|(hit_rect, _)| hit_rect.contains(pos))
-                .map(|(hit_rect, event)| (*hit_rect, event.clone()))
+                .copied()
         });
-        let pointer_event = pointer_hit.as_ref().map(|(_, event)| event.clone());
-        let single_event_fallback = if event_hitboxes.len() == 1 {
-            Some(event_hitboxes[0].1.clone())
+        let single_event_fallback = if events.len() == 1 && event_hitboxes.len() == 1 {
+            Some(event_hitboxes[0].1)
         } else {
             None
         };
 
         // Show tooltip when hovering over an event and draw hover highlight
-        if let Some((hit_rect, hovered_event)) = &pointer_hit {
+        if let Some((hit_rect, hovered_event)) = pointer_hit {
             if response.hovered() && hit_rect.contains(pointer_pos.unwrap_or_default()) {
                 // Draw subtle hover highlight on the event
                 ui.painter().rect_stroke(
                     hit_rect.expand(1.0),
                     3.0,
-                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+                    Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
                 );
 
                 // Show pointer cursor
@@ -306,64 +282,32 @@ impl MonthView {
             response.clone().on_hover_text("Click to view this day\nDouble-click to create event\nRight-click for more options");
         }
 
-        // Show "+N more" if there are more events - make it clickable
-        let mut more_clicked = false;
-        if events.len() > 3 {
-            let more_text = format!("+{} more", events.len() - 3);
-            let more_rect = Rect::from_min_size(
-                Pos2::new(rect.left() + 3.0, rect.top() + y_offset),
-                Vec2::new(rect.width() - 6.0, 14.0),
+        if events.len() > visible {
+            let remaining = events.len() - visible;
+            let more_rect = Rect::from_min_max(
+                Pos2::new(day_number_rect.right(), rect.top() + 2.0),
+                Pos2::new(rect.right() - 3.0, rect.top() + 22.0),
             );
-
-            // Check hover/click via pointer position (don't use allocate_rect as it breaks Grid)
-            let pointer_pos = ui.input(|i| i.pointer.hover_pos());
-            let is_hovered = pointer_pos.is_some_and(|pos| more_rect.contains(pos));
-
-            // Highlight on hover
+            let is_hovered =
+                response.hovered() && pointer_pos.is_some_and(|pos| more_rect.contains(pos));
+            let more_text = if more_rect.width() >= 50.0 {
+                format!("+{remaining} more")
+            } else {
+                format!("+{remaining}")
+            };
             if is_hovered {
-                ui.painter().rect_filled(
-                    more_rect,
-                    2.0,
-                    Color32::from_rgba_unmultiplied(
-                        palette.today_border.r(),
-                        palette.today_border.g(),
-                        palette.today_border.b(),
-                        50,
-                    ),
-                );
+                ui.painter()
+                    .rect_filled(more_rect, 2.0, palette.today_border.gamma_multiply(0.2));
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-
-            // Draw text with underline on hover
-            let text_color = if is_hovered {
-                palette.text
-            } else {
-                Color32::GRAY
-            };
-
-            ui.painter().text(
-                Pos2::new(rect.left() + 5.0, rect.top() + y_offset),
-                egui::Align2::LEFT_TOP,
-                &more_text,
+            ui.painter().with_clip_rect(more_rect).text(
+                more_rect.right_center() - Vec2::new(2.0, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                more_text,
                 egui::FontId::proportional(10.0),
-                text_color,
+                palette.text,
             );
-
             if is_hovered {
-                // Underline on hover
-                let text_width = ui.fonts(|f| {
-                    f.glyph_width(&egui::FontId::proportional(10.0), ' ')
-                        * more_text.len() as f32
-                        * 0.6
-                });
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(rect.left() + 5.0, rect.top() + y_offset + 12.0),
-                        Pos2::new(rect.left() + 5.0 + text_width, rect.top() + y_offset + 12.0),
-                    ],
-                    egui::Stroke::new(1.0, text_color),
-                );
-
                 // Show tooltip with hidden events using egui's popup system
                 let tooltip_id = egui::Id::new("more_events_tooltip").with(date);
                 egui::containers::popup::show_tooltip(
@@ -372,13 +316,19 @@ impl MonthView {
                     tooltip_id,
                     |ui| {
                         ui.label(egui::RichText::new("Hidden events:").strong());
-                        for event in events.iter().skip(3) {
+                        for event in events.iter().skip(visible) {
                             let time_str = if event.all_day {
                                 "All day".to_string()
                             } else {
                                 event.start.format("%H:%M").to_string()
                             };
-                            ui.label(format!("• {} - {}", time_str, event.title));
+                            let label =
+                                egui::RichText::new(format!("• {} - {}", time_str, event.title));
+                            ui.label(if event.all_day && event_is_past(event, now) {
+                                label.weak()
+                            } else {
+                                label
+                            });
                         }
                         ui.label(egui::RichText::new("\nClick to view day").small().weak());
                     },
@@ -387,7 +337,7 @@ impl MonthView {
 
             // Check if clicked on "+X more"
             if response.clicked() && is_hovered {
-                more_clicked = true;
+                return (MonthViewAction::SwitchToDayView(date), None, None);
             }
         }
 
@@ -398,9 +348,8 @@ impl MonthView {
             rect,
             date,
             events,
-            &pointer_event,
-            &single_event_fallback,
-            &pointer_hit,
+            single_event_fallback,
+            pointer_hit,
             synced_event_ids,
             countdown_requests,
             active_countdown_events,
@@ -421,7 +370,7 @@ impl MonthView {
 
         // Double-click on event opens edit dialog, on empty space creates new event
         if response.double_clicked() {
-            if let Some(event) = pointer_event.clone() {
+            if let Some((_, event)) = pointer_hit {
                 // Double-click on event - edit it
                 if let Some(id) = event.id {
                     if is_synced_event(Some(id), synced_event_ids) {
@@ -457,15 +406,6 @@ impl MonthView {
         if response.clicked() {
             return (
                 MonthViewAction::SwitchToDefaultView(date),
-                delete_confirm_request,
-                occurrence_to_edit,
-            );
-        }
-
-        // Handle "+X more" click to switch to day view
-        if more_clicked {
-            return (
-                MonthViewAction::SwitchToDayView(date),
                 delete_confirm_request,
                 occurrence_to_edit,
             );

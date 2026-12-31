@@ -1,14 +1,16 @@
-use super::render::{color32_to_rgba, rgba_to_color32, COUNTDOWN_SETTINGS_MIN_WIDTH};
+use super::colors::{color32_to_rgba, rgba_to_color32};
+use super::render::COUNTDOWN_SETTINGS_MIN_WIDTH;
 use crate::services::countdown::{
     CountdownCardId, CountdownCardState, CountdownCardVisuals, RgbaColor,
 };
+use crate::ui_egui::theme::card_slider;
 use chrono::{Duration as ChronoDuration, Local, LocalResult, NaiveDate, NaiveTime, TimeZone};
 use egui::{self, RichText, ViewportClass};
 use egui_extras::DatePickerButton;
 
 const SETTINGS_PANEL_WIDTH: f32 = COUNTDOWN_SETTINGS_MIN_WIDTH;
-const SECTION_LABEL_WIDTH: f32 = 140.0;
-const FIELD_LABEL_WIDTH: f32 = 170.0;
+const SECTION_LABEL_WIDTH: f32 = 160.0;
+const FIELD_LABEL_WIDTH: f32 = 150.0;
 
 #[derive(Debug, Clone)]
 pub(super) enum CountdownSettingsCommand {
@@ -71,7 +73,7 @@ pub(super) fn render_countdown_settings_ui(
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .show(ui, |ui| {
-                ui.set_width(SETTINGS_PANEL_WIDTH);
+                ui.set_max_width(SETTINGS_PANEL_WIDTH.min(ui.available_width()));
                 ui.heading(card.effective_title());
                 ui.add_space(12.0);
 
@@ -83,7 +85,7 @@ pub(super) fn render_countdown_settings_ui(
                     field_row(ui, "Countdown title:", |ui| {
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut title_text)
-                                .desired_width(260.0)
+                                .desired_width(280.0)
                                 .hint_text("Countdown title"),
                         );
                         // Only update on lost focus to allow typing spaces freely
@@ -152,8 +154,7 @@ pub(super) fn render_countdown_settings_ui(
                 section_with_label(ui, "Card Title", |ui| {
                     let mut title_font_size = card.visuals.title_font_size;
                     field_row(ui, "Text size:", |ui| {
-                        if ui
-                            .add(egui::Slider::new(&mut title_font_size, 12.0..=48.0))
+                        if card_slider(ui, egui::Slider::new(&mut title_font_size, 12.0..=48.0))
                             .changed()
                         {
                             result
@@ -218,8 +219,7 @@ pub(super) fn render_countdown_settings_ui(
                 section_with_label(ui, "Countdown Display", |ui| {
                     let mut font_size = card.visuals.days_font_size;
                     field_row(ui, "Number size:", |ui| {
-                        if ui
-                            .add(egui::Slider::new(&mut font_size, 32.0..=220.0))
+                        if card_slider(ui, egui::Slider::new(&mut font_size, 32.0..=220.0))
                             .changed()
                         {
                             result
@@ -425,6 +425,8 @@ where
             egui::Vec2::new(SECTION_LABEL_WIDTH, 24.0),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
+                // Short headings must reserve as much space as long ones.
+                ui.set_min_width(SECTION_LABEL_WIDTH);
                 ui.label(RichText::new(title).heading());
             },
         );
@@ -457,7 +459,6 @@ where
                 }
             },
         );
-        ui.add_space(8.0);
         ui.vertical(|ui| {
             add_contents(ui);
         });
@@ -474,4 +475,37 @@ fn combine_date_with_time(date: NaiveDate, time: NaiveTime) -> chrono::DateTime<
         }
     }
     Local::now()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_settings_use_the_same_field_column_for_short_and_long_headings() {
+        let ctx = egui::Context::default();
+        let mut positions = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(SETTINGS_PANEL_WIDTH);
+                for (heading, label) in [
+                    ("Title", "Countdown title:"),
+                    ("Layout", ""),
+                    ("Countdown Display", "Countdown Background"),
+                    ("Actions", ""),
+                ] {
+                    section_with_label(ui, heading, |ui| {
+                        field_row(ui, label, |ui| {
+                            positions.push(ui.button("Test").rect.left());
+                        });
+                    });
+                }
+            });
+        });
+        assert_eq!(positions.len(), 4);
+        assert!(
+            positions.iter().all(|x| *x == positions[0]),
+            "{positions:?}"
+        );
+    }
 }

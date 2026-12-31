@@ -25,9 +25,6 @@ pub fn render_recurrence_section(
     });
 
     if !state.is_recurring {
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(8.0);
         return;
     }
 
@@ -60,10 +57,6 @@ pub fn render_recurrence_section(
     render_recurrence_pattern(ui, state);
     render_byday_section(ui, state, settings);
     render_recurrence_end_section(ui, state);
-
-    ui.add_space(16.0);
-    ui.separator();
-    ui.add_space(8.0);
 }
 
 fn render_recurrence_pattern(ui: &mut egui::Ui, state: &mut EventDialogState) {
