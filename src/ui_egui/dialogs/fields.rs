@@ -29,7 +29,7 @@ impl FieldColumn {
             // change to its row so colour buttons retain their normal size.
             ui.spacing_mut().slider_width = track_width(ui);
             ui.spacing_mut().interact_size.x = VALUE_WIDTH;
-            ui.add(slider);
+            crate::ui_egui::theme::card_slider(ui, slider);
         });
     }
 }

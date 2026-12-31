@@ -3,6 +3,7 @@ use super::render::COUNTDOWN_SETTINGS_MIN_WIDTH;
 use crate::services::countdown::{
     CountdownCardId, CountdownCardState, CountdownCardVisuals, RgbaColor,
 };
+use crate::ui_egui::theme::card_slider;
 use chrono::{Duration as ChronoDuration, Local, LocalResult, NaiveDate, NaiveTime, TimeZone};
 use egui::{self, RichText, ViewportClass};
 use egui_extras::DatePickerButton;
@@ -153,8 +154,7 @@ pub(super) fn render_countdown_settings_ui(
                 section_with_label(ui, "Card Title", |ui| {
                     let mut title_font_size = card.visuals.title_font_size;
                     field_row(ui, "Text size:", |ui| {
-                        if ui
-                            .add(egui::Slider::new(&mut title_font_size, 12.0..=48.0))
+                        if card_slider(ui, egui::Slider::new(&mut title_font_size, 12.0..=48.0))
                             .changed()
                         {
                             result
@@ -219,8 +219,7 @@ pub(super) fn render_countdown_settings_ui(
                 section_with_label(ui, "Countdown Display", |ui| {
                     let mut font_size = card.visuals.days_font_size;
                     field_row(ui, "Number size:", |ui| {
-                        if ui
-                            .add(egui::Slider::new(&mut font_size, 32.0..=220.0))
+                        if card_slider(ui, egui::Slider::new(&mut font_size, 32.0..=220.0))
                             .changed()
                         {
                             result

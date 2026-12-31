@@ -6,6 +6,7 @@ use crate::models::settings::Settings;
 use crate::services::category::CategoryService;
 use crate::services::countdown::{CountdownCardId, CountdownCategoryId};
 use crate::services::database::Database;
+use crate::ui_egui::theme::card_slider;
 
 use super::state::EventDialogState;
 use super::widgets::{indented_row, labeled_row, parse_hex_color};
@@ -298,17 +299,17 @@ fn render_countdown_card_section(ui: &mut egui::Ui, state: &mut EventDialogState
 
             // Font sizes
             labeled_row(ui, "Title font size:", |ui| {
-                ui.add(egui::Slider::new(
-                    &mut linked_card.visuals.title_font_size,
-                    12.0..=48.0,
-                ));
+                card_slider(
+                    ui,
+                    egui::Slider::new(&mut linked_card.visuals.title_font_size, 12.0..=48.0),
+                );
             });
 
             labeled_row(ui, "Countdown font size:", |ui| {
-                ui.add(egui::Slider::new(
-                    &mut linked_card.visuals.days_font_size,
-                    32.0..=220.0,
-                ));
+                card_slider(
+                    ui,
+                    egui::Slider::new(&mut linked_card.visuals.days_font_size, 32.0..=220.0),
+                );
             });
 
             ui.add_space(8.0);

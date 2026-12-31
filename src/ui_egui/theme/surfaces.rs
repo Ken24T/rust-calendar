@@ -8,9 +8,31 @@ pub(crate) fn luminance(color: Color32) -> f32 {
     0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
 }
 
-fn legible(ink: Color32, bg: f32) -> bool {
+fn contrast(ink: Color32, bg: f32) -> f32 {
     let fg = luminance(ink);
-    (bg.max(fg) + 0.05) / (bg.min(fg) + 0.05) >= 4.5
+    (bg.max(fg) + 0.05) / (bg.min(fg) + 0.05)
+}
+
+fn legible(ink: Color32, bg: f32) -> bool {
+    contrast(ink, bg) >= 4.5
+}
+
+/// egui paints the entire rail with the inactive widget fill, even on hover.
+/// Give it a visible edge without changing the fill of nearby inputs.
+pub(crate) fn card_slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        let background = visuals.window_fill;
+        let bg = luminance(background);
+        let accent = tinted_text(visuals.selection.stroke.color, background);
+        let rail = (5..10)
+            .map(|step| background.lerp_to_gamma(accent, step as f32 / 10.0))
+            .find(|&shade| contrast(shade, bg) >= 3.0)
+            .unwrap_or(accent);
+        visuals.widgets.inactive.bg_fill = rail;
+        ui.add(slider)
+    })
+    .inner
 }
 
 /// Prefer the chosen ink when it is legible even at small text sizes.
@@ -141,12 +163,41 @@ mod tests {
     use crate::ui_egui::theme::ThemePreset;
 
     fn assert_readable(ink: Color32, fill: Color32) {
-        let fg = luminance(ink);
-        let bg = luminance(fill);
-        assert!(
-            (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05) >= 4.5,
-            "{ink:?} on {fill:?}"
-        );
+        assert!(contrast(ink, luminance(fill)) >= 4.5, "{ink:?} on {fill:?}");
+    }
+
+    #[test]
+    fn painted_card_tracks_stand_out_without_recolouring_neighbouring_fields() {
+        let ctx = egui::Context::default();
+        for preset in ThemePreset::all() {
+            let theme = preset.as_theme();
+            theme.apply_to_context(&ctx);
+            let mut width = 120.0;
+            let frame = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let before = ui.visuals().widgets.inactive.bg_fill;
+                    card_slider(ui, egui::Slider::new(&mut width, 60.0..=400.0));
+                    assert_eq!(before, ui.visuals().widgets.inactive.bg_fill);
+                });
+            });
+            let spacing = &ctx.style().spacing;
+            let track = frame
+                .shapes
+                .iter()
+                .find_map(|shape| {
+                    let egui::Shape::Rect(r) = &shape.shape else {
+                        return None;
+                    };
+                    ((r.rect.width() - spacing.slider_width).abs() < 1.0
+                        && (r.rect.height() - spacing.slider_rail_height).abs() < 1.0)
+                        .then_some(r.fill)
+                })
+                .expect("slider track");
+            assert!(
+                contrast(track, luminance(theme.app_background)) >= 3.0,
+                "{preset:?}"
+            );
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@
 mod colours;
 mod surfaces;
 pub use crate::models::theme::ThemePreset;
-pub(crate) use surfaces::{luminance, readable, tinted_text};
+pub(crate) use surfaces::{card_slider, luminance, readable, tinted_text};
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
