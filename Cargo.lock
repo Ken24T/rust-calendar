@@ -4763,7 +4763,7 @@ dependencies = [
 
 [[package]]
 name = "rust-calendar"
-version = "2.4.42"
+version = "2.4.43"
 dependencies = [
  "anyhow",
  "chrono",
