@@ -4,6 +4,7 @@ use crate::ui_egui::app::{confirm::ConfirmAction, windowing::WindowBackend};
 use chrono::Duration;
 use egui::{vec2, Context, Event as Input, FullOutput, Pos2, RawInput, Rect, Vec2};
 
+mod alignment;
 mod outlook;
 mod scale;
 mod spacing;

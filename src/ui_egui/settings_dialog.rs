@@ -9,6 +9,7 @@ use egui::{Color32, RichText};
 
 use super::{interface_scale, settings_calendar_sync};
 
+const CHOICE_WIDTH: f32 = 116.0;
 const MIN_CARD_DIMENSION: f32 = 20.0;
 const MAX_CARD_DIMENSION: f32 = 600.0;
 
@@ -48,6 +49,10 @@ pub fn render_settings_dialog(
                 // Two-column layout with right-aligned labels and left-aligned values
                 let label_width = (ui.available_width() - 265.0).clamp(130.0, 180.0);
 
+                // Unlabelled rows need the same gap as rows with a label widget.
+                let field_indent = label_width + ui.spacing().item_spacing.x;
+                let sidebar_indent = field_indent + ui.spacing().icon_width + ui.spacing().icon_spacing;
+
                 // Calendar Settings Section
                 ui.heading("Calendar");
                 ui.add_space(4.0);
@@ -61,6 +66,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("first_day_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(weekday_name(settings.first_day_of_week))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut settings.first_day_of_week, 0, "Sunday");
@@ -88,6 +94,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("work_week_start_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(weekday_name(settings.first_day_of_work_week))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut settings.first_day_of_work_week, 1, "Monday");
@@ -115,6 +122,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("work_week_end_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(weekday_name(settings.last_day_of_work_week))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut settings.last_day_of_work_week, 1, "Monday");
@@ -131,7 +139,7 @@ pub fn render_settings_dialog(
 
                 if settings.first_day_of_work_week > settings.last_day_of_work_week {
                     ui.horizontal(|ui| {
-                        ui.add_space(label_width);
+                        ui.add_space(field_indent);
                         ui.colored_label(
                             Color32::LIGHT_RED,
                             "⚠ First day should be before last day",
@@ -156,6 +164,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("time_format_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(&settings.time_format)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
@@ -180,6 +189,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("date_format_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(&settings.date_format)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
@@ -209,6 +219,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("default_event_duration_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(format!("{} minutes", settings.default_event_duration))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
@@ -255,7 +266,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     ui.add_sized(
-                        [80.0, 20.0],
+                        [CHOICE_WIDTH, 20.0],
                         egui::TextEdit::singleline(&mut settings.default_event_start_time),
                     );
                     ui.label("(HH:MM)");
@@ -263,7 +274,7 @@ pub fn render_settings_dialog(
 
                 if !is_valid_time_format(&settings.default_event_start_time) {
                     ui.horizontal(|ui| {
-                        ui.add_space(label_width);
+                        ui.add_space(field_indent);
                         ui.colored_label(Color32::LIGHT_RED, "⚠ Invalid time format");
                     });
                 }
@@ -295,6 +306,7 @@ pub fn render_settings_dialog(
                         },
                     );
                     egui::ComboBox::from_id_source("default_view_combo")
+                        .width(CHOICE_WIDTH)
                         .selected_text(&settings.current_view)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
@@ -323,13 +335,13 @@ pub fn render_settings_dialog(
                 ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(&mut settings.show_sidebar, "Show Sidebar");
                 });
 
                 if settings.show_sidebar {
                     ui.horizontal(|ui| {
-                        ui.add_space(label_width + 20.0);
+                        ui.add_space(sidebar_indent);
                         ui.checkbox(
                             &mut settings.my_day_position_right,
                             "Position on right side",
@@ -338,25 +350,25 @@ pub fn render_settings_dialog(
                 }
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(&mut settings.use_system_theme, "Use system theme")
                         .on_hover_text("Follow system brightness, keeping the chosen colour when a light and dark pair is available.");
                 });
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(&mut settings.show_week_numbers, "Show week numbers")
                         .on_hover_text("Display ISO week numbers on calendar views");
                 });
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(&mut settings.show_ribbon, "Show ribbon")
                         .on_hover_text("Show all-day events and bookings covering a full day above the time grid.");
                 });
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(&mut settings.minimize_to_tray, "Hide calendar in the tray on close")
                         .on_hover_text(
                             "× keeps countdowns visible and sync running. Use Show Calendar in the tray to return. \
@@ -366,7 +378,7 @@ pub fn render_settings_dialog(
 
                 #[cfg(target_os = "linux")]
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.vertical(|ui| {
                         xwayland::compatibility_option(
                             ui,
@@ -383,68 +395,46 @@ pub fn render_settings_dialog(
                 ui.heading("Card");
                 ui.add_space(4.0);
 
-                ui.horizontal(|ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(label_width, 20.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label("Default card width:");
-                        },
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut settings.default_card_width)
-                            .range(MIN_CARD_DIMENSION..=MAX_CARD_DIMENSION)
-                            .speed(1.0)
-                            .suffix(" px"),
-                    );
-                });
-
-                if !is_valid_card_dimension(settings.default_card_width) {
+                for (label, dimension, value) in [
+                    ("Default card width:", "Width", &mut settings.default_card_width),
+                    ("Default card height:", "Height", &mut settings.default_card_height),
+                ] {
                     ui.horizontal(|ui| {
-                        ui.add_space(label_width);
-                        ui.colored_label(
-                            Color32::LIGHT_RED,
-                            format!(
-                                "⚠ Width must be between {:.0} and {:.0} px",
-                                MIN_CARD_DIMENSION, MAX_CARD_DIMENSION
-                            ),
+                        ui.allocate_ui_with_layout(
+                            egui::Vec2::new(label_width, 20.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(label);
+                            },
+                        );
+                        // Keep two- and three-digit dimensions the same width.
+                        ui.spacing_mut().interact_size.x = 58.0;
+                        ui.add(
+                            egui::DragValue::new(&mut *value)
+                                .range(MIN_CARD_DIMENSION..=MAX_CARD_DIMENSION)
+                                .speed(1.0)
+                                .suffix(" px"),
                         );
                     });
-                }
 
-                ui.horizontal(|ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(label_width, 20.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label("Default card height:");
-                        },
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut settings.default_card_height)
-                            .range(MIN_CARD_DIMENSION..=MAX_CARD_DIMENSION)
-                            .speed(1.0)
-                            .suffix(" px"),
-                    );
-                });
-
-                if !is_valid_card_dimension(settings.default_card_height) {
-                    ui.horizontal(|ui| {
-                        ui.add_space(label_width);
-                        ui.colored_label(
-                            Color32::LIGHT_RED,
-                            format!(
-                                "⚠ Height must be between {:.0} and {:.0} px",
-                                MIN_CARD_DIMENSION, MAX_CARD_DIMENSION
-                            ),
-                        );
-                    });
+                    if !is_valid_card_dimension(*value) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(field_indent);
+                            ui.colored_label(
+                                Color32::LIGHT_RED,
+                                format!(
+                                    "⚠ {dimension} must be between {:.0} and {:.0} px",
+                                    MIN_CARD_DIMENSION, MAX_CARD_DIMENSION
+                                ),
+                            );
+                        });
+                    }
                 }
 
                 ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(
                         &mut settings.auto_create_countdown_on_import,
                         "Auto-create countdown cards on ICS import",
@@ -452,7 +442,7 @@ pub fn render_settings_dialog(
                 });
 
                 ui.horizontal(|ui| {
-                    ui.add_space(label_width);
+                    ui.add_space(field_indent);
                     ui.checkbox(
                         &mut settings.edit_before_import,
                         "Open event dialog when importing/dragging ICS files",

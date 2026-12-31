@@ -205,8 +205,7 @@ fn render_basic_information_section(
 
         // Show category picker when countdown creation is enabled
         if state.create_countdown && countdown_categories.len() > 1 {
-            indented_row(ui, |ui| {
-                ui.label("Container:");
+            labeled_row(ui, "Container:", |ui| {
                 let current_name = countdown_categories
                     .iter()
                     .find(|(id, _)| *id == state.countdown_category_id)

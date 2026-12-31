@@ -3,6 +3,7 @@ pub mod category_manager;
 pub mod countdown_category_manager;
 pub mod countdown_template_manager;
 pub mod export_dialog;
+mod fields;
 pub mod search_dialog;
 pub mod template_manager;
 pub mod theme_creator;

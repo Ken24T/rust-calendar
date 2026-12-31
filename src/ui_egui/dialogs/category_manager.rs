@@ -136,6 +136,7 @@ pub fn render_category_manager_dialog(
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .id_source("category_list")
+                                .auto_shrink([false, true])
                                 .max_height(super::form_body_height(ui).min(220.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(180.0);
@@ -195,9 +196,10 @@ pub fn render_category_manager_dialog(
                     });
                     ui.add_space(8.0);
 
+                    let fields = super::fields::FieldColumn(52.0);
+
                     // Name field
-                    ui.horizontal(|ui| {
-                        ui.label("Name:");
+                    fields.row(ui, "Name:", |ui| {
                         ui.add_enabled(
                             !is_system,
                             egui::TextEdit::singleline(&mut state.name_input)
@@ -216,8 +218,7 @@ pub fn render_category_manager_dialog(
                     ui.add_space(4.0);
 
                     // Color picker
-                    ui.horizontal(|ui| {
-                        ui.label("Color:");
+                    fields.row(ui, "Color:", |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut state.color_input)
                                 .desired_width(70.0)
@@ -249,8 +250,8 @@ pub fn render_category_manager_dialog(
                     });
 
                     // Color presets
-                    ui.horizontal(|ui| {
-                        ui.label("Presets:");
+                    fields.wrapped(ui, "Presets:", |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         let presets = [
                             "#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899",
                         ];
@@ -260,7 +261,7 @@ pub fn render_category_manager_dialog(
                                 .add(
                                     egui::Button::new("")
                                         .fill(color)
-                                        .min_size(egui::vec2(18.0, 18.0)),
+                                        .min_size(egui::vec2(22.0, 20.0)),
                                 )
                                 .clicked()
                             {
@@ -272,8 +273,7 @@ pub fn render_category_manager_dialog(
                     ui.add_space(4.0);
 
                     // Icon field
-                    ui.horizontal(|ui| {
-                        ui.label("Icon:");
+                    fields.row(ui, "Icon:", |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut state.icon_input)
                                 .desired_width(50.0)
@@ -283,11 +283,13 @@ pub fn render_category_manager_dialog(
                     });
 
                     // Icon presets
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Presets:");
+                    fields.wrapped(ui, "Presets:", |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         let icons = ["💼", "🏠", "🎂", "🎉", "👥", "⏰", "📅", "✈️"];
                         for icon in icons {
-                            if ui.small_button(icon).clicked() {
+                            let button = egui::Button::new(icon.trim_end_matches('\u{fe0f}'))
+                                .min_size(egui::vec2(22.0, 20.0));
+                            if ui.add(button).clicked() {
                                 state.icon_input = icon.to_string();
                             }
                         }

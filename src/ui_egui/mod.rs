@@ -3,6 +3,7 @@ pub mod commands;
 pub mod dialogs;
 pub mod drag;
 mod event_dialog;
+mod inline_date_picker;
 mod interface_scale;
 pub mod resize;
 mod resize_drawing;

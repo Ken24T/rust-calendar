@@ -48,12 +48,14 @@ pub fn render_search_dialog(
         .open(&mut dialog_open)
         .min_size([400.0, 300.0])
         .show(ctx, |ui| {
+            let button_size = egui::vec2(48.0, ui.spacing().interact_size.y);
             // Search input
             ui.horizontal(|ui| {
                 ui.label("Search:");
-                let response = ui.add(
+                let width = ui.available_width() - button_size.x - ui.spacing().item_spacing.x;
+                let response = ui.add_sized(
+                    [width, button_size.y],
                     egui::TextEdit::singleline(&mut state.query)
-                        .desired_width(ui.available_width() - 80.0)
                         .hint_text("Type to search events..."),
                 );
 
@@ -62,7 +64,10 @@ pub fn render_search_dialog(
                     response.request_focus();
                 }
 
-                if ui.button("Clear").clicked() {
+                if ui
+                    .add_sized(button_size, egui::Button::new("Clear"))
+                    .clicked()
+                {
                     state.query.clear();
                 }
             });
@@ -126,6 +131,7 @@ pub fn render_search_dialog(
                             .stroke(Stroke::new(1.0_f32, theme.day_border))
                             .inner_margin(Margin::same(8.0))
                             .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     // Color indicator
                                     let (rect, _) = ui.allocate_exact_size(
@@ -269,7 +275,10 @@ pub fn render_search_dialog(
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
+                    if ui
+                        .add_sized(button_size, egui::Button::new("Close"))
+                        .clicked()
+                    {
                         action = SearchDialogAction::Close;
                         *open = false;
                     }
