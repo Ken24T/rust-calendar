@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.43] - 2026-12-31
+
 ### Added
 
+- Choose light and dark themes in red, orange, yellow, green, teal,
+  blue, purple and pink.
 - The [Microsoft 365 pilot](docs/OUTLOOK_SETUP.md) shows each connected
   work account’s primary calendar alongside Google. Preview seven days
   before enabling sync. Outlook starts read-only. The pilot has passed
@@ -23,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Labels, controls and values now line up in card and category editors,
+  settings, event forms, date pickers, search and export. Countdown sliders
+  use the theme colour so both ends of each track are easy to see.
 - **Settings → Calendar Sync** gives each saved Google calendar a
   compact row showing access, schedule and sync warnings. Expand the row
   to see the last successful sync, run a sync, edit the calendar or open
