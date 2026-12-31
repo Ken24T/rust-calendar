@@ -31,6 +31,29 @@ fn wayland_never_suppresses_rendering_after_close() {
 }
 
 #[test]
+fn show_from_tray_reactivates_the_window_using_platform_visibility() {
+    let ctx = Context::default();
+    let backend = if cfg!(target_os = "windows") {
+        WindowBackend::Other
+    } else {
+        WindowBackend::X11
+    };
+    let (_dir, mut app) = test_app(&ctx, backend);
+    app.hidden_to_tray = true;
+
+    let frame = ctx.run(Default::default(), |ctx| app.request_main_window(ctx));
+    let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
+    assert!(!app.hidden_to_tray);
+    assert!(commands.contains(&Command::Minimized(false)));
+    assert!(commands.contains(&Command::Focus));
+    // Windows moves its native window back on screen. Other targets remap it through egui.
+    assert_eq!(
+        commands.contains(&Command::Visible(true)),
+        !cfg!(target_os = "windows")
+    );
+}
+
+#[test]
 fn x11_show_uses_the_last_desktop_position_and_ignores_the_remap_frame() {
     use crate::services::countdown::CountdownCardGeometry;
     let ctx = Context::default();
@@ -57,7 +80,7 @@ fn x11_show_uses_the_last_desktop_position_and_ignores_the_remap_frame() {
     });
     let position = Command::OuterPosition(egui::pos2(-700., 60.));
     let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
-    assert!(commands.contains(&Command::Visible(true)));
+    assert!(!app.hidden_to_tray);
     assert!(commands.contains(&position));
     assert!(!commands.iter().any(|c| matches!(c, Command::InnerSize(_))));
     let next = ctx.run(input, |ctx| app.capture_root_geometry(ctx));
