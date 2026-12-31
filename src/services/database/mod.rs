@@ -6,6 +6,7 @@ mod schema;
 mod schema_countdown;
 mod schema_microsoft;
 
+pub(crate) use connection::ChangeStamp;
 pub use connection::Database;
 
 /// Acquire the write lock before reading any state used by a multi-step edit.

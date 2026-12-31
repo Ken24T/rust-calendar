@@ -88,7 +88,7 @@ impl WeekView<'_> {
             self.synced_source_id,
         );
         let (ribbon, timed) = split_events(events, self.show_ribbon);
-        let read_only = load_read_only_synced_event_ids(self.database, None);
+        let read_only = load_read_only_synced_event_ids(ui.ctx(), self.database, None);
         let view = match self.kind {
             WeekKind::Full => DragView::Week,
             WeekKind::Work => DragView::WorkWeek,

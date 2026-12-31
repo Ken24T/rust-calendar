@@ -3,7 +3,7 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
 use rusqlite::{params, Connection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::models::calendar_source::{SYNC_CAPABILITY_READ_ONLY, SYNC_CAPABILITY_READ_WRITE};
 use crate::models::event_sync_map::EventSyncMap;
@@ -236,6 +236,35 @@ impl<'a> EventSyncMapService<'a> {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(err) => Err(err).context("Failed to fetch source name for local event"),
         }
+    }
+
+    /// Read the newest source name per requested event, as for a single event,
+    /// in one pass even when a search matches thousands of appointments.
+    pub(crate) fn source_names_for_events(
+        &self,
+        requested: &HashSet<i64>,
+    ) -> Result<HashMap<i64, String>> {
+        let mut names = HashMap::new();
+        if requested.is_empty() {
+            return Ok(names);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT esm.local_event_id, cs.name FROM event_sync_map esm
+             JOIN calendar_sources cs ON cs.id = esm.source_id ORDER BY esm.id DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get(0)?;
+            if requested.contains(&id) {
+                if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(id) {
+                    entry.insert(row.get(1)?);
+                }
+                if names.len() == requested.len() {
+                    break;
+                }
+            }
+        }
+        Ok(names)
     }
 
     pub fn list_synced_local_event_ids(&self) -> Result<HashSet<i64>> {

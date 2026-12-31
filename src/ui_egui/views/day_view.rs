@@ -53,7 +53,7 @@ impl DayView {
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
         let (ribbon, timed) = split_events(events, settings.show_ribbon);
-        let synced_event_ids = load_read_only_synced_event_ids(database, None);
+        let synced_event_ids = load_read_only_synced_event_ids(ui.ctx(), database, None);
         let mut gesture = GestureFrame::begin(ui.ctx(), DragView::Day, *current_date);
 
         // Day header

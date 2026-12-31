@@ -44,6 +44,7 @@ impl CalendarApp {
                     self.show_settings_dialog = false;
                 } else if self.state.show_search_dialog {
                     self.state.show_search_dialog = false;
+                    self.state.search_dialog_state.release_results();
                 } else if self.state.theme_dialog_state.is_open {
                     self.state.theme_dialog_state.close();
                 } else if self.state.date_picker_state.is_open {

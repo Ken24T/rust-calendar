@@ -89,6 +89,8 @@ impl CalendarApp {
         window_backend: WindowBackend,
         settings: Settings,
     ) -> anyhow::Result<Self> {
+        // Backup restore can replace the contents of this same connection.
+        crate::ui_egui::views::clear_read_only_ids(ctx);
         let mut countdown_service = CountdownService::load_from_database(database.connection())?;
         log::info!(
             "Loaded settings: default_card_width={}, default_card_height={}",

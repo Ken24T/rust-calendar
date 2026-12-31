@@ -5,6 +5,7 @@
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::models::event::Event;
 use crate::services::calendar_sync::mapping::EventSyncMapService;
@@ -172,10 +173,35 @@ pub fn load_synced_event_ids(database: &'static Database, source_id: Option<i64>
     }
 }
 
+#[derive(Clone)]
+struct ReadOnlyIds {
+    source: Option<i64>,
+    stamp: crate::services::database::ChangeStamp,
+    ids: Arc<HashSet<i64>>,
+}
+
+fn access_key() -> egui::Id {
+    egui::Id::new("calendar_read_only_ids")
+}
+
+pub(crate) fn clear_read_only_ids(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<ReadOnlyIds>(access_key()));
+}
+
+/// Display hints only. The edit service still checks ownership within its
+/// write transaction. Keep a single source selection per calendar window.
 pub fn load_read_only_synced_event_ids(
-    database: &'static Database,
+    ctx: &egui::Context,
+    database: &Database,
     source_id: Option<i64>,
-) -> HashSet<i64> {
+) -> Arc<HashSet<i64>> {
+    let stamp = database.change_stamp();
+    let key = access_key();
+    if let Some(cached) = ctx.data(|data| data.get_temp::<ReadOnlyIds>(key)) {
+        if Some(cached.stamp) == stamp && cached.source == source_id {
+            return cached.ids;
+        }
+    }
     let service = EventSyncMapService::new(database.connection());
     let ids_result = match source_id {
         Some(source_id) => {
@@ -185,10 +211,21 @@ pub fn load_read_only_synced_event_ids(
     };
 
     match ids_result {
-        Ok(ids) => ids,
+        Ok(ids) => {
+            let ids = Arc::new(ids);
+            if let Some(stamp) = stamp {
+                let entry = ReadOnlyIds {
+                    source: source_id,
+                    stamp,
+                    ids: Arc::clone(&ids),
+                };
+                ctx.data_mut(|data| data.insert_temp(key, entry));
+            }
+            ids
+        }
         Err(err) => {
             log::warn!("Failed to load read-only synced event IDs: {}", err);
-            HashSet::new()
+            Arc::default()
         }
     }
 }
@@ -378,7 +415,7 @@ mod tests {
         )
         .unwrap();
 
-        let read_only_ids = load_read_only_synced_event_ids(db, None);
+        let read_only_ids = load_read_only_synced_event_ids(&egui::Context::default(), db, None);
         assert!(read_only_ids.contains(&201));
         assert!(!read_only_ids.contains(&202));
     }
@@ -485,7 +522,10 @@ mod tests {
         )
         .unwrap();
         let all = vec![home.clone(), work.clone(), local.clone()];
-        assert!(load_read_only_synced_event_ids(db, None).contains(&work.id.unwrap()));
+        assert!(
+            load_read_only_synced_event_ids(&egui::Context::default(), db, None)
+                .contains(&work.id.unwrap())
+        );
         assert_eq!(
             filter_events_by_sync_scope(all.clone(), db, false, None),
             all

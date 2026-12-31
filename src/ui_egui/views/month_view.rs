@@ -76,7 +76,8 @@ impl MonthView {
         // Get events for the month
         let events = filter_events_by_category(events, category_filter);
         let events = filter_events_by_sync_scope(events, database, synced_only, synced_source_id);
-        let synced_event_ids = super::load_read_only_synced_event_ids(database, synced_source_id);
+        let synced_event_ids =
+            super::load_read_only_synced_event_ids(ui.ctx(), database, synced_source_id);
 
         // Day of week headers - use Grid to match column widths below
         let day_names = get_short_day_names(settings.first_day_of_week);

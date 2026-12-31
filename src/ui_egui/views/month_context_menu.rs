@@ -82,9 +82,8 @@ pub fn render_cell_context_menu(
     rect: Rect,
     date: NaiveDate,
     events: &[&Event],
-    pointer_event: &Option<Event>,
-    single_event_fallback: &Option<Event>,
-    pointer_hit: &Option<(Rect, Event)>,
+    single_event_fallback: Option<&Event>,
+    pointer_hit: Option<(Rect, &Event)>,
     synced_event_ids: &HashSet<i64>,
     countdown_requests: &mut Vec<CountdownRequest>,
     active_countdown_events: &HashSet<i64>,
@@ -125,12 +124,11 @@ pub fn render_cell_context_menu(
             .remove_temp::<i64>(popup_id.with("pending_template"))
     });
 
+    let target = pointer_hit
+        .map(|(_, event)| event)
+        .or(single_event_fallback);
     if response.secondary_clicked() {
-        if let Some(event_id) = pointer_event
-            .as_ref()
-            .and_then(|event| event.id)
-            .or_else(|| single_event_fallback.as_ref().and_then(|event| event.id))
-        {
+        if let Some(event_id) = target.and_then(|event| event.id) {
             ui.ctx().memory_mut(|mem| {
                 mem.data.insert_temp(popup_event_id_key, event_id);
             });
@@ -141,7 +139,7 @@ pub fn render_cell_context_menu(
         }
 
         if let Some((hit_rect, _)) = pointer_hit {
-            popup_anchor_response.rect = *hit_rect;
+            popup_anchor_response.rect = hit_rect;
         }
 
         ui.memory_mut(|mem| mem.open_popup(popup_id));
@@ -164,10 +162,9 @@ pub fn render_cell_context_menu(
                     events
                         .iter()
                         .find(|event| event.id == Some(selected_id))
-                        .map(|event| (*event).clone())
+                        .copied()
                 })
-                .or_else(|| pointer_event.clone())
-                .or_else(|| single_event_fallback.clone());
+                .or(target);
 
             if let Some(event) = popup_event {
                 let event_is_synced = is_synced_event(event.id, synced_event_ids);
@@ -221,7 +218,7 @@ pub fn render_cell_context_menu(
                 }
 
                 // Show countdown option prominently for future events
-                match countdown_menu_state(&event, active_countdown_events, Local::now()) {
+                match countdown_menu_state(event, active_countdown_events, Local::now()) {
                     CountdownMenuState::Hidden => {}
                     CountdownMenuState::Active => {
                         ui.label(
@@ -248,7 +245,7 @@ pub fn render_cell_context_menu(
                         if categories.len() <= 1 {
                             if ui.button("⏱ Create Countdown").clicked() {
                                 countdown_requests
-                                    .push(countdown_request_for_month_event(&event, database));
+                                    .push(countdown_request_for_month_event(event, database));
                                 created = true;
                             }
                         } else {
@@ -256,7 +253,7 @@ pub fn render_cell_context_menu(
                                 for (cat_id, cat_name) in &categories {
                                     if ui.button(cat_name).clicked() {
                                         let mut req =
-                                            countdown_request_for_month_event(&event, database);
+                                            countdown_request_for_month_event(event, database);
                                         req.category_id = Some(*cat_id);
                                         countdown_requests.push(req);
                                         created = true;

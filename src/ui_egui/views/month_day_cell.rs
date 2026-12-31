@@ -167,7 +167,7 @@ impl MonthView {
             return (MonthViewAction::SwitchToDayView(date), None, None);
         }
 
-        let mut event_hitboxes: Vec<(Rect, Event)> = Vec::new();
+        let mut event_hitboxes: Vec<(Rect, &Event)> = Vec::new();
         // The date and overflow link share the first line. Each title has
         // its own 16-point hit box and two points of separation.
         let mut y_offset = 24.0;
@@ -185,7 +185,7 @@ impl MonthView {
             );
 
             ui.painter().rect_filled(event_rect, 2.0, colors.background);
-            event_hitboxes.push((event_rect, event.clone()));
+            event_hitboxes.push((event_rect, event));
 
             let text_color = colors.text;
 
@@ -248,17 +248,16 @@ impl MonthView {
                 .iter()
                 .rev()
                 .find(|(hit_rect, _)| hit_rect.contains(pos))
-                .map(|(hit_rect, event)| (*hit_rect, event.clone()))
+                .copied()
         });
-        let pointer_event = pointer_hit.as_ref().map(|(_, event)| event.clone());
         let single_event_fallback = if events.len() == 1 && event_hitboxes.len() == 1 {
-            Some(event_hitboxes[0].1.clone())
+            Some(event_hitboxes[0].1)
         } else {
             None
         };
 
         // Show tooltip when hovering over an event and draw hover highlight
-        if let Some((hit_rect, hovered_event)) = &pointer_hit {
+        if let Some((hit_rect, hovered_event)) = pointer_hit {
             if response.hovered() && hit_rect.contains(pointer_pos.unwrap_or_default()) {
                 // Draw subtle hover highlight on the event
                 ui.painter().rect_stroke(
@@ -349,9 +348,8 @@ impl MonthView {
             rect,
             date,
             events,
-            &pointer_event,
-            &single_event_fallback,
-            &pointer_hit,
+            single_event_fallback,
+            pointer_hit,
             synced_event_ids,
             countdown_requests,
             active_countdown_events,
@@ -372,7 +370,7 @@ impl MonthView {
 
         // Double-click on event opens edit dialog, on empty space creates new event
         if response.double_clicked() {
-            if let Some(event) = pointer_event.clone() {
+            if let Some((_, event)) = pointer_hit {
                 // Double-click on event - edit it
                 if let Some(id) = event.id {
                     if is_synced_event(Some(id), synced_event_ids) {

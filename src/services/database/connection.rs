@@ -1,12 +1,22 @@
 use anyhow::{Context, Result};
 use rusqlite::Connection;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::schema;
 
+/// SQLite's counters are comparable only within a single connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChangeStamp {
+    connection_id: usize,
+    local_changes: u64,
+    data_version: i64,
+}
+
 /// Thin wrapper around the application's SQLite connection.
 pub struct Database {
     conn: Connection,
+    connection_id: usize,
     path: String,
     pub(super) instance: Option<super::instance::CalendarInstance>,
 }
@@ -39,8 +49,10 @@ impl Database {
             );
         }
 
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
         Ok(Self {
             conn,
+            connection_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             path: path.to_string(),
             instance: None,
         })
@@ -49,6 +61,26 @@ impl Database {
     /// Provides read/write access to the underlying `rusqlite::Connection`.
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Compare only on this connection. SQLite's data_version reports commits
+    /// from other connections (including sync), total_changes covers our writes.
+    /// Never reuse a view of a transaction that could still be rolled back.
+    pub(crate) fn change_stamp(&self) -> Option<ChangeStamp> {
+        if !self.conn.is_autocommit() {
+            return None;
+        }
+        let version = self
+            .conn
+            .prepare_cached("PRAGMA main.data_version")
+            .ok()?
+            .query_row([], |row| row.get(0))
+            .ok()?;
+        Some(ChangeStamp {
+            connection_id: self.connection_id,
+            local_changes: self.conn.total_changes(),
+            data_version: version,
+        })
     }
 
     /// Observe executed statements in tests without expanding bound values.

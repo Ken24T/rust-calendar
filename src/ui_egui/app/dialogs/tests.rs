@@ -254,3 +254,34 @@ fn editing_the_title_keeps_card_targets_and_custom_labels() {
 
 mod history;
 mod subscriptions;
+
+#[test]
+fn closing_search_releases_results_and_keeps_the_query_for_reopening() {
+    let mut editor = Editor::new(vec2(900., 650.));
+    editor.app.state.search_dialog_state.query = "Original".into();
+    for escape in [false, true] {
+        editor.app.state.show_search_dialog = true;
+        editor.frame(vec![]);
+        assert_eq!(editor.app.state.search_dialog_state.results.len(), 1);
+        if escape {
+            let _ = editor.ctx.run(
+                RawInput {
+                    events: vec![Input::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| editor.app.handle_keyboard_shortcuts(ctx),
+            );
+        } else {
+            editor.click("Close");
+        }
+        assert!(!editor.app.state.show_search_dialog);
+        assert_eq!(editor.app.state.search_dialog_state.results.capacity(), 0);
+        assert_eq!(editor.app.state.search_dialog_state.query, "Original");
+    }
+}

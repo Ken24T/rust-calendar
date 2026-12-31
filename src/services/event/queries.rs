@@ -5,6 +5,16 @@ use anyhow::Result;
 use chrono::{DateTime, Local};
 use rusqlite::{self, Row};
 
+/// Search displays only these fields. Commands fetch the complete event by ID.
+pub struct SearchResult {
+    pub id: i64,
+    pub title: String,
+    pub location: Option<String>,
+    pub start: DateTime<Local>,
+    pub all_day: bool,
+    pub color: Option<String>,
+}
+
 impl<'a> EventService<'a> {
     /// List every event ordered by start date.
     #[allow(dead_code)]
@@ -26,28 +36,57 @@ impl<'a> EventService<'a> {
 
     /// Search events by title, description, location, or category.
     pub fn search(&self, query: &str) -> Result<Vec<Event>> {
+        let mut events = self.search_rows(
+            query,
+            "SELECT id, title, description, location, start_datetime, end_datetime,
+                    is_all_day, category, color, recurrence_rule, recurrence_exceptions,
+                    created_at, updated_at",
+            map_event_row,
+        )?;
+        events.sort_by_key(|event| event.start);
+        Ok(events)
+    }
+
+    pub(crate) fn search_summaries(&self, query: &str) -> Result<Vec<SearchResult>> {
+        let mut results = self.search_rows(
+            query,
+            "SELECT id, title, location, start_datetime, is_all_day, color",
+            |row| {
+                let all_day = row.get::<_, i32>(4)? != 0;
+                Ok(SearchResult {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    location: row.get(2)?,
+                    start: event_datetime(row.get(3)?, all_day)?,
+                    all_day,
+                    color: row.get(5)?,
+                })
+            },
+        )?;
+        results.sort_by_key(|event| event.start);
+        Ok(results)
+    }
+
+    fn search_rows<T>(
+        &self,
+        query: &str,
+        projection: &'static str,
+        read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
         if query.trim().is_empty() {
             return Ok(vec![]);
         }
 
         let search_pattern = format!("%{}%", query.to_lowercase());
-        let mut stmt = self.conn.prepare(
-            "SELECT id, title, description, location, start_datetime, end_datetime,
-                    is_all_day, category, color, recurrence_rule, recurrence_exceptions,
-                    created_at, updated_at
-             FROM events
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{projection} FROM events
              WHERE LOWER(title) LIKE ?1
                 OR LOWER(COALESCE(description, '')) LIKE ?1
                 OR LOWER(COALESCE(location, '')) LIKE ?1
-                OR LOWER(COALESCE(category, '')) LIKE ?1",
-        )?;
-
-        let mut events = stmt
-            .query_map([&search_pattern], map_event_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        events.sort_by_key(|event| event.start);
-
-        Ok(events)
+                OR LOWER(COALESCE(category, '')) LIKE ?1"
+        ))?;
+        let rows = stmt.query_map([&search_pattern], read)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Find overlapping events and earlier series that may recur in the window.
