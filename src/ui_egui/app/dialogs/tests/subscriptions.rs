@@ -59,6 +59,33 @@ fn show_sources(editor: &mut Editor) {
     assert_eq!(editor.ctx.pixels_per_point(), 1.25);
 }
 
+fn open_subscription(editor: &mut Editor) {
+    show_sources(editor);
+    let header = editor
+        .frame(vec![])
+        .shapes
+        .into_iter()
+        .find_map(|shape| {
+            let egui::Shape::Text(text) = shape.shape else {
+                return None;
+            };
+            let label = text.galley.text();
+            label
+                .starts_with("Disposable  ·  ")
+                .then(|| label.to_owned())
+        })
+        .expect("saved calendar");
+    click(editor, &header);
+    settle_scroll(editor);
+}
+
+// An expanding section can move its controls for several frames.
+fn settle_scroll(editor: &mut Editor) {
+    for _ in 0..20 {
+        editor.frame(vec![]);
+    }
+}
+
 // Separate movement from the press across large jumps in a scroll area.
 fn click(editor: &mut Editor, label: &str) {
     let pos = editor.button(label);
@@ -76,10 +103,7 @@ fn add_calendar_discards_cancelled_input_and_starts_read_only() {
     let link = "https://calendar.google.com/calendar/ical/example/public/basic.ics";
     for submit in [false, true] {
         click(&mut editor, "Add Google calendar");
-        // Let the scroll animation finish before targeting the two text fields.
-        for _ in 0..20 {
-            editor.frame(vec![]);
-        }
+        settle_scroll(&mut editor);
         if !submit {
             click(&mut editor, "Add calendar");
             editor.button("Enter a calendar name.");
@@ -122,7 +146,7 @@ fn paused_subscription_keeps_edits_until_removal_is_confirmed() {
     let sources = CalendarSourceService::new(conn);
     let queue = OutboundSyncService::new(conn);
     let pending = || queue.queue_stats_for_source(id).unwrap().pending;
-    show_sources(&mut editor);
+    open_subscription(&mut editor);
     click(&mut editor, "Preview Sync");
     click(&mut editor, "Sync Now");
     assert!(!manual_worker_active(&editor));
@@ -159,7 +183,7 @@ fn pause_keeps_edits_and_reenabling_wakes_the_scheduler() {
     let sources = CalendarSourceService::new(conn);
     let queue = OutboundSyncService::new(conn);
     let source = || sources.get_by_id(id).unwrap().unwrap();
-    show_sources(&mut editor);
+    open_subscription(&mut editor);
     editor.click("Edit calendar");
     editor.click("Sync this calendar");
     editor.click("Preview Sync");
@@ -207,9 +231,12 @@ fn a_pending_edit_blocks_read_only_but_allows_a_pause() {
     let queue = OutboundSyncService::new(conn);
     let saved = || sources.get_by_id(id).unwrap().unwrap();
 
-    show_sources(&mut editor);
+    open_subscription(&mut editor);
     editor.click("Edit calendar");
-    editor.click("Send edits to Google");
+    settle_scroll(&mut editor);
+    click(&mut editor, "Send edits to Google");
+    settle_scroll(&mut editor);
+    editor.button("Choose Update to apply these changes before syncing.");
     editor.click("Update");
     assert_eq!(saved().sync_capability, SYNC_CAPABILITY_READ_WRITE);
     assert_eq!(queue.queue_stats_for_source(id).unwrap().pending, 1);
@@ -252,6 +279,7 @@ fn reconnecting_a_missing_link_keeps_the_edit_and_requires_fresh_confirmation() 
         assert_eq!(queue.queue_stats_for_source(id).unwrap().pending, 1);
     };
 
+    open_subscription(&mut editor);
     enter_link(&mut editor);
     editor.click("✖ Cancel");
     assert!(!editor.app.show_settings_dialog);
@@ -279,6 +307,8 @@ fn scheduled_sync_cannot_overlap_a_preview_or_sign_in() {
         if action == "Connect" {
             show_sources(&mut editor);
             editor.click("Set up Google sign-in");
+        } else {
+            open_subscription(&mut editor);
         }
         editor.app.calendar_sync_in_progress = true;
         show_sources(&mut editor);
@@ -339,7 +369,7 @@ fn conflict_buttons_commit_only_the_requested_queue_change() {
                 updated_at: None,
             })
             .unwrap();
-        show_sources(&mut editor);
+        open_subscription(&mut editor);
         editor.click(button);
         assert_eq!(
             conflicts.count_open_for_source(source_id).unwrap(),
@@ -361,7 +391,7 @@ fn failed_settings_save_keeps_the_source_draft_until_cancel_even_when_history_ch
     let (mut editor, id) = subscription(true);
     let conn = editor.app.context.database().connection();
     let sources = CalendarSourceService::new(conn);
-    show_sources(&mut editor);
+    open_subscription(&mut editor);
     editor.click("Edit calendar");
     editor.click("Sync this calendar");
 
@@ -407,7 +437,7 @@ fn bulk_retry_leaves_a_broken_mapping_for_explicit_disconnection() {
     queue
         .mark_operation_failed(op, "Temporary failure")
         .unwrap();
-    show_sources(&mut editor);
+    open_subscription(&mut editor);
     editor.click("Retry Failed Pushes");
     assert_eq!(queue.queue_stats_for_source(id).unwrap().pending, 1);
 

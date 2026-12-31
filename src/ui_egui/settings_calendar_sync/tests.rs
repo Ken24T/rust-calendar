@@ -92,18 +92,18 @@ fn frame(
     )
 }
 
-fn open_history(ctx: &egui::Context, db: &Database, state: &mut CalendarSyncState) {
+fn click(ctx: &egui::Context, db: &Database, state: &mut CalendarSyncState, label: &str) {
     ctx.style_mut(|style| style.animation_time = 0.0);
     let pos = frame(ctx, db, state, vec![])
         .shapes
         .into_iter()
         .find_map(|shape| match shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Sync history" => {
+            egui::Shape::Text(text) if text.galley.text().split("  ·  ").next() == Some(label) => {
                 Some(text.visual_bounding_rect().center())
             }
             _ => None,
         })
-        .unwrap();
+        .unwrap_or_else(|| panic!("Missing control {label}"));
     for pressed in [true, false] {
         frame(
             ctx,
@@ -144,6 +144,7 @@ fn summary_keeps_the_last_success_visible_after_a_failed_download() {
     record_run(&db, id, 1500);
     let ctx = egui::Context::default();
     let mut state = CalendarSyncState::default();
+    click(&ctx, &db, &mut state, "Family");
     let labels = render(&ctx, &db, &mut state);
     assert!(labels.iter().any(|s| s == "Sync history"));
     assert!(!labels.iter().any(|s| matches!(
@@ -174,7 +175,7 @@ fn summary_keeps_the_last_success_visible_after_a_failed_download() {
 }
 
 #[test]
-fn one_history_query_per_source_per_frame() {
+fn history_is_read_once_per_expanded_calendar_and_never_for_closed_rows() {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -199,16 +200,29 @@ fn one_history_query_per_source_per_frame() {
     });
 
     let mut state = CalendarSyncState::new();
-    let labels = render(&ctx, &db, &mut state);
-    assert_eq!(
-        labels
-            .iter()
-            .filter(|s| s.starts_with("Last synced "))
-            .count(),
-        1
-    );
-    assert_eq!(reads.swap(0, Ordering::Relaxed), 2);
+    let closed = render(&ctx, &db, &mut state);
+    assert!(closed
+        .iter()
+        .any(|s| s == "Alpha  ·  Read only  ·  Every 15 min"));
+    assert!(closed
+        .iter()
+        .any(|s| s == "Beta  ·  Read and write  ·  Every 15 min"));
+    assert!(closed.iter().any(|s| s == "Add Google calendar"));
+    assert!(!closed.iter().any(|s| matches!(
+        s.as_str(),
+        "Sync history" | "Edit calendar" | "Preview Sync" | "Sync Now"
+    ) || s.starts_with("Last synced ")));
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
 
+    click(&ctx, &db, &mut state, "Alpha");
+    reads.store(0, Ordering::Relaxed);
+    let labels = render(&ctx, &db, &mut state);
+    assert_eq!(labels.iter().filter(|s| *s == "Edit calendar").count(), 1);
+    assert!(labels.iter().any(|s| s.starts_with("Last synced ")));
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+    click(&ctx, &db, &mut state, "Beta");
+    reads.store(0, Ordering::Relaxed);
     record_run(&db, second, 9);
     let labels = render(&ctx, &db, &mut state);
     assert_eq!(
@@ -224,7 +238,7 @@ fn one_history_query_per_source_per_frame() {
         .delete(first)
         .unwrap();
     let labels = render(&ctx, &db, &mut state);
-    assert!(!labels.iter().any(|s| s == "Alpha"));
+    assert!(!labels.iter().any(|s| s.starts_with("Alpha")));
     assert_eq!(
         labels
             .iter()
@@ -233,6 +247,62 @@ fn one_history_query_per_source_per_frame() {
         1
     );
     assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn collapsing_keeps_edits_and_history_with_their_calendar_after_reordering() {
+    let ctx = egui::Context::default();
+    let db = database();
+    let id = add_source(&db, "Family").id.unwrap();
+    let mut other = add_source(&db, "Work");
+    let service = CalendarSourceService::new(db.connection());
+    record_run(&db, id, 37);
+    record_run(&db, other.id.unwrap(), 82);
+
+    let mut state = CalendarSyncState::new();
+    for label in [
+        "Family",
+        "Sync history",
+        "Edit calendar",
+        "Sync this calendar",
+        "Family",
+    ] {
+        click(&ctx, &db, &mut state, label);
+    }
+    let closed = render(&ctx, &db, &mut state);
+    assert!(closed
+        .iter()
+        .any(|s| s.starts_with("Family") && s.ends_with("Editing")));
+    assert!(!closed.iter().any(|s| s == "Update" || s.ends_with("37 ms")));
+    assert!(service.get_by_id(id).unwrap().unwrap().enabled);
+
+    click(&ctx, &db, &mut state, "Work");
+    other.name = "Business".into();
+    service.update(&other).unwrap();
+    let reordered = render(&ctx, &db, &mut state);
+    assert!(reordered.iter().any(|s| s == "Edit calendar"));
+    assert!(!reordered
+        .iter()
+        .any(|s| s == "Update" || s.ends_with("82 ms")));
+
+    click(&ctx, &db, &mut state, "Family");
+    let open = render(&ctx, &db, &mut state);
+    assert!(open.iter().any(|s| s.ends_with("37 ms")));
+    assert!(open
+        .iter()
+        .any(|s| s == "Choose Update to apply these changes before syncing."));
+    click(&ctx, &db, &mut state, "Update");
+    assert!(!service.get_by_id(id).unwrap().unwrap().enabled);
+    assert!(
+        service
+            .get_by_id(other.id.unwrap())
+            .unwrap()
+            .unwrap()
+            .enabled
+    );
+    let saved = render(&ctx, &db, &mut state);
+    assert!(saved.iter().any(|s| s == "Family  ·  Read only  ·  Paused"));
+    assert!(saved.iter().any(|s| s.ends_with("37 ms")));
 }
 
 #[test]
@@ -248,7 +318,8 @@ fn worker_commit_refreshes_the_three_newest_runs_and_the_summary_together() {
     for duration in [71, 52, 93] {
         record_run(&db, id, duration);
     }
-    open_history(&ctx, &db, &mut state);
+    click(&ctx, &db, &mut state, "Fixture");
+    click(&ctx, &db, &mut state, "Sync history");
     state.source_sync_in_progress_id = Some(id);
     state.source_sync_result_rx = Some(rx);
     let before = render(&ctx, &db, &mut state);
@@ -312,6 +383,7 @@ fn replacing_the_calendar_on_an_existing_source_clears_history_and_summary() {
     let mut state = CalendarSyncState::new();
     let mut source = add_source(&db, "Original");
     record_run(&db, source.id.unwrap(), 77);
+    click(&ctx, &db, &mut state, "Original");
     let before = render(&ctx, &db, &mut state);
     assert!(before.iter().any(|s| s == "Sync history"));
 
@@ -320,7 +392,8 @@ fn replacing_the_calendar_on_an_existing_source_clears_history_and_summary() {
         .update(&source)
         .unwrap();
     let after = render(&ctx, &db, &mut state);
-    assert!(after.iter().any(|s| s == "Read only"));
+    assert!(after.iter().any(|s| s.contains("Read only")));
+    assert!(after.iter().any(|s| s == "Edit calendar"));
     assert!(!after.iter().any(|s| s == "Sync history"
         || s.starts_with("Last synced ")
         || s.starts_with("Synced  ·")));
@@ -339,11 +412,13 @@ fn a_history_error_does_not_hide_other_diagnostics_or_show_a_partial_summary() {
     CalendarSourceService::new(db.connection())
         .update_sync_status(id, Some("failed"), Some("Offline"))
         .unwrap();
-    let labels = render(
-        &egui::Context::default(),
-        &db,
-        &mut CalendarSyncState::new(),
-    );
+    let ctx = egui::Context::default();
+    let mut state = CalendarSyncState::new();
+    let closed = render(&ctx, &db, &mut state);
+    assert!(closed.iter().any(|s| s.ends_with("Sync failed")));
+    assert!(!closed.iter().any(|s| s.contains("Offline")));
+    click(&ctx, &db, &mut state, "Fixture");
+    let labels = render(&ctx, &db, &mut state);
     assert!(labels
         .iter()
         .any(|s| s.starts_with("Could not load sync history.")));

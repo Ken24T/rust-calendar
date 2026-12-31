@@ -2,7 +2,7 @@
 use super::CalendarSource;
 use crate::models::calendar_source::{SYNC_CAPABILITY_READ_ONLY, SYNC_CAPABILITY_READ_WRITE};
 use crate::services::calendar_sync::{links, ConfirmOriginalCalendar};
-use egui::{DragValue, Response, TextEdit, Ui};
+use egui::{Align, CollapsingHeader, DragValue, FontSelection, Response, RichText, TextEdit, Ui};
 use zeroize::Zeroize;
 
 /// Stack labels when the window is too narrow for the example text.
@@ -54,15 +54,73 @@ pub(super) fn disclosure(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui
     }
 }
 
-pub(super) fn link_warning(ui: &mut Ui, source: &CalendarSource) {
-    let message = if links::needs_protection(&source.ics_url) {
-        "Unlock the desktop credential store, then choose Edit calendar and Update to protect the link."
-    } else if source.ics_url == links::MISSING_FEED {
-        "Private link missing. Choose Edit calendar and enter the original link to resume sync."
+/// The caller scopes this header to the saved source ID, so changing the
+/// calendar name or its sync status never opens or closes another calendar.
+pub(super) fn google_calendar(
+    ui: &mut Ui,
+    source: &CalendarSource,
+    editing: bool,
+    contents: impl FnOnce(&mut Ui),
+) {
+    let access = if source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
+        "Read and write"
     } else {
-        return;
+        "Read only"
     };
-    ui.colored_label(ui.visuals().warn_fg_color, message);
+    let schedule = if source.enabled {
+        format!("Every {} min", source.poll_interval_minutes)
+    } else {
+        "Paused".to_owned()
+    };
+    let link = link_warning(source);
+    let warning = match source.last_sync_status.as_deref() {
+        _ if link.is_some() => Some("Check private link"),
+        Some("failed") => Some("Sync failed"),
+        Some("backoff") => Some("Waiting to retry"),
+        _ if source.last_error.is_some() => Some("Check sync"),
+        _ => None,
+    };
+
+    // Pre-wrap the label as CollapsingHeader otherwise extends past the scrollbar.
+    let mut job = egui::text::LayoutJob::default();
+    let mut append = |text: RichText| {
+        text.append_to(&mut job, ui.style(), FontSelection::Default, Align::Center);
+    };
+    append(RichText::new(&source.name).strong().size(15.0));
+    append(RichText::new(format!("  ·  {access}  ·  {schedule}")));
+    if let Some(warning) = warning {
+        append(RichText::new(format!("  ·  {warning}")).color(ui.visuals().warn_fg_color));
+    }
+    if editing {
+        append(RichText::new("  ·  Editing").italics());
+    }
+    job.wrap.max_width =
+        (ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x).max(1.0);
+    let label = ui.fonts(|fonts| fonts.layout_job(job));
+    let framed = ui.visuals().collapsing_header_frame;
+    ui.visuals_mut().collapsing_header_frame = true;
+    let panel = CollapsingHeader::new(label)
+        .id_source("google_calendar")
+        .show(ui, |ui| {
+            ui.visuals_mut().collapsing_header_frame = framed;
+            if let Some(message) = link {
+                ui.colored_label(ui.visuals().warn_fg_color, message);
+            }
+            contents(ui);
+        });
+    if !panel.fully_closed() && !panel.fully_open() {
+        ui.scroll_to_cursor(None);
+    }
+}
+
+fn link_warning(source: &CalendarSource) -> Option<&'static str> {
+    if links::needs_protection(&source.ics_url) {
+        Some("Unlock the desktop credential store, then choose Edit calendar and Update to protect the link.")
+    } else if source.ics_url == links::MISSING_FEED {
+        Some("Private link missing. Choose Edit calendar and enter the original link to resume sync.")
+    } else {
+        None
+    }
 }
 
 pub(super) struct CalendarSourceDraft {

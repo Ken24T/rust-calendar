@@ -525,9 +525,14 @@ Choose **Save** to keep that preference.
 
 #### Change or check a subscription
 
-Each calendar shows its access, how often it syncs and when it last
-synced. **Sync history** shows the last three attempts in local time.
-If an attempt fails, you can still see when the last sync succeeded.
+Each saved Google calendar starts as a single row showing access, sync
+frequency or **Paused**, and any sync warnings. Select the row to see
+the last successful sync and the controls for that calendar. Open
+**Sync history** for the last three attempts in local time.
+
+Select the row again to collapse it. Each calendar opens independently.
+If the row shows **Editing**, expand it to continue your draft. Choose
+**Update** before closing Settings to keep your changes.
 
 - Choose **Edit calendar** to make changes. Leave **Private link (ICS)**
   blank to keep the saved link. **Update** applies your changes immediately.
@@ -544,7 +549,7 @@ If an attempt fails, you can still see when the last sync succeeded.
 
 #### Pause or remove a subscription
 
-Choose **Edit calendar** on the calendar you want to change.
+Expand the calendar you want to change and choose **Edit calendar**.
 
 - To **pause**, clear **Sync this calendar** and select **Update**. Leave
   **Send edits to Google** unchanged. Your unsent edits stay queued.

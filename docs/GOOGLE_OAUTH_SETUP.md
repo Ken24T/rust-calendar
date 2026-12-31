@@ -42,10 +42,10 @@ the ones you configure here. See [Google's Calendar permissions](https://develop
    - Choose **Add Google calendar** for a new subscription. Enter a
      **Calendar name** and **Private link (ICS)**. Tick **Send edits to
      Google** and select **Add calendar**.
-   - For a saved calendar, choose **Edit calendar**. Leave **Private link
-     (ICS)** blank to keep the saved link. Tick **Send edits to Google**
-     and select **Update**. To resume a paused calendar, also tick
-     **Sync this calendar** before updating.
+   - For a saved calendar, expand its row and choose **Edit calendar**.
+     Leave **Private link (ICS)** blank to keep the saved link. Tick
+     **Send edits to Google** and select **Update**. To resume a paused
+     calendar, also tick **Sync this calendar** before updating.
 6. On an enabled source, use **Preview Sync** to check incoming changes
    without sending edits. **Sync Now** can send queued edits to Google.
    Enabled sources also sync automatically, even if you skip the preview.

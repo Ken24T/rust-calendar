@@ -13,7 +13,7 @@ use crate::models::settings::Settings;
 use crate::services::calendar_sync::engine::SyncRunResult;
 use crate::services::calendar_sync::{CalendarSourceService, SyncRunDiagnostics};
 use crate::services::database::Database;
-use egui::{Color32, RichText};
+use egui::Color32;
 use fields::CalendarSourceDraft;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -191,54 +191,52 @@ fn render_sources(
     for source in &sources {
         let Some(id) = source.id else { continue };
         ui.push_id(id, |ui| {
-            ui.group(|ui| {
-                ui.set_min_width(ui.available_width());
-                if source.is_outlook() {
+            if source.is_outlook() {
+                ui.group(|ui| {
+                    ui.set_min_width(ui.available_width());
                     if !state.outlook.render_account(ui, database, id)
                         || state.outlook_edits(ui, database, source, id)
                     {
                         return;
                     }
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&source.name).strong().size(16.0));
-                        let access = if source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
-                            "Read and write"
-                        } else {
-                            "Read only"
-                        };
-                        ui.label("·");
-                        ui.label(access);
-                        if source.enabled {
-                            ui.label(format!("·  Every {} min", source.poll_interval_minutes));
-                        } else {
-                            ui.strong("·  Paused");
-                        }
-                    });
-                    fields::link_warning(ui, source);
-                }
-
-                // History and the summary must refer to the same worker commit.
-                let runs = service.list_recent_sync_runs(id, 3).unwrap_or_else(|err| {
-                    ui.colored_label(
-                        ui.visuals().error_fg_color,
-                        format!("Could not load sync history. {err}"),
-                    );
-                    Vec::new()
+                    render_source_details(ui, database, state, source, id, clock);
                 });
-                history::summary(ui, source, runs.first(), clock);
-                if state.render_source_actions(ui, database, source, id) {
-                    return;
-                }
-                if !source.is_outlook() && source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
-                    write_back::render(ui, database, state, id);
-                }
-                history::details(ui, &runs, clock);
-            });
+            } else {
+                fields::google_calendar(ui, source, state.source_drafts.contains_key(&id), |ui| {
+                    render_source_details(ui, database, state, source, id, clock);
+                });
+            }
         });
     }
 
     ui.push_id("add_google", |ui| state.render_add_source(ui, &service));
+}
+
+fn render_source_details(
+    ui: &mut egui::Ui,
+    database: &Database,
+    state: &mut CalendarSyncState,
+    source: &CalendarSource,
+    id: i64,
+    clock: history::Clock,
+) {
+    let service = CalendarSourceService::new(database.connection());
+    // History and the summary must refer to the same worker commit.
+    let runs = service.list_recent_sync_runs(id, 3).unwrap_or_else(|err| {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            format!("Could not load sync history. {err}"),
+        );
+        Vec::new()
+    });
+    history::summary(ui, source, runs.first(), clock);
+    if state.render_source_actions(ui, database, source, id) {
+        return;
+    }
+    if !source.is_outlook() && source.sync_capability == SYNC_CAPABILITY_READ_WRITE {
+        write_back::render(ui, database, state, id);
+    }
+    history::details(ui, &runs, clock);
 }
 
 #[cfg(test)]

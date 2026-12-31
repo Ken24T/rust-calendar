@@ -19,10 +19,10 @@ In practical terms, this means:
 
 ## Health Signals In Settings
 
-In **Settings → Calendar Sync**, each calendar shows its access, sync
-frequency or paused state, and last successful sync. A failed attempt
-also shows the error. Expand **Sync history** for the three most recent
-attempts, their local times, durations and results.
+In **Settings → Calendar Sync**, each Google calendar shows its access,
+sync frequency or paused state, and any sync warnings. Expand its row to
+see the last successful sync and any error details. Open **Sync history**
+for the three most recent attempts, their local times, durations and results.
 
 Writable calendars show counts for edits waiting, sending, failed or
 sent. If an edit is stuck, check the latest outbound error.

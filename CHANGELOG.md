@@ -23,10 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Settings → Calendar Sync** shows saved calendars first, with their
-  access, schedule and last successful sync. Open **Sync history** for
-  recent results in local time. Editing and Google sign-in each have
-  their own form.
+- **Settings → Calendar Sync** gives each saved Google calendar a
+  compact row showing access, schedule and sync warnings. Expand the row
+  to see the last successful sync, run a sync, edit the calendar or open
+  **Sync history**. Google sign-in has its own form.
 - Calendar controls, the sidebar and date highlights now follow the selected
   theme. The mini-calendar marks the selected date and outlines today when
   you look at another date.

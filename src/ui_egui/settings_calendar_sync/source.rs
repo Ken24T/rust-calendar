@@ -181,6 +181,10 @@ impl CalendarSyncState {
         } else if let Some(error) = &draft.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         } else if draft.changed(source) {
+            // The first edit adds a line above Update. Keep the buttons in view.
+            if !modified && !source.is_outlook() {
+                draft.reveal = true;
+            }
             ui.label("Choose Update to apply these changes before syncing.");
         } else if !source.enabled {
             ui.label(if source.is_outlook() {
